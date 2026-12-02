@@ -217,15 +217,19 @@ var MM = (function () {
     for (var id in doc.nodes) { var m = /^n(\d+)$/.exec(id); if (m) { var v = parseInt(m[1], 10); if (v > max) max = v; } }
     return 'n' + (max + 1);
   }
+  function genId() {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) return 'n' + crypto.randomUUID();
+    return 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
   function addChild(doc, parentNodeId, text) {
     var p = doc.nodes[parentNodeId]; if (!p) return null;
-    var id = nextId(doc), n = makeNode(id, parentNodeId, text == null ? '新节点' : text);
+    var id = genId(), n = makeNode(id, parentNodeId, text == null ? '新节点' : text);
     doc.nodes[id] = n; p.children.push(id); return id;
   }
   function addSibling(doc, nodeId, text) {
     var node = doc.nodes[nodeId]; if (!node || !node.parentId) return null;
     var p = doc.nodes[node.parentId], idx = p.children.indexOf(nodeId);
-    var id = nextId(doc), n = makeNode(id, node.parentId, text == null ? '新节点' : text);
+    var id = genId(), n = makeNode(id, node.parentId, text == null ? '新节点' : text);
     doc.nodes[id] = n; p.children.splice(idx + 1, 0, id); return id;
   }
   function setText(doc, nodeId, text) { var n = doc.nodes[nodeId]; if (!n) return false; n.text = String(text); return true; }
@@ -267,7 +271,7 @@ var MM = (function () {
     var src = doc.nodes[sourceNodeId], tp = doc.nodes[targetParentId];
     if (!src || !tp) return null;
     function copyNode(s, parentId) {
-      var id = nextId(doc);
+      var id = genId();
       var n = makeNode(id, parentId, s.text);
       n.collapsed = !!s.collapsed;
       n.refs = s.refs.slice();
@@ -291,7 +295,7 @@ var MM = (function () {
   function insertSerialized(doc, targetParentId, data, index) {
     var tp = doc.nodes[targetParentId]; if (!tp || !data) return null;
     function build(d, parentId) {
-      var id = nextId(doc);
+      var id = genId();
       var n = makeNode(id, parentId, d.text);
       n.collapsed = !!d.collapsed;
       n.refs = (d.refs || []).filter(function (t) { return !!doc.nodes[t]; });

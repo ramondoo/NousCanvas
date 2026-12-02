@@ -8,6 +8,7 @@
 - [m0-validation-plan.md](./m0-validation-plan.md) — M0 技术验证方案（布局 / 投影 / 性能）
 - [m0-results.md](./m0-results.md) — M0 验证结果（25/25 逻辑测试、6/6 浏览器验证、Go/No-Go）
 - [m1-progress.md](./m1-progress.md) — M1 进展（加/改/删节点、撤销重做、键盘流、右键菜单）
+- [b1-backend.md](./b1-backend.md) — B1 后端持久化（Node + Fastify + SQLite 单文档、自动保存）
 - [demo.mov](./demo.mov) — 自动演示短视频（约 16s：加子节点/加同级/重命名/切布局/加引用/聚焦/历史回退）
 
 

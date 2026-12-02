@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'm1s3';
+  var APP_VERSION = 'm1s4';
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {
@@ -30,6 +30,7 @@
     refParentNodeId: null, refPendingTargetId: null,
     visitHistory: [],
     suppressVisitRecord: false,
+    saveStatus: 'idle', saveTimer: null,
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -159,8 +160,10 @@
     var inst = state.instTree ? state.instTree.order.length : 0;
     var total = state.doc ? Object.keys(state.doc.nodes).length : 0;
     var selCount = (state.selectedIid ? 1 : 0) + Object.keys(state.multiSel || {}).length;
+    var saveMap = { idle: '未保存', saving: '保存中…', saved: '已保存', error: '保存失败', offline: '离线' };
+    var saveText = saveMap[state.saveStatus] || '';
     hudEl.textContent = state.mode + ' · 可见实例 ' + vis + '/' + inst + ' · 节点 ' + total +
-      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps · v' + APP_VERSION;
+      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps · v' + APP_VERSION + (saveText ? ' · ' + saveText : '');
   }
 
   // ------------------------------ drawing ------------------------------
@@ -397,7 +400,7 @@
     }
     var before = MM.cloneDoc(state.doc);
     if (!MM.moveNode(state.doc, dragNodeId, d.parentId, newIndex)) return;
-    state.history.record(before);
+    commitMutation(before);
     recompute();
     state.multiSel = {};
     if (!selectNewChild(parentIid, dragNodeId)) {
@@ -469,7 +472,7 @@
     if (nodeId !== state.doc.rootId) items.push({ label: '剪切子树', action: function () { choose(); cutSelected(); } });
     items.push({ sep: true });
     items.push({ label: '聚焦此节点', action: function () { setFocus(instanceId); } });
-    items.push({ label: node.collapsed ? '展开子树' : '折叠子树', action: function () { node.collapsed = !node.collapsed; recompute(); } });
+    items.push({ label: node.collapsed ? '展开子树' : '折叠子树', action: function () { node.collapsed = !node.collapsed; recompute(); scheduleSave(); } });
     if (home && home !== instanceId) {
       items.push({ sep: true });
       items.push({ label: '打开原始节点', action: function () { setFocus(home); } });
@@ -530,6 +533,23 @@
     u.disabled = !state.history.canUndo();
     r.disabled = !state.history.canRedo();
   }
+  function scheduleSave(immediate) {
+    if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; }
+    if (immediate) { doSave(); return; }
+    state.saveTimer = setTimeout(function () { state.saveTimer = null; doSave(); }, 800);
+  }
+  function doSave() {
+    if (!state.doc) return;
+    state.saveStatus = 'saving'; updateHUD();
+    fetch('/api/document', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schemaVersion: 1, content: state.doc })
+    }).then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+      .then(function () { state.saveStatus = 'saved'; updateHUD(); })
+      .catch(function () { state.saveStatus = 'error'; updateHUD(); });
+  }
+  function commitMutation(before) { state.history.record(before); scheduleSave(); }
   function selectNewChild(parentIid, nodeId) {
     var pick = null;
     if (parentIid && state.instTree.instances[parentIid]) {
@@ -556,7 +576,7 @@
     var before = MM.cloneDoc(state.doc);
     var newId = MM.addChild(state.doc, parentNodeId, '新节点');
     if (!newId) return;
-    state.history.record(before);
+    commitMutation(before);
     recompute();
     if (selectNewChild(parentIid, newId)) startRename();
   }
@@ -569,7 +589,7 @@
     var before = MM.cloneDoc(state.doc);
     var newId = MM.addSibling(state.doc, nodeId, '新节点');
     if (!newId) return;
-    state.history.record(before);
+    commitMutation(before);
     recompute();
     if (selectNewChild(parentIid, newId)) startRename();
   }
@@ -584,7 +604,7 @@
       if (MM.deleteNode(state.doc, keys[i])) any = true;
     }
     if (!any) return;
-    state.history.record(before);
+    commitMutation(before);
     setSelOnly(null);
     recompute();
   }
@@ -601,7 +621,7 @@
     var before = MM.cloneDoc(state.doc);
     var newId = MM.insertSerialized(state.doc, targetNodeId, data);
     if (!newId) return;
-    state.history.record(before);
+    commitMutation(before);
     recompute();
     state.multiSel = {};
     if (!selectNewChild(parentIid, newId)) {
@@ -616,8 +636,8 @@
     state.clipboardData = MM.serializeSubtree(state.doc, nid);
     deleteSelected();
   }
-  function undo() { if (!state.history) return; var prev = state.history.undo(state.doc); if (!prev) return; state.doc = prev; recompute(); }
-  function redo() { if (!state.history) return; var next = state.history.redo(state.doc); if (!next) return; state.doc = next; recompute(); }
+  function undo() { if (!state.history) return; var prev = state.history.undo(state.doc); if (!prev) return; state.doc = prev; recompute(); scheduleSave(); }
+  function redo() { if (!state.history) return; var next = state.history.redo(state.doc); if (!next) return; state.doc = next; recompute(); scheduleSave(); }
   function positionEditor() {
     if (!state.editingInput) return;
     var layer = document.getElementById('editLayer');
@@ -655,7 +675,7 @@
       if (save && val !== node.text) {
         var before = MM.cloneDoc(state.doc);
         MM.setText(state.doc, nodeId, val);
-        state.history.record(before);
+        commitMutation(before);
         recompute();
       } else { updateHUD(); }
     }
@@ -803,7 +823,7 @@
     if (!target || !MM.canReference(state.doc, parent, target)) return;
     var before = MM.cloneDoc(state.doc);
     MM.addReference(state.doc, parent, target);
-    state.history.record(before);
+    commitMutation(before);
     closeRefModal();
     recompute();
     var pIid = MM.findHomeInstance(state.doc, state.instTree, parent);
@@ -887,7 +907,7 @@
       state.doc = MM.generateTree({ count: n, depth: 7 });
       state.focusInstanceId = null; state.selectedIid = null; state.selectedNodeId = null;
       state.visitHistory = [];
-      recompute(); centerOnRoot(0.85);
+      recompute(); centerOnRoot(0.85); scheduleSave(true);
     });
   });
   document.getElementById('refBtn').addEventListener('click', openRefModal);
@@ -1017,18 +1037,50 @@
     }, 150);
   }
 
+  function normalizeDoc(d) {
+    if (!d || !d.nodes || typeof d.rootId !== 'string' || !d.nodes[d.rootId]) return null;
+    for (var id in d.nodes) {
+      var n = d.nodes[id]; if (!n) continue;
+      n.children = Array.isArray(n.children) ? n.children : [];
+      n.refs = Array.isArray(n.refs) ? n.refs : [];
+      n.collapsed = !!n.collapsed;
+      if (n.text == null) n.text = '';
+    }
+    return { rootId: d.rootId, nodes: d.nodes };
+  }
+  function loadDocument() {
+    return fetch('/api/document', { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.json();
+    }).then(function (res) {
+      var d = normalizeDoc(res && res.content);
+      if (d) { state.doc = d; state.saveStatus = 'saved'; }
+      else {
+        state.doc = MM.generateTree({ count: 80, depth: 5 });
+        state.saveStatus = 'idle';
+        scheduleSave(true);
+      }
+    }).catch(function () {
+      state.doc = MM.generateTree({ count: 80, depth: 5 });
+      state.saveStatus = 'offline';
+    });
+  }
+
   function init() {
     MM.setMeasurer(makeMeasurer());
     resize();
     window.addEventListener('resize', resize);
+    window.addEventListener('beforeunload', function () { if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; doSave(); } });
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; doSave(); } });
     state.history = new MM.History(100);
-    state.doc = MM.generateTree({ count: 120, depth: 5 });
-    recompute();
-    centerOnRoot(0.85);
-    requestAnimationFrame(loop);
-    if (/[?&]demo=1\b/.test(window.location.search)) setTimeout(runDemo, 300);
-    if (/[?&]etest=1\b/.test(window.location.search)) setTimeout(runEditTest, 300);
-    if (/[?&]searchtest=1\b/.test(window.location.search)) setTimeout(openSearchModal, 400);
+    loadDocument().then(function () {
+      recompute();
+      centerOnRoot(0.85);
+      requestAnimationFrame(loop);
+      if (/[?&]demo=1\b/.test(window.location.search)) setTimeout(runDemo, 300);
+      if (/[?&]etest=1\b/.test(window.location.search)) setTimeout(runEditTest, 300);
+      if (/[?&]searchtest=1\b/.test(window.location.search)) setTimeout(openSearchModal, 400);
+    });
   }
   init();
 
