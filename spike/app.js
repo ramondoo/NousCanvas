@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'm1s1';
+  var APP_VERSION = 'm1s3';
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {
@@ -319,6 +319,7 @@
     }
   });
   document.addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229) return;
     var tag = (document.activeElement && document.activeElement.tagName) || '';
     if (e.code === 'Space' && !state.editingInput && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'BUTTON') {
       state.spaceDown = true; e.preventDefault();
@@ -495,6 +496,7 @@
   });
   document.addEventListener('mousedown', function (e) { if (!menuEl.contains(e.target)) hideMenu(); });
   document.addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229) return; // ignore IME composition keys
     if (!document.getElementById('refModal').hidden) {
       if (e.key === 'Escape') { e.preventDefault(); closeRefModal(); }
       return;
@@ -657,7 +659,10 @@
         recompute();
       } else { updateHUD(); }
     }
+    inp.addEventListener('compositionstart', function () { inp._composing = true; });
+    inp.addEventListener('compositionend', function () { setTimeout(function () { inp._composing = false; }, 0); });
     inp.addEventListener('keydown', function (e) {
+      if (e.isComposing || e.keyCode === 229 || inp._composing) return; // IME: Enter confirms composition
       e.stopPropagation();
       if (e.key === 'Enter') { e.preventDefault(); finish(true); }
       else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
@@ -902,6 +907,7 @@
   document.getElementById('refSearch').addEventListener('input', function (e) { renderRefResults(e.target.value); });
   document.getElementById('refModal').addEventListener('mousedown', function (e) { if (e.target === this) closeRefModal(); });
   document.getElementById('refSearch').addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229 || (e.target && e.target._composing)) return;
     if (e.key === 'Escape') { e.preventDefault(); closeRefModal(); }
     else if (e.key === 'Enter') { e.preventDefault(); if (state.refPendingTargetId) confirmRef(); }
   });
@@ -912,8 +918,14 @@
   document.getElementById('searchInput').addEventListener('input', function (e) { renderSearchResults(e.target.value); });
   document.getElementById('searchModal').addEventListener('mousedown', function (e) { if (e.target === this) closeSearchModal(); });
   document.getElementById('searchInput').addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229 || (e.target && e.target._composing)) return; // IME: Enter confirms composition
     if (e.key === 'Escape') { e.preventDefault(); closeSearchModal(); }
     else if (e.key === 'Enter') { e.preventDefault(); var first = document.querySelector('#searchResults .result'); if (first) first.click(); }
+  });
+  ['refSearch', 'searchInput'].forEach(function (id) {
+    var el = document.getElementById(id);
+    el.addEventListener('compositionstart', function () { el._composing = true; });
+    el.addEventListener('compositionend', function () { setTimeout(function () { el._composing = false; }, 0); });
   });
 
   // ------------------------------ loop ------------------------------
