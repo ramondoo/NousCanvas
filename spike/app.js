@@ -11,7 +11,7 @@
   var state = {
     doc: null, instTree: null, view: null, layoutResult: null,
     mode: 'right', depthLimit: 0, focusInstanceId: null, selectedIid: null, selectedNodeId: null,
-    multiSel: {}, clipboardNodeId: null, box: null, dragDrop: null, dragTargetIid: null, spaceDown: false,
+    multiSel: {}, clipboardData: null, box: null, dragDrop: null, dragTargetIid: null, spaceDown: false,
     editingInput: null, editingIid: null, history: null,
     refParentNodeId: null, refPendingTargetId: null,
     visitHistory: [],
@@ -288,8 +288,9 @@
     var p = localXY(e), w = screenToWorld(p.x, p.y);
     ptr = { startClientX: e.clientX, startClientY: e.clientY, startPxX: p.x, startPxY: p.y, lastX: e.clientX, lastY: e.clientY, moved: false, mode: null };
     if (e.button === 1 || state.spaceDown) { ptr.mode = 'pan'; canvas.classList.add('dragging'); return; }
+    if (e.metaKey || e.altKey) { ptr.mode = 'box'; if (!e.shiftKey) setSelOnly(null); updateHUD(); return; }
     var hit = MM.hitTest(state.layoutResult, w.x, w.y);
-    var additive = e.shiftKey || e.metaKey || e.ctrlKey;
+    var additive = e.shiftKey || e.ctrlKey;
     if (hit) {
       ptr.iid = hit; ptr.nodeId = state.view.nodeOf[hit];
       if (additive) { toggleSel(hit); ptr.mode = null; return; }
@@ -299,9 +300,8 @@
       updateHUD();
       recordVisit(state.view.nodeOf[hit], hit);
     } else {
-      ptr.mode = 'box';
-      if (!additive) setSelOnly(null);
-      updateHUD();
+      ptr.mode = 'pan';
+      canvas.classList.add('dragging');
     }
   });
   document.addEventListener('keydown', function (e) {
@@ -570,15 +570,15 @@
   function copySelected() {
     var nid = state.selectedNodeId;
     if (!nid || !state.doc.nodes[nid]) return;
-    state.clipboardNodeId = nid;
+    state.clipboardData = MM.serializeSubtree(state.doc, nid);
   }
   function pasteIntoSelected() {
-    var src = state.clipboardNodeId;
-    if (!src || !state.doc.nodes[src]) return;
+    var data = state.clipboardData;
+    if (!data) return;
     var targetNodeId = state.selectedNodeId || state.doc.rootId;
     var parentIid = state.selectedIid || state.view.rootId;
     var before = MM.cloneDoc(state.doc);
-    var newId = MM.pasteSubtree(state.doc, targetNodeId, src);
+    var newId = MM.insertSerialized(state.doc, targetNodeId, data);
     if (!newId) return;
     state.history.record(before);
     recompute();
@@ -592,7 +592,7 @@
   function cutSelected() {
     var nid = state.selectedNodeId;
     if (!nid || nid === state.doc.rootId) return;
-    state.clipboardNodeId = nid;
+    state.clipboardData = MM.serializeSubtree(state.doc, nid);
     deleteSelected();
   }
   function undo() { if (!state.history) return; var prev = state.history.undo(state.doc); if (!prev) return; state.doc = prev; recompute(); }

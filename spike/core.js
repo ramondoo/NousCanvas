@@ -281,6 +281,30 @@ var MM = (function () {
     return newId;
   }
 
+  function serializeSubtree(doc, nodeId) {
+    var n = doc.nodes[nodeId]; if (!n) return null;
+    function ser(x) {
+      return { text: x.text, collapsed: !!x.collapsed, refs: x.refs.slice(), children: x.children.map(function (cid) { return ser(doc.nodes[cid]); }) };
+    }
+    return ser(n);
+  }
+  function insertSerialized(doc, targetParentId, data, index) {
+    var tp = doc.nodes[targetParentId]; if (!tp || !data) return null;
+    function build(d, parentId) {
+      var id = nextId(doc);
+      var n = makeNode(id, parentId, d.text);
+      n.collapsed = !!d.collapsed;
+      n.refs = (d.refs || []).filter(function (t) { return !!doc.nodes[t]; });
+      doc.nodes[id] = n;
+      for (var i = 0; i < (d.children || []).length; i++) n.children.push(build(d.children[i], id));
+      return id;
+    }
+    var newId = build(data, targetParentId);
+    var idx = (index == null || index < 0 || index > tp.children.length) ? tp.children.length : index;
+    tp.children.splice(idx, 0, newId);
+    return newId;
+  }
+
   // ------------------------------- Layout -------------------------------
   var H_GAP = 52, V_GAP = 14;
 
@@ -413,6 +437,7 @@ var MM = (function () {
     cloneDoc: cloneDoc, History: History, nextId: nextId,
     addChild: addChild, addSibling: addSibling, setText: setText, deleteNode: deleteNode,
     canMove: canMove, moveNode: moveNode, pasteSubtree: pasteSubtree,
+    serializeSubtree: serializeSubtree, insertSerialized: insertSerialized,
     layout: layout, layoutRight: layoutRight, layoutBalanced: layoutBalanced,
     hitTest: hitTest, findOverlaps: findOverlaps, H_GAP: H_GAP, V_GAP: V_GAP
   };

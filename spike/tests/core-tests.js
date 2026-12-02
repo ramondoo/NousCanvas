@@ -151,6 +151,17 @@
   MM.setText(ps, pasted, 'pasted-edited');
   eq(ps.nodes.A.text, 'A', 'editing pasted does not change source');
 
+  // ---- clipboard snapshot (cut then paste) ----
+  var cp = base();
+  var snapData = MM.serializeSubtree(cp, 'A');
+  ok(snapData && snapData.children.length === 2, 'serialize A has 2 children');
+  ok(MM.deleteNode(cp, 'A'), 'cut deletes A');
+  var cpCount = Object.keys(cp.nodes).length;
+  var pastedSnap = MM.insertSerialized(cp, 'B', snapData);
+  ok(!!pastedSnap, 'paste from snapshot works after source deleted');
+  eq(Object.keys(cp.nodes).length, cpCount + 4, 'snapshot paste adds 4 nodes');
+  eq(cp.nodes[pastedSnap].text, 'A', 'snapshot text preserved');
+
   // ---- reference search / canReference (M1 modal) ----
   var sr = base();
   eq(MM.searchNodes(sr, '').length, 7, 'search empty returns all nodes');
