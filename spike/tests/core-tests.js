@@ -128,6 +128,29 @@
   MM.setText(rl, 'A', 'shared-edited');
   eq(rl.nodes[rlt.instances[rlRefA].nodeId].text, 'shared-edited', 'edit propagates to reference (shared nodeId)');
 
+  // ---- move / paste ----
+  var mv = base();
+  ok(MM.canMove(mv, 'A', 'R'), 'canMove A under R (reorder) true');
+  ok(!MM.canMove(mv, 'A', 'A1'), 'cannot move A under its descendant A1');
+  ok(!MM.canMove(mv, 'R', 'A'), 'cannot move root');
+  ok(!MM.canMove(mv, 'A', 'A'), 'cannot move under self');
+  ok(MM.moveNode(mv, 'A', 'B'), 'move A under B');
+  eq(mv.nodes.A.parentId, 'B', 'A parent updated');
+  ok(mv.nodes.B.children.indexOf('A') >= 0, 'B children contains A');
+  ok(mv.nodes.R.children.indexOf('A') < 0, 'R no longer contains A');
+  eq(MM.buildInstanceTree(mv, {}).order.length, 7, 'instance count preserved after move');
+
+  var ps = base();
+  var psCount = Object.keys(ps.nodes).length;
+  var pasted = MM.pasteSubtree(ps, 'B', 'A');
+  ok(!!pasted && pasted !== 'A', 'paste returns new id');
+  eq(Object.keys(ps.nodes).length, psCount + 4, 'paste deep-copies A subtree (+4 nodes)');
+  eq(ps.nodes[pasted].parentId, 'B', 'pasted root parent is B');
+  ok(ps.nodes.B.children.indexOf(pasted) >= 0, 'B contains pasted root');
+  eq(ps.nodes[pasted].text, ps.nodes.A.text, 'pasted text matches source');
+  MM.setText(ps, pasted, 'pasted-edited');
+  eq(ps.nodes.A.text, 'A', 'editing pasted does not change source');
+
   // ---- reference search / canReference (M1 modal) ----
   var sr = base();
   eq(MM.searchNodes(sr, '').length, 7, 'search empty returns all nodes');

@@ -11,6 +11,7 @@
   var state = {
     doc: null, instTree: null, view: null, layoutResult: null,
     mode: 'right', depthLimit: 0, focusInstanceId: null, selectedIid: null, selectedNodeId: null,
+    multiSel: {}, clipboardNodeId: null, box: null, dragDrop: null, dragTargetIid: null, spaceDown: false,
     editingInput: null, editingIid: null, history: null,
     refParentNodeId: null, refPendingTargetId: null,
     visitHistory: [],
@@ -53,6 +54,7 @@
       state.selectedIid = (home && state.layoutResult.pos[home]) ? home : null;
     }
     if (state.selectedIid) state.selectedNodeId = state.view.nodeOf[state.selectedIid];
+    for (var mi in state.multiSel) if (!state.layoutResult.pos[mi]) delete state.multiSel[mi];
     updateCrumb();
     updateHUD();
     updateUndoButtons();
@@ -142,8 +144,9 @@
     var vis = state.view ? state.view.order.length : 0;
     var inst = state.instTree ? state.instTree.order.length : 0;
     var total = state.doc ? Object.keys(state.doc.nodes).length : 0;
+    var selCount = (state.selectedIid ? 1 : 0) + Object.keys(state.multiSel || {}).length;
     hudEl.textContent = state.mode + ' · 可见实例 ' + vis + '/' + inst + ' · 节点 ' + total +
-      ' · 引用 ' + state.refCount + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps';
+      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps';
   }
 
   // ------------------------------ drawing ------------------------------
@@ -184,7 +187,7 @@
       var p = L.pos[iid];
       var node = state.doc.nodes[V.nodeOf[iid]];
       var isRef = V.kindOf[iid] === 'ref';
-      var isSel = state.selectedIid === iid;
+      var isSel = isSelected(iid);
       var isFocus = state.focusInstanceId === iid;
       roundRect(p.x, p.y, p.w, p.h, 8);
       ctx.fillStyle = isSel ? '#dbeafe' : (isRef ? '#faf5ff' : '#ffffff');
@@ -210,6 +213,19 @@
         ctx.font = '13px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
       }
     }
+
+    if (state.dragTargetIid && L.pos[state.dragTargetIid]) {
+      var dp = L.pos[state.dragTargetIid];
+      ctx.setLineDash([4, 4]); ctx.lineWidth = 2; ctx.strokeStyle = '#16a34a';
+      roundRect(dp.x - 4, dp.y - 4, dp.w + 8, dp.h + 8, 10); ctx.stroke(); ctx.setLineDash([]);
+    }
+    if (state.box) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      var bx = Math.min(state.box.x0, state.box.x1), by = Math.min(state.box.y0, state.box.y1);
+      var bw = Math.abs(state.box.x1 - state.box.x0), bh = Math.abs(state.box.y1 - state.box.y0);
+      ctx.fillStyle = 'rgba(37,99,235,0.08)'; ctx.fillRect(bx, by, bw, bh);
+      ctx.setLineDash([4, 3]); ctx.lineWidth = 1; ctx.strokeStyle = '#2563eb'; ctx.strokeRect(bx, by, bw, bh); ctx.setLineDash([]);
+    }
   }
 
   // ------------------------------ events ------------------------------
@@ -217,7 +233,7 @@
   function localXY(ev) { var r = canvas.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; }
   function setFocus(iid) {
     state.focusInstanceId = iid;
-    if (iid) { state.selectedIid = iid; state.selectedNodeId = state.view.nodeOf[iid]; }
+    if (iid) { state.selectedIid = iid; state.selectedNodeId = state.view.nodeOf[iid]; state.multiSel = {}; }
     recompute();
     if (iid) fitView(); else centerOnRoot(0.85);
     if (iid) {
@@ -233,36 +249,149 @@
     positionEditor();
   }
 
-  var dragging = false, didMove = false, lastX = 0, lastY = 0;
-  canvas.addEventListener('mousedown', function (e) {
-    if (e.button !== 0) return;
-    if (state.editingInput) state.editingInput.blur();
-    dragging = true; didMove = false; lastX = e.clientX; lastY = e.clientY;
-    canvas.classList.add('dragging');
-  });
-  window.addEventListener('mousemove', function (e) {
-    if (!dragging) return;
-    var dx = e.clientX - lastX, dy = e.clientY - lastY;
-    if (Math.abs(dx) + Math.abs(dy) > 3) didMove = true;
-    state.camera.tx += dx; state.camera.ty += dy;
-    lastX = e.clientX; lastY = e.clientY;
-  });
-  window.addEventListener('mouseup', function (e) {
-    if (!dragging) return;
-    dragging = false; canvas.classList.remove('dragging');
-    if (didMove) return;
-    var p = localXY(e), w = screenToWorld(p.x, p.y);
-    var hit = MM.hitTest(state.layoutResult, w.x, w.y);
-    state.selectedIid = hit;
-    state.selectedNodeId = hit ? state.view.nodeOf[hit] : null;
+  // ---------------------- selection helpers ----------------------
+  function setSelOnly(iid) {
+    state.selectedIid = iid || null;
+    state.selectedNodeId = iid ? state.view.nodeOf[iid] : null;
+    state.multiSel = {};
+  }
+  function isSelected(iid) { return iid === state.selectedIid || !!state.multiSel[iid]; }
+  function toggleSel(iid) {
+    if (iid === state.selectedIid) {
+      var next = null;
+      for (var k in state.multiSel) { next = k; break; }
+      state.selectedIid = next;
+      state.selectedNodeId = next ? state.view.nodeOf[next] : null;
+      if (next) delete state.multiSel[next];
+    } else if (state.multiSel[iid]) {
+      delete state.multiSel[iid];
+    } else if (!state.selectedIid) {
+      state.selectedIid = iid; state.selectedNodeId = state.view.nodeOf[iid];
+    } else {
+      state.multiSel[iid] = true;
+    }
     updateHUD();
-    if (hit) recordVisit(state.view.nodeOf[hit], hit);
+  }
+  function selectedNodeIds() {
+    var out = {};
+    if (state.selectedIid && state.view.nodeOf[state.selectedIid]) out[state.view.nodeOf[state.selectedIid]] = true;
+    for (var k in state.multiSel) if (state.view.nodeOf[k]) out[state.view.nodeOf[k]] = true;
+    return out;
+  }
+
+  // ---------------------- pointer: pan / box-select / drag ----------------------
+  var ptr = null;
+  canvas.addEventListener('mousedown', function (e) {
+    if (e.button !== 0 && e.button !== 1) return;
+    if (state.editingInput) state.editingInput.blur();
+    e.preventDefault();
+    var p = localXY(e), w = screenToWorld(p.x, p.y);
+    ptr = { startClientX: e.clientX, startClientY: e.clientY, startPxX: p.x, startPxY: p.y, lastX: e.clientX, lastY: e.clientY, moved: false, mode: null };
+    if (e.button === 1 || state.spaceDown) { ptr.mode = 'pan'; canvas.classList.add('dragging'); return; }
+    var hit = MM.hitTest(state.layoutResult, w.x, w.y);
+    var additive = e.shiftKey || e.metaKey || e.ctrlKey;
+    if (hit) {
+      ptr.iid = hit; ptr.nodeId = state.view.nodeOf[hit];
+      if (additive) { toggleSel(hit); ptr.mode = null; return; }
+      if (!isSelected(hit)) setSelOnly(hit);
+      else { state.selectedIid = hit; state.selectedNodeId = state.view.nodeOf[hit]; }
+      ptr.mode = 'node';
+      updateHUD();
+      recordVisit(state.view.nodeOf[hit], hit);
+    } else {
+      ptr.mode = 'box';
+      if (!additive) setSelOnly(null);
+      updateHUD();
+    }
+  });
+  document.addEventListener('keydown', function (e) {
+    var tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (e.code === 'Space' && !state.editingInput && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'BUTTON') {
+      state.spaceDown = true; e.preventDefault();
+    }
+  });
+  document.addEventListener('keyup', function (e) { if (e.code === 'Space') state.spaceDown = false; });
+  window.addEventListener('mousemove', function (e) {
+    if (!ptr) return;
+    if (!ptr.moved && (Math.abs(e.clientX - ptr.startClientX) + Math.abs(e.clientY - ptr.startClientY) > 4)) ptr.moved = true;
+    if (ptr.mode === 'pan') {
+      state.camera.tx += (e.clientX - ptr.lastX); state.camera.ty += (e.clientY - ptr.lastY);
+    } else if (ptr.mode === 'node' && ptr.moved) {
+      var p = localXY(e), w = screenToWorld(p.x, p.y);
+      var over = MM.hitTest(state.layoutResult, w.x, w.y);
+      state.dragDrop = computeDrop(ptr.nodeId, over);
+      state.dragTargetIid = state.dragDrop ? state.dragDrop.targetIid : null;
+      canvas.classList.add('dragging');
+    } else if (ptr.mode === 'box' && ptr.moved) {
+      var bp = localXY(e);
+      state.box = { x0: ptr.startPxX, y0: ptr.startPxY, x1: bp.x, y1: bp.y };
+    }
+    ptr.lastX = e.clientX; ptr.lastY = e.clientY;
+  });
+  window.addEventListener('mouseup', function () {
+    if (!ptr) return;
+    var mode = ptr.mode, moved = ptr.moved;
+    if (mode === 'node' && moved) doDrop(ptr.nodeId);
+    else if (mode === 'box' && moved) finalizeBox();
+    state.box = null; state.dragDrop = null; state.dragTargetIid = null;
+    ptr = null; canvas.classList.remove('dragging');
+    updateHUD();
   });
   canvas.addEventListener('dblclick', function (e) {
     var p = localXY(e), w = screenToWorld(p.x, p.y);
     var hit = MM.hitTest(state.layoutResult, w.x, w.y);
     if (hit) setFocus(hit);
   });
+
+  function finalizeBox() {
+    var b = state.box; if (!b) return;
+    var a = screenToWorld(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
+    var z = screenToWorld(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
+    var hits = [], L = state.layoutResult;
+    for (var iid in L.pos) {
+      var q = L.pos[iid];
+      if (q.x < z.x && q.x + q.w > a.x && q.y < z.y && q.y + q.h > a.y) hits.push(iid);
+    }
+    if (!hits.length) { setSelOnly(null); return; }
+    state.selectedIid = hits[0]; state.selectedNodeId = state.view.nodeOf[hits[0]]; state.multiSel = {};
+    for (var i = 1; i < hits.length; i++) state.multiSel[hits[i]] = true;
+    updateHUD();
+  }
+  function computeDrop(dragNodeId, overIid) {
+    if (!overIid) return null;
+    var overNodeId = state.view.nodeOf[overIid];
+    if (!overNodeId || overNodeId === dragNodeId) return null;
+    var drag = state.doc.nodes[dragNodeId], over = state.doc.nodes[overNodeId];
+    if (!drag || !over) return null;
+    if (over.parentId && drag.parentId && over.parentId === drag.parentId) {
+      if (!MM.canMove(state.doc, dragNodeId, over.parentId)) return null;
+      return { ok: true, parentId: over.parentId, siblingOf: overNodeId, targetIid: overIid };
+    }
+    if (!MM.canMove(state.doc, dragNodeId, overNodeId)) return null;
+    return { ok: true, parentId: overNodeId, siblingOf: null, targetIid: overIid };
+  }
+  function doDrop(dragNodeId) {
+    var d = state.dragDrop; if (!d || !d.ok) return;
+    var parentIid = d.targetIid, newIndex = null;
+    if (d.siblingOf) {
+      parentIid = state.instTree.instances[d.targetIid] ? state.instTree.instances[d.targetIid].parentIid : null;
+      var kids = state.doc.nodes[d.parentId].children;
+      var oldIndex = kids.indexOf(dragNodeId), tIndex = kids.indexOf(d.siblingOf);
+      if (oldIndex >= 0 && oldIndex < tIndex) tIndex--;
+      newIndex = tIndex + 1;
+    }
+    var before = MM.cloneDoc(state.doc);
+    if (!MM.moveNode(state.doc, dragNodeId, d.parentId, newIndex)) return;
+    state.history.record(before);
+    recompute();
+    state.multiSel = {};
+    if (!selectNewChild(parentIid, dragNodeId)) {
+      var home = MM.findHomeInstance(state.doc, state.instTree, dragNodeId);
+      if (home) { state.selectedIid = home; state.selectedNodeId = dragNodeId; }
+    }
+    updateHUD();
+  }
+
   canvas.addEventListener('wheel', function (e) {
     e.preventDefault();
     hideMenu();
@@ -311,13 +440,18 @@
     var nodeId = state.view.nodeOf[instanceId];
     var node = state.doc.nodes[nodeId];
     var home = findHomeInstance(nodeId);
+    function choose() { setSelOnly(instanceId); }
     var items = [{ header: true, label: node.text }];
-    items.push({ label: '新增子节点', action: function () { state.selectedIid = instanceId; state.selectedNodeId = nodeId; addChildToSelected(); } });
+    items.push({ label: '新增子节点', action: function () { choose(); addChildToSelected(); } });
     if (nodeId !== state.doc.rootId) {
-      items.push({ label: '新增同级节点', action: function () { state.selectedIid = instanceId; state.selectedNodeId = nodeId; addSiblingToSelected(); } });
-      items.push({ label: '重命名', action: function () { state.selectedIid = instanceId; state.selectedNodeId = nodeId; startRename(); } });
-      items.push({ label: '删除节点', action: function () { state.selectedIid = instanceId; state.selectedNodeId = nodeId; deleteSelected(); } });
+      items.push({ label: '新增同级节点', action: function () { choose(); addSiblingToSelected(); } });
+      items.push({ label: '重命名', action: function () { choose(); startRename(); } });
+      items.push({ label: '删除节点', action: function () { choose(); deleteSelected(); } });
     }
+    items.push({ sep: true });
+    items.push({ label: '复制子树', action: function () { choose(); copySelected(); } });
+    items.push({ label: '粘贴为子节点', action: function () { choose(); pasteIntoSelected(); } });
+    if (nodeId !== state.doc.rootId) items.push({ label: '剪切子树', action: function () { choose(); cutSelected(); } });
     items.push({ sep: true });
     items.push({ label: '聚焦此节点', action: function () { setFocus(instanceId); } });
     items.push({ label: node.collapsed ? '展开子树' : '折叠子树', action: function () { node.collapsed = !node.collapsed; recompute(); } });
@@ -337,7 +471,7 @@
     var p = localXY(e), w = screenToWorld(p.x, p.y);
     var hit = MM.hitTest(state.layoutResult, w.x, w.y);
     if (hit) {
-      state.selectedIid = hit; state.selectedNodeId = state.view.nodeOf[hit]; updateHUD();
+      setSelOnly(hit); updateHUD();
       showMenu(e.clientX, e.clientY, buildNodeMenu(hit));
     } else {
       var items = [{ header: true, label: '画布' }, { label: '适配视图', action: fitView }];
@@ -356,6 +490,9 @@
     var meta = e.metaKey || e.ctrlKey;
     if (meta && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (meta && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
+    if (meta && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); copySelected(); return; }
+    if (meta && (e.key === 'v' || e.key === 'V')) { e.preventDefault(); pasteIntoSelected(); return; }
+    if (meta && (e.key === 'x' || e.key === 'X')) { e.preventDefault(); cutSelected(); return; }
     if (e.key === 'Tab') { e.preventDefault(); addChildToSelected(); return; }
     if (e.key === 'Enter') { e.preventDefault(); addSiblingToSelected(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
@@ -384,8 +521,8 @@
       var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
       if (home && state.layoutResult.pos[home]) pick = home;
     }
-    if (!pick) { state.selectedIid = null; state.selectedNodeId = nodeId; updateHUD(); return false; }
-    state.selectedIid = pick; state.selectedNodeId = nodeId;
+    if (!pick) { state.selectedIid = null; state.selectedNodeId = nodeId; state.multiSel = {}; updateHUD(); return false; }
+    state.selectedIid = pick; state.selectedNodeId = nodeId; state.multiSel = {};
     ensureInstanceVisible(pick, 0.85);
     updateHUD();
     renderVisit();
@@ -417,13 +554,46 @@
   }
   function deleteSelected() {
     if (!state.history) return;
-    var nodeId = state.selectedNodeId;
-    if (!nodeId || nodeId === state.doc.rootId) return;
-    var before = MM.cloneDoc(state.doc);
-    if (!MM.deleteNode(state.doc, nodeId)) return;
+    var ids = selectedNodeIds();
+    var keys = Object.keys(ids);
+    if (!keys.length) return;
+    var before = MM.cloneDoc(state.doc), any = false;
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i] === state.doc.rootId) continue;
+      if (MM.deleteNode(state.doc, keys[i])) any = true;
+    }
+    if (!any) return;
     state.history.record(before);
-    state.selectedIid = null; state.selectedNodeId = null;
+    setSelOnly(null);
     recompute();
+  }
+  function copySelected() {
+    var nid = state.selectedNodeId;
+    if (!nid || !state.doc.nodes[nid]) return;
+    state.clipboardNodeId = nid;
+  }
+  function pasteIntoSelected() {
+    var src = state.clipboardNodeId;
+    if (!src || !state.doc.nodes[src]) return;
+    var targetNodeId = state.selectedNodeId || state.doc.rootId;
+    var parentIid = state.selectedIid || state.view.rootId;
+    var before = MM.cloneDoc(state.doc);
+    var newId = MM.pasteSubtree(state.doc, targetNodeId, src);
+    if (!newId) return;
+    state.history.record(before);
+    recompute();
+    state.multiSel = {};
+    if (!selectNewChild(parentIid, newId)) {
+      var home = MM.findHomeInstance(state.doc, state.instTree, newId);
+      if (home) { state.selectedIid = home; state.selectedNodeId = newId; }
+    }
+    updateHUD();
+  }
+  function cutSelected() {
+    var nid = state.selectedNodeId;
+    if (!nid || nid === state.doc.rootId) return;
+    state.clipboardNodeId = nid;
+    deleteSelected();
   }
   function undo() { if (!state.history) return; var prev = state.history.undo(state.doc); if (!prev) return; state.doc = prev; recompute(); }
   function redo() { if (!state.history) return; var next = state.history.redo(state.doc); if (!next) return; state.doc = next; recompute(); }
@@ -520,14 +690,14 @@
       var iid = entry.iid;
       if (iid && state.instTree.instances[iid]) {
         if (state.layoutResult.pos[iid]) {
-          state.selectedIid = iid; state.selectedNodeId = entry.nodeId;
+          state.selectedIid = iid; state.selectedNodeId = entry.nodeId; state.multiSel = {};
           centerOnInstance(iid, 0.85); updateHUD();
         } else { setFocus(iid); }
       } else {
         var home = MM.findHomeInstance(state.doc, state.instTree, entry.nodeId);
         if (home) {
           if (state.layoutResult.pos[home]) {
-            state.selectedIid = home; state.selectedNodeId = entry.nodeId;
+            state.selectedIid = home; state.selectedNodeId = entry.nodeId; state.multiSel = {};
             centerOnInstance(home, 0.85); updateHUD();
           } else { setFocus(home); }
         }
@@ -596,7 +766,7 @@
     renderRefResults(document.getElementById('refSearch').value);
     var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
     if (home && state.layoutResult.pos[home]) {
-      state.selectedIid = home; state.selectedNodeId = nodeId;
+      state.selectedIid = home; state.selectedNodeId = nodeId; state.multiSel = {};
       centerOnInstance(home, 0.85);
       updateHUD();
       recordVisit(nodeId, home);
@@ -618,7 +788,7 @@
       for (var i = kids.length - 1; i >= 0; i--) {
         var c = kids[i];
         if (state.instTree.instances[c].kind === 'ref' && state.instTree.instances[c].nodeId === target && state.layoutResult.pos[c]) {
-          state.selectedIid = c; state.selectedNodeId = target; centerOnInstance(c, 0.85); recordVisit(target, c); break;
+          state.selectedIid = c; state.selectedNodeId = target; state.multiSel = {}; centerOnInstance(c, 0.85); recordVisit(target, c); break;
         }
       }
     }

@@ -246,6 +246,41 @@ var MM = (function () {
     return true;
   }
 
+  function canMove(doc, nodeId, newParentId) {
+    if (!doc.nodes[nodeId] || !doc.nodes[newParentId]) return false;
+    if (nodeId === doc.rootId || nodeId === newParentId) return false;
+    return !reachable(doc, nodeId, newParentId);
+  }
+  function moveNode(doc, nodeId, newParentId, index) {
+    if (!canMove(doc, nodeId, newParentId)) return false;
+    var node = doc.nodes[nodeId], oldP = doc.nodes[node.parentId];
+    var i = oldP.children.indexOf(nodeId);
+    if (i >= 0) oldP.children.splice(i, 1);
+    var np = doc.nodes[newParentId];
+    var idx = (index == null || index < 0 || index > np.children.length) ? np.children.length : index;
+    np.children.splice(idx, 0, nodeId);
+    node.parentId = newParentId;
+    return true;
+  }
+  // Deep-copy source subtree under target parent (new ids; refs kept as links).
+  function pasteSubtree(doc, targetParentId, sourceNodeId, index) {
+    var src = doc.nodes[sourceNodeId], tp = doc.nodes[targetParentId];
+    if (!src || !tp) return null;
+    function copyNode(s, parentId) {
+      var id = nextId(doc);
+      var n = makeNode(id, parentId, s.text);
+      n.collapsed = !!s.collapsed;
+      n.refs = s.refs.slice();
+      doc.nodes[id] = n;
+      for (var j = 0; j < s.children.length; j++) n.children.push(copyNode(doc.nodes[s.children[j]], id));
+      return id;
+    }
+    var newId = copyNode(src, targetParentId);
+    var idx = (index == null || index < 0 || index > tp.children.length) ? tp.children.length : index;
+    tp.children.splice(idx, 0, newId);
+    return newId;
+  }
+
   // ------------------------------- Layout -------------------------------
   var H_GAP = 52, V_GAP = 14;
 
@@ -377,6 +412,7 @@ var MM = (function () {
     findHomeInstance: findHomeInstance,
     cloneDoc: cloneDoc, History: History, nextId: nextId,
     addChild: addChild, addSibling: addSibling, setText: setText, deleteNode: deleteNode,
+    canMove: canMove, moveNode: moveNode, pasteSubtree: pasteSubtree,
     layout: layout, layoutRight: layoutRight, layoutBalanced: layoutBalanced,
     hitTest: hitTest, findOverlaps: findOverlaps, H_GAP: H_GAP, V_GAP: V_GAP
   };
