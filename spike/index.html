@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>MyMind · M0 Spike</title>
 <style>
@@ -123,7 +124,7 @@
       <button id="redoBtn">重做</button>
     </div>
     <div class="grp">
-      <button id="searchBtn">搜索定位</button>
+      <button id="searchBtn" onclick="window.__mmOpenSearch && window.__mmOpenSearch()">搜索定位</button>
       <button id="refBtn">加引用节点</button>
       <button id="focusBtn">聚焦选中</button>
       <button id="exitFocusBtn">退出聚焦</button>
@@ -164,7 +165,7 @@
   </div>
   <div id="demoCaption" hidden></div>
   <div id="editLayer" class="edit-layer"></div>
-<script src="./core.js"></script>
-<script src="./app.js"></script>
+<script src="./core.js?v=m1s1"></script>
+<script src="./app.js?v=m1s1"></script>
 </body>
 </html>

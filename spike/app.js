@@ -1,6 +1,20 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
+  var APP_VERSION = 'm1s1';
+  function showError(msg) {
+    var b = document.getElementById('errBanner');
+    if (!b) {
+      b = document.createElement('div');
+      b.id = 'errBanner';
+      b.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b91c1c;color:#fff;padding:8px 12px;font:12px/1.4 monospace;white-space:pre-wrap;';
+      document.body.appendChild(b);
+    }
+    b.textContent = String(msg);
+  }
+  window.addEventListener('error', function (e) {
+    showError('JS Error: ' + (e.message || e) + (e.filename ? ' @ ' + e.filename + ':' + e.lineno : ''));
+  });
   var canvas = document.getElementById('c');
   var ctx = canvas.getContext('2d');
   var crumbEl = document.getElementById('crumb');
@@ -146,7 +160,7 @@
     var total = state.doc ? Object.keys(state.doc.nodes).length : 0;
     var selCount = (state.selectedIid ? 1 : 0) + Object.keys(state.multiSel || {}).length;
     hudEl.textContent = state.mode + ' · 可见实例 ' + vis + '/' + inst + ' · 节点 ' + total +
-      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps';
+      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps · v' + APP_VERSION;
   }
 
   // ------------------------------ drawing ------------------------------
@@ -848,6 +862,7 @@
     var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
     if (home) { setFocus(home); recordVisit(nodeId, home); }
   }
+  window.__mmOpenSearch = openSearchModal;
 
   // toolbar wiring
   document.querySelectorAll('button[data-mode]').forEach(function (b) {
@@ -1001,6 +1016,7 @@
     requestAnimationFrame(loop);
     if (/[?&]demo=1\b/.test(window.location.search)) setTimeout(runDemo, 300);
     if (/[?&]etest=1\b/.test(window.location.search)) setTimeout(runEditTest, 300);
+    if (/[?&]searchtest=1\b/.test(window.location.search)) setTimeout(openSearchModal, 400);
   }
   init();
 
