@@ -1,0 +1,776 @@
+/* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
+(function () {
+  'use strict';
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+  var crumbEl = document.getElementById('crumb');
+  var hudEl = document.getElementById('hud');
+  var menuEl = document.getElementById('ctxmenu');
+  var dpr = 1, fps = 0;
+
+  var state = {
+    doc: null, instTree: null, view: null, layoutResult: null,
+    mode: 'right', depthLimit: 0, focusInstanceId: null, selectedIid: null, selectedNodeId: null,
+    editingInput: null, editingIid: null, history: null,
+    refParentNodeId: null, refPendingTargetId: null,
+    visitHistory: [],
+    suppressVisitRecord: false,
+    camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
+  };
+
+  function now() { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); }
+
+  function makeMeasurer() {
+    return function (text) {
+      var lines = String(text == null ? '' : text).split('\n');
+      ctx.save();
+      ctx.font = '13px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+      var maxW = 0;
+      for (var i = 0; i < lines.length; i++) maxW = Math.max(maxW, ctx.measureText(lines[i]).width);
+      ctx.restore();
+      return { w: Math.max(44, Math.min(320, maxW + 28)), h: lines.length * 20 + 16 };
+    };
+  }
+
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(canvas.clientWidth * dpr);
+    canvas.height = Math.floor(canvas.clientHeight * dpr);
+  }
+
+  function recompute() {
+    state.instTree = MM.buildInstanceTree(state.doc, {});
+    if (state.focusInstanceId && !state.instTree.instances[state.focusInstanceId]) state.focusInstanceId = null;
+    state.view = MM.applyView(state.doc, state.instTree, { focusInstanceId: state.focusInstanceId, depthLimit: state.depthLimit });
+    var t0 = now();
+    state.layoutResult = MM.layout(state.doc, state.view, state.mode);
+    state.layoutMs = now() - t0;
+    var rc = 0, k;
+    for (k in state.view.kindOf) if (state.view.kindOf[k] === 'ref') rc++;
+    state.refCount = rc;
+    if (state.selectedIid && !state.layoutResult.pos[state.selectedIid]) {
+      var home = (state.selectedNodeId && state.doc.nodes[state.selectedNodeId]) ? MM.findHomeInstance(state.doc, state.instTree, state.selectedNodeId) : null;
+      state.selectedIid = (home && state.layoutResult.pos[home]) ? home : null;
+    }
+    if (state.selectedIid) state.selectedNodeId = state.view.nodeOf[state.selectedIid];
+    updateCrumb();
+    updateHUD();
+    updateUndoButtons();
+    renderVisit();
+  }
+
+  function fitView() {
+    var b = state.layoutResult.bounds, w = canvas.clientWidth, h = canvas.clientHeight, pad = 60;
+    var sx = b.w > 0 ? (w - pad * 2) / b.w : 1;
+    var sy = b.h > 0 ? (h - pad * 2) / b.h : 1;
+    var scale = Math.max(0.05, Math.min(1.4, Math.min(sx, sy)));
+    var cx = (b.minX + b.maxX) / 2, cy = (b.minY + b.maxY) / 2;
+    state.camera.scale = scale;
+    state.camera.tx = w / 2 - cx * scale;
+    state.camera.ty = h / 2 - cy * scale;
+  }
+
+  function centerOnRoot(scale) {
+    var root = state.layoutResult.pos[state.view.rootId];
+    if (!root) return;
+    var w = canvas.clientWidth, h = canvas.clientHeight;
+    state.camera.scale = scale || 1;
+    state.camera.tx = w / 2 - (root.x + root.w / 2) * state.camera.scale;
+    state.camera.ty = h / 2 - root.cy * state.camera.scale;
+  }
+
+  function centerOnInstance(iid, minScale) {
+    var p = iid ? state.layoutResult.pos[iid] : null;
+    if (!p) return;
+    var w = canvas.clientWidth, h = canvas.clientHeight;
+    var sc = state.camera.scale;
+    if (minScale && sc < minScale) sc = minScale;
+    state.camera.scale = sc;
+    state.camera.tx = w / 2 - (p.x + p.w / 2) * sc;
+    state.camera.ty = h / 2 - p.cy * sc;
+  }
+
+  // Keep the node visible with minimal panning (no forced centering / no view jump).
+  function ensureInstanceVisible(iid, minScale) {
+    var p = iid ? state.layoutResult.pos[iid] : null;
+    if (!p) return;
+    var w = canvas.clientWidth, h = canvas.clientHeight;
+    if (minScale && state.camera.scale < minScale) {
+      var mx = w / 2, my = h / 2;
+      var wx = (mx - state.camera.tx) / state.camera.scale;
+      var wy = (my - state.camera.ty) / state.camera.scale;
+      state.camera.scale = minScale;
+      state.camera.tx = mx - wx * minScale;
+      state.camera.ty = my - wy * minScale;
+    }
+    var sc = state.camera.scale, margin = 48;
+    var left = p.x * sc + state.camera.tx, top = p.y * sc + state.camera.ty;
+    var right = left + p.w * sc, bottom = top + p.h * sc;
+    var dx = 0, dy = 0;
+    if (p.w * sc > w - margin * 2) dx = (w - p.w * sc) / 2 - left;
+    else if (left < margin) dx = margin - left;
+    else if (right > w - margin) dx = (w - margin) - right;
+    if (p.h * sc > h - margin * 2) dy = (h - p.h * sc) / 2 - top;
+    else if (top < margin) dy = margin - top;
+    else if (bottom > h - margin) dy = (h - margin) - bottom;
+    state.camera.tx += dx; state.camera.ty += dy;
+    positionEditor();
+  }
+
+  function updateCrumb() {
+    crumbEl.innerHTML = '';
+    if (!state.focusInstanceId) {
+      var e = document.createElement('span');
+      e.className = 'empty'; e.textContent = '未聚焦 · 单击选中，双击节点聚焦；引用节点以虚线 ↗ 标识';
+      crumbEl.appendChild(e); return;
+    }
+    function seg(label, cls, onClick) { var s = document.createElement('span'); s.className = cls; s.textContent = label; if (onClick) s.addEventListener('click', onClick); crumbEl.appendChild(s); }
+    function sep() { var s = document.createElement('span'); s.className = 'sep'; s.textContent = '›'; crumbEl.appendChild(s); }
+    seg('全图', 'seg', function () { setFocus(null); }); sep();
+    var path = MM.computeBreadcrumb(state.doc, state.instTree, state.focusInstanceId);
+    for (var i = 0; i < path.length; i++) {
+      (function (node, last) {
+        var label = (node.kind === 'ref' ? '↗ ' : '') + node.text;
+        if (last) seg(label, 'cur');
+        else seg(label, 'seg', function () { setFocus(node.iid); });
+        if (!last) sep();
+      })(path[i], i === path.length - 1);
+    }
+  }
+
+  function updateHUD() {
+    var vis = state.view ? state.view.order.length : 0;
+    var inst = state.instTree ? state.instTree.order.length : 0;
+    var total = state.doc ? Object.keys(state.doc.nodes).length : 0;
+    hudEl.textContent = state.mode + ' · 可见实例 ' + vis + '/' + inst + ' · 节点 ' + total +
+      ' · 引用 ' + state.refCount + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps';
+  }
+
+  // ------------------------------ drawing ------------------------------
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function draw() {
+    var w = canvas.clientWidth, h = canvas.clientHeight;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (!state.layoutResult) return;
+    if (state.editingInput) positionEditor();
+    var cam = state.camera, L = state.layoutResult, V = state.view;
+    ctx.setTransform(dpr * cam.scale, 0, 0, dpr * cam.scale, dpr * cam.tx, dpr * cam.ty);
+
+    ctx.lineWidth = 1.5;
+    for (var i = 0; i < L.edges.length; i++) {
+      var e = L.edges[i], dx = Math.max(20, Math.abs(e.x2 - e.x1) * 0.5);
+      ctx.strokeStyle = e.kind === 'ref' ? '#a855f7' : '#94a3b8';
+      ctx.setLineDash(e.kind === 'ref' ? [5, 4] : []);
+      ctx.beginPath(); ctx.moveTo(e.x1, e.y1);
+      if (e.dir > 0) ctx.bezierCurveTo(e.x1 + dx, e.y1, e.x2 - dx, e.y2, e.x2, e.y2);
+      else ctx.bezierCurveTo(e.x1 - dx, e.y1, e.x2 + dx, e.y2, e.x2, e.y2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    ctx.font = '13px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+    ctx.textBaseline = 'middle';
+    for (var iid in L.pos) {
+      var p = L.pos[iid];
+      var node = state.doc.nodes[V.nodeOf[iid]];
+      var isRef = V.kindOf[iid] === 'ref';
+      var isSel = state.selectedIid === iid;
+      var isFocus = state.focusInstanceId === iid;
+      roundRect(p.x, p.y, p.w, p.h, 8);
+      ctx.fillStyle = isSel ? '#dbeafe' : (isRef ? '#faf5ff' : '#ffffff');
+      ctx.fill();
+      ctx.setLineDash(isRef ? [5, 4] : []);
+      ctx.lineWidth = (isSel || isFocus) ? 2 : 1;
+      ctx.strokeStyle = isSel ? '#2563eb' : (isFocus ? '#16a34a' : (isRef ? '#a855f7' : '#cbd5e1'));
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      var lines = String(node.text).split('\n');
+      ctx.fillStyle = isRef ? '#6b21a8' : '#0f172a';
+      ctx.textAlign = 'left';
+      var startY = p.cy - (lines.length - 1) * 10;
+      for (var li = 0; li < lines.length; li++) ctx.fillText((li === 0 && isRef ? '↗ ' : '') + lines[li], p.x + 12, startY + li * 20);
+
+      if (V.hasHidden[iid]) {
+        var cx = p.dir < 0 ? (p.x - 8) : (p.x + p.w + 8);
+        ctx.beginPath(); ctx.arc(cx, p.cy, 5, 0, Math.PI * 2);
+        ctx.fillStyle = '#94a3b8'; ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = '9px sans-serif';
+        ctx.fillText('+', cx, p.cy + 0.5);
+        ctx.font = '13px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+      }
+    }
+  }
+
+  // ------------------------------ events ------------------------------
+  function screenToWorld(sx, sy) { var c = state.camera; return { x: (sx - c.tx) / c.scale, y: (sy - c.ty) / c.scale }; }
+  function localXY(ev) { var r = canvas.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; }
+  function setFocus(iid) {
+    state.focusInstanceId = iid;
+    if (iid) { state.selectedIid = iid; state.selectedNodeId = state.view.nodeOf[iid]; }
+    recompute();
+    if (iid) fitView(); else centerOnRoot(0.85);
+    if (iid) {
+      var nid = state.instTree.instances[iid] ? state.instTree.instances[iid].nodeId : state.view.nodeOf[iid];
+      recordVisit(nid, iid);
+    }
+  }
+  function zoomAt(sx, sy, factor) {
+    var c = state.camera;
+    var wx = (sx - c.tx) / c.scale, wy = (sy - c.ty) / c.scale;
+    c.scale = Math.max(0.05, Math.min(4, c.scale * factor));
+    c.tx = sx - wx * c.scale; c.ty = sy - wy * c.scale;
+    positionEditor();
+  }
+
+  var dragging = false, didMove = false, lastX = 0, lastY = 0;
+  canvas.addEventListener('mousedown', function (e) {
+    if (e.button !== 0) return;
+    if (state.editingInput) state.editingInput.blur();
+    dragging = true; didMove = false; lastX = e.clientX; lastY = e.clientY;
+    canvas.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', function (e) {
+    if (!dragging) return;
+    var dx = e.clientX - lastX, dy = e.clientY - lastY;
+    if (Math.abs(dx) + Math.abs(dy) > 3) didMove = true;
+    state.camera.tx += dx; state.camera.ty += dy;
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  window.addEventListener('mouseup', function (e) {
+    if (!dragging) return;
+    dragging = false; canvas.classList.remove('dragging');
+    if (didMove) return;
+    var p = localXY(e), w = screenToWorld(p.x, p.y);
+    var hit = MM.hitTest(state.layoutResult, w.x, w.y);
+    state.selectedIid = hit;
+    state.selectedNodeId = hit ? state.view.nodeOf[hit] : null;
+    updateHUD();
+    if (hit) recordVisit(state.view.nodeOf[hit], hit);
+  });
+  canvas.addEventListener('dblclick', function (e) {
+    var p = localXY(e), w = screenToWorld(p.x, p.y);
+    var hit = MM.hitTest(state.layoutResult, w.x, w.y);
+    if (hit) setFocus(hit);
+  });
+  canvas.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    hideMenu();
+    var p = localXY(e);
+    zoomAt(p.x, p.y, e.deltaY < 0 ? 1.1 : 1 / 1.1);
+  }, { passive: false });
+
+  // Safari trackpad pinch -> zoom the canvas (not the whole page).
+  var pinchStartScale = 1;
+  canvas.addEventListener('gesturestart', function (e) { e.preventDefault(); pinchStartScale = state.camera.scale; });
+  canvas.addEventListener('gesturechange', function (e) {
+    e.preventDefault();
+    var p = localXY(e);
+    var target = pinchStartScale * (e.scale || 1);
+    zoomAt(p.x, p.y, target / state.camera.scale);
+  });
+  canvas.addEventListener('gestureend', function (e) { e.preventDefault(); });
+
+  // --------------------------- context menu ---------------------------
+  function hideMenu() { menuEl.hidden = true; menuEl.innerHTML = ''; }
+  function showMenu(clientX, clientY, items) {
+    menuEl.innerHTML = '';
+    for (var i = 0; i < items.length; i++) {
+      (function (it) {
+        if (it.sep) { var s = document.createElement('div'); s.className = 'sep'; menuEl.appendChild(s); return; }
+        var d = document.createElement('div');
+        d.className = 'item' + (it.header ? ' header' : '');
+        d.textContent = it.label;
+        if (!it.header) d.addEventListener('click', function (ev) { ev.stopPropagation(); var fn = it.action; hideMenu(); if (fn) fn(); });
+        menuEl.appendChild(d);
+      })(items[i]);
+    }
+    menuEl.hidden = false;
+    menuEl.style.left = '0px'; menuEl.style.top = '0px';
+    var r = menuEl.getBoundingClientRect();
+    var x = clientX, y = clientY;
+    if (x + r.width > window.innerWidth - 8) x = window.innerWidth - r.width - 8;
+    if (y + r.height > window.innerHeight - 8) y = window.innerHeight - r.height - 8;
+    if (x < 8) x = 8;
+    if (y < 8) y = 8;
+    menuEl.style.left = x + 'px'; menuEl.style.top = y + 'px';
+  }
+  // Home instance of a node (via normal parent chain from root).
+  function findHomeInstance(nodeId) { return MM.findHomeInstance(state.doc, state.instTree, nodeId); }
+  function buildNodeMenu(instanceId) {
+    var nodeId = state.view.nodeOf[instanceId];
+    var node = state.doc.nodes[nodeId];
+    var home = findHomeInstance(nodeId);
+    var items = [{ header: true, label: node.text }];
+    items.push({ label: '新增子节点', action: function () { state.selectedIid = instanceId; state.selectedNodeId = nodeId; addChildToSelected(); } });
+    if (nodeId !== state.doc.rootId) {
+      items.push({ label: '新增同级节点', action: function () { state.selectedIid = instanceId; state.selectedNodeId = nodeId; addSiblingToSelected(); } });
+      items.push({ label: '重命名', action: function () { state.selectedIid = instanceId; state.selectedNodeId = nodeId; startRename(); } });
+      items.push({ label: '删除节点', action: function () { state.selectedIid = instanceId; state.selectedNodeId = nodeId; deleteSelected(); } });
+    }
+    items.push({ sep: true });
+    items.push({ label: '聚焦此节点', action: function () { setFocus(instanceId); } });
+    items.push({ label: node.collapsed ? '展开子树' : '折叠子树', action: function () { node.collapsed = !node.collapsed; recompute(); } });
+    if (home && home !== instanceId) {
+      items.push({ sep: true });
+      items.push({ label: '打开原始节点', action: function () { setFocus(home); } });
+    }
+    if (state.focusInstanceId) {
+      items.push({ sep: true });
+      items.push({ label: '退出聚焦', action: function () { setFocus(null); } });
+    }
+    return items;
+  }
+  canvas.addEventListener('contextmenu', function (e) {
+    e.preventDefault();
+    if (state.editingInput) state.editingInput.blur();
+    var p = localXY(e), w = screenToWorld(p.x, p.y);
+    var hit = MM.hitTest(state.layoutResult, w.x, w.y);
+    if (hit) {
+      state.selectedIid = hit; state.selectedNodeId = state.view.nodeOf[hit]; updateHUD();
+      showMenu(e.clientX, e.clientY, buildNodeMenu(hit));
+    } else {
+      var items = [{ header: true, label: '画布' }, { label: '适配视图', action: fitView }];
+      if (state.focusInstanceId) items.push({ label: '退出聚焦', action: function () { setFocus(null); } });
+      showMenu(e.clientX, e.clientY, items);
+    }
+  });
+  document.addEventListener('mousedown', function (e) { if (!menuEl.contains(e.target)) hideMenu(); });
+  document.addEventListener('keydown', function (e) {
+    if (!document.getElementById('refModal').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeRefModal(); }
+      return;
+    }
+    var tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (state.editingInput || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
+    var meta = e.metaKey || e.ctrlKey;
+    if (meta && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+    if (meta && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
+    if (e.key === 'Tab') { e.preventDefault(); addChildToSelected(); return; }
+    if (e.key === 'Enter') { e.preventDefault(); addSiblingToSelected(); return; }
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
+    if (e.key === 'F2') { e.preventDefault(); startRename(); return; }
+    if (e.key === 'Escape') { hideMenu(); closeRefModal(); return; }
+  });
+  window.addEventListener('resize', hideMenu);
+
+
+  // --------------------------- editing ops ---------------------------
+  function updateUndoButtons() {
+    var u = document.getElementById('undoBtn'), r = document.getElementById('redoBtn');
+    if (!u || !r || !state.history) return;
+    u.disabled = !state.history.canUndo();
+    r.disabled = !state.history.canRedo();
+  }
+  function selectNewChild(parentIid, nodeId) {
+    var pick = null;
+    if (parentIid && state.instTree.instances[parentIid]) {
+      var kids = state.instTree.instances[parentIid].children;
+      for (var i = 0; i < kids.length; i++) {
+        if (state.instTree.instances[kids[i]].nodeId === nodeId) { pick = kids[i]; break; }
+      }
+    }
+    if (!pick || !state.layoutResult.pos[pick]) {
+      var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
+      if (home && state.layoutResult.pos[home]) pick = home;
+    }
+    if (!pick) { state.selectedIid = null; state.selectedNodeId = nodeId; updateHUD(); return false; }
+    state.selectedIid = pick; state.selectedNodeId = nodeId;
+    ensureInstanceVisible(pick, 0.85);
+    updateHUD();
+    renderVisit();
+    return true;
+  }
+  function addChildToSelected() {
+    if (!state.history) return;
+    var parentIid = state.selectedIid || state.view.rootId;
+    var parentNodeId = state.selectedIid ? state.selectedNodeId : (state.view.nodeOf[state.view.rootId] || state.doc.rootId);
+    var before = MM.cloneDoc(state.doc);
+    var newId = MM.addChild(state.doc, parentNodeId, '新节点');
+    if (!newId) return;
+    state.history.record(before);
+    recompute();
+    if (selectNewChild(parentIid, newId)) startRename();
+  }
+  function addSiblingToSelected() {
+    if (!state.history) return;
+    var nodeId = state.selectedNodeId;
+    if (!nodeId || nodeId === state.doc.rootId) return;
+    var selIid = state.selectedIid;
+    var parentIid = (selIid && state.instTree.instances[selIid]) ? state.instTree.instances[selIid].parentIid : null;
+    var before = MM.cloneDoc(state.doc);
+    var newId = MM.addSibling(state.doc, nodeId, '新节点');
+    if (!newId) return;
+    state.history.record(before);
+    recompute();
+    if (selectNewChild(parentIid, newId)) startRename();
+  }
+  function deleteSelected() {
+    if (!state.history) return;
+    var nodeId = state.selectedNodeId;
+    if (!nodeId || nodeId === state.doc.rootId) return;
+    var before = MM.cloneDoc(state.doc);
+    if (!MM.deleteNode(state.doc, nodeId)) return;
+    state.history.record(before);
+    state.selectedIid = null; state.selectedNodeId = null;
+    recompute();
+  }
+  function undo() { if (!state.history) return; var prev = state.history.undo(state.doc); if (!prev) return; state.doc = prev; recompute(); }
+  function redo() { if (!state.history) return; var next = state.history.redo(state.doc); if (!next) return; state.doc = next; recompute(); }
+  function positionEditor() {
+    if (!state.editingInput) return;
+    var layer = document.getElementById('editLayer');
+    if (!layer) return;
+    var rect = canvas.getBoundingClientRect();
+    layer.style.left = rect.left + 'px';
+    layer.style.top = rect.top + 'px';
+    layer.style.width = rect.width + 'px';
+    layer.style.height = rect.height + 'px';
+    layer.style.transform = 'translate(' + state.camera.tx + 'px,' + state.camera.ty + 'px) scale(' + state.camera.scale + ')';
+    layer.scrollLeft = 0; layer.scrollTop = 0;
+  }
+  function startRename() {
+    if (state.editingInput || !state.selectedIid) return;
+    var iid = state.selectedIid, p = state.layoutResult.pos[iid];
+    if (!p) return;
+    var nodeId = state.view.nodeOf[iid], node = state.doc.nodes[nodeId];
+    var layer = document.getElementById('editLayer');
+    if (!layer) return;
+    var inp = document.createElement('input');
+    inp.type = 'text'; inp.className = 'inline-edit'; inp.value = node.text;
+    inp.style.left = p.x + 'px'; inp.style.top = p.y + 'px';
+    inp.style.width = p.w + 'px'; inp.style.height = p.h + 'px';
+    inp.style.fontSize = '13px';
+    inp.style.lineHeight = Math.max(10, p.h - 4) + 'px';
+    layer.appendChild(inp);
+    state.editingInput = inp; state.editingIid = iid;
+    positionEditor();
+    var done = false;
+    function finish(save) {
+      if (done) return; done = true;
+      var val = inp.value;
+      if (inp.parentNode) inp.parentNode.removeChild(inp);
+      state.editingInput = null; state.editingIid = null;
+      if (save && val !== node.text) {
+        var before = MM.cloneDoc(state.doc);
+        MM.setText(state.doc, nodeId, val);
+        state.history.record(before);
+        recompute();
+      } else { updateHUD(); }
+    }
+    inp.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    inp.addEventListener('blur', function () { finish(true); });
+    try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); }
+    inp.select();
+    requestAnimationFrame(positionEditor);
+  }
+
+  // --------------------------- visit history ---------------------------
+  function recordVisit(nodeId, iid) {
+    if (state.suppressVisitRecord) return;
+    if (!nodeId || !state.doc.nodes[nodeId]) return;
+    var h = state.visitHistory;
+    if (h.length && h[0].nodeId === nodeId && h[0].iid === (iid || null)) { h[0].ts = Date.now(); renderVisit(); return; }
+    h.unshift({ nodeId: nodeId, iid: iid || null, text: state.doc.nodes[nodeId].text, ts: Date.now() });
+    if (h.length > 30) h.length = 30;
+    renderVisit();
+  }
+  function renderVisit() {
+    var list = document.getElementById('visitList');
+    if (!list || !state.visitHistory) return;
+    list.innerHTML = '';
+    var h = state.visitHistory;
+    if (!h.length) {
+      var e = document.createElement('div'); e.className = 'visit-empty'; e.textContent = '暂无访问记录'; list.appendChild(e); return;
+    }
+    var curNode = state.selectedNodeId;
+    for (var i = 0; i < h.length; i++) {
+      (function (entry) {
+        var exists = !!state.doc.nodes[entry.nodeId];
+        var text = exists ? state.doc.nodes[entry.nodeId].text : entry.text;
+        var isRef = entry.iid && state.instTree && state.instTree.instances[entry.iid] && state.instTree.instances[entry.iid].kind === 'ref';
+        var row = document.createElement('div');
+        row.className = 'visit-item' + (entry.nodeId === curNode ? ' current' : '') + (exists ? '' : ' disabled');
+        row.title = text;
+        row.textContent = (isRef ? '↗ ' : '') + text;
+        if (exists) row.addEventListener('click', function () { gotoVisit(entry); });
+        list.appendChild(row);
+      })(h[i]);
+    }
+  }
+  function gotoVisit(entry) {
+    if (!state.doc.nodes[entry.nodeId]) return;
+    var prevSuppress = state.suppressVisitRecord;
+    state.suppressVisitRecord = true;   // clicking history must NOT modify history
+    try {
+      var iid = entry.iid;
+      if (iid && state.instTree.instances[iid]) {
+        if (state.layoutResult.pos[iid]) {
+          state.selectedIid = iid; state.selectedNodeId = entry.nodeId;
+          centerOnInstance(iid, 0.85); updateHUD();
+        } else { setFocus(iid); }
+      } else {
+        var home = MM.findHomeInstance(state.doc, state.instTree, entry.nodeId);
+        if (home) {
+          if (state.layoutResult.pos[home]) {
+            state.selectedIid = home; state.selectedNodeId = entry.nodeId;
+            centerOnInstance(home, 0.85); updateHUD();
+          } else { setFocus(home); }
+        }
+      }
+    } finally {
+      state.suppressVisitRecord = prevSuppress;
+    }
+    renderVisit();   // only refresh current highlight; order unchanged
+  }
+  function visitBack() {
+    var h = state.visitHistory, cur = state.selectedNodeId;
+    for (var i = 1; i < h.length; i++) { if (h[i].nodeId !== cur) { gotoVisit(h[i]); return; } }
+  }
+
+  // --------------------------- reference modal ---------------------------
+  function refParentNow() { return state.selectedNodeId || state.doc.rootId; }
+  function homePathText(nodeId) {
+    var parts = [], cur = state.doc.nodes[nodeId], guard = 0;
+    while (cur && guard++ < 500) { parts.unshift(cur.text); cur = cur.parentId ? state.doc.nodes[cur.parentId] : null; }
+    var s = parts.join(' › ');
+    return s.length > 48 ? '…' + s.slice(s.length - 47) : s;
+  }
+  function openRefModal() {
+    if (state.editingInput) state.editingInput.blur();
+    state.refParentNodeId = refParentNow();
+    state.refPendingTargetId = null;
+    var parent = state.doc.nodes[state.refParentNodeId];
+    document.getElementById('refTitle').textContent = '添加引用节点 · 挂到「' + (parent ? parent.text : '根') + '」';
+    document.getElementById('refSearch').value = '';
+    renderRefResults('');
+    document.getElementById('refModal').hidden = false;
+    var inp = document.getElementById('refSearch');
+    inp.focus(); inp.select();
+  }
+  function closeRefModal() {
+    var m = document.getElementById('refModal');
+    if (m) m.hidden = true;
+    state.refPendingTargetId = null;
+  }
+  function renderRefResults(keyword) {
+    var box = document.getElementById('refResults');
+    var confirmBtn = document.getElementById('refConfirm');
+    box.innerHTML = '';
+    var parent = state.refParentNodeId;
+    var list = MM.searchNodes(state.doc, keyword, 80);
+    if (!list.length) {
+      var e = document.createElement('div'); e.className = 'empty'; e.textContent = '没有匹配的节点'; box.appendChild(e);
+    }
+    for (var i = 0; i < list.length; i++) {
+      (function (item) {
+        var ok = MM.canReference(state.doc, parent, item.id);
+        var row = document.createElement('div');
+        row.className = 'result' + (ok ? '' : ' disabled') + (state.refPendingTargetId === item.id ? ' active' : '');
+        var t = document.createElement('div'); t.className = 't'; t.textContent = item.text;
+        if (!ok) { var b = document.createElement('span'); b.className = 'badge'; b.textContent = '不可引用'; t.appendChild(b); }
+        var p = document.createElement('div'); p.className = 'p'; p.textContent = homePathText(item.id);
+        row.appendChild(t); row.appendChild(p);
+        if (ok) row.addEventListener('click', function () { chooseRefTarget(item.id); });
+        box.appendChild(row);
+      })(list[i]);
+    }
+    confirmBtn.disabled = !state.refPendingTargetId;
+  }
+  function chooseRefTarget(nodeId) {
+    state.refPendingTargetId = nodeId;
+    renderRefResults(document.getElementById('refSearch').value);
+    var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
+    if (home && state.layoutResult.pos[home]) {
+      state.selectedIid = home; state.selectedNodeId = nodeId;
+      centerOnInstance(home, 0.85);
+      updateHUD();
+      recordVisit(nodeId, home);
+    } else if (home) {
+      setFocus(home);
+    }
+  }
+  function confirmRef() {
+    var target = state.refPendingTargetId, parent = state.refParentNodeId;
+    if (!target || !MM.canReference(state.doc, parent, target)) return;
+    var before = MM.cloneDoc(state.doc);
+    MM.addReference(state.doc, parent, target);
+    state.history.record(before);
+    closeRefModal();
+    recompute();
+    var pIid = MM.findHomeInstance(state.doc, state.instTree, parent);
+    if (pIid) {
+      var kids = state.instTree.instances[pIid].children;
+      for (var i = kids.length - 1; i >= 0; i--) {
+        var c = kids[i];
+        if (state.instTree.instances[c].kind === 'ref' && state.instTree.instances[c].nodeId === target && state.layoutResult.pos[c]) {
+          state.selectedIid = c; state.selectedNodeId = target; centerOnInstance(c, 0.85); recordVisit(target, c); break;
+        }
+      }
+    }
+    updateHUD();
+  }
+
+  // toolbar wiring
+  document.querySelectorAll('button[data-mode]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      state.mode = b.getAttribute('data-mode');
+      document.querySelectorAll('button[data-mode]').forEach(function (x) { x.classList.toggle('active', x === b); });
+      recompute(); fitView();
+    });
+  });
+  document.getElementById('depth').addEventListener('change', function (e) {
+    state.depthLimit = parseInt(e.target.value, 10) || 0;
+    recompute(); fitView();
+  });
+  document.querySelectorAll('button[data-gen]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var n = parseInt(b.getAttribute('data-gen'), 10);
+      state.doc = MM.generateTree({ count: n, depth: 7 });
+      state.focusInstanceId = null; state.selectedIid = null; state.selectedNodeId = null;
+      state.visitHistory = [];
+      recompute(); centerOnRoot(0.85);
+    });
+  });
+  document.getElementById('refBtn').addEventListener('click', openRefModal);
+  document.getElementById('focusBtn').addEventListener('click', function () {
+    if (state.selectedIid) setFocus(state.selectedIid);
+  });
+  document.getElementById('exitFocusBtn').addEventListener('click', function () { setFocus(null); });
+  document.getElementById('fitBtn').addEventListener('click', fitView);
+  document.getElementById('addChildBtn').addEventListener('click', addChildToSelected);
+  document.getElementById('addSiblingBtn').addEventListener('click', addSiblingToSelected);
+  document.getElementById('renameBtn').addEventListener('click', startRename);
+  document.getElementById('deleteBtn').addEventListener('click', deleteSelected);
+  document.getElementById('undoBtn').addEventListener('click', undo);
+  document.getElementById('redoBtn').addEventListener('click', redo);
+  document.getElementById('refCancel').addEventListener('click', closeRefModal);
+  document.getElementById('refConfirm').addEventListener('click', confirmRef);
+  document.getElementById('refSearch').addEventListener('input', function (e) { renderRefResults(e.target.value); });
+  document.getElementById('refModal').addEventListener('mousedown', function (e) { if (e.target === this) closeRefModal(); });
+  document.getElementById('refSearch').addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { e.preventDefault(); closeRefModal(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (state.refPendingTargetId) confirmRef(); }
+  });
+  document.getElementById('visitBack').addEventListener('click', visitBack);
+  document.getElementById('visitClear').addEventListener('click', function () { state.visitHistory.length = 0; renderVisit(); });
+
+  // ------------------------------ loop ------------------------------
+  var lastTs = 0, frames = 0, fpsT = 0;
+  function loop(ts) {
+    if (lastTs) {
+      frames++;
+      if (fpsT === 0) fpsT = ts;
+      if (ts - fpsT > 500) { fps = Math.round(frames * 1000 / (ts - fpsT)); frames = 0; fpsT = ts; updateHUD(); }
+    }
+    lastTs = ts;
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function demoSetCaption(text) {
+    var el = document.getElementById('demoCaption');
+    if (!el) return;
+    if (!text) { el.hidden = true; el.textContent = ''; return; }
+    el.hidden = false; el.textContent = text;
+  }
+  function demoSelectNode(nodeId) {
+    var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
+    if (home && state.layoutResult.pos[home]) {
+      state.selectedIid = home; state.selectedNodeId = nodeId;
+      centerOnInstance(home, 0.85); updateHUD(); renderVisit();
+    }
+  }
+  function runDemo() {
+    state.doc = MM.generateTree({ count: 40, depth: 4 });
+    state.mode = 'right'; state.focusInstanceId = null; state.selectedIid = null; state.selectedNodeId = null;
+    state.visitHistory = []; state.camera = { scale: 0.9, tx: 0, ty: 0 };
+    document.querySelectorAll('button[data-mode]').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-mode') === 'right'); });
+    recompute(); centerOnRoot(0.9);
+    var t = 0;
+    function step(delay, caption, fn) { t += delay; setTimeout(function () { demoSetCaption(caption); if (fn) fn(); }, t); }
+    step(500, 'MyMind 思维导图 · 演示', null);
+    step(900, '选中「中心主题」', function () {
+      state.selectedIid = 'root'; state.selectedNodeId = state.doc.rootId;
+      centerOnRoot(0.9); updateHUD(); recordVisit(state.doc.rootId, 'root');
+    });
+    step(900, 'Tab 添加子节点「新想法」', function () {
+      var id = MM.addChild(state.doc, state.doc.rootId, '新想法'); recompute(); demoSelectNode(id); recordVisit(id, state.selectedIid);
+    });
+    step(900, 'Enter 添加同级「再一个」', function () {
+      var id = MM.addSibling(state.doc, state.selectedNodeId, '再一个'); recompute(); demoSelectNode(id); recordVisit(id, state.selectedIid);
+    });
+    step(900, 'F2 重命名 → 灵感 A', function () {
+      MM.setText(state.doc, state.selectedNodeId, '灵感 A'); recompute(); demoSelectNode(state.selectedNodeId);
+    });
+    step(1000, '切换「平衡图」布局', function () {
+      state.mode = 'balanced';
+      document.querySelectorAll('button[data-mode]').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-mode') === 'balanced'); });
+      recompute(); fitView();
+    });
+    step(1100, '加入引用节点（虚线 ↗）', function () {
+      var kids = state.instTree.instances['root'].children;
+      if (kids.length >= 3) {
+        var tn = state.instTree.instances[kids[1]].nodeId;
+        var pn = state.instTree.instances[kids[2]].nodeId;
+        if (MM.addReference(state.doc, pn, tn)) { recompute(); fitView(); }
+      }
+    });
+    step(1200, '双击聚焦：只看该节点子树', function () {
+      var kids = state.instTree.instances['root'].children;
+      if (kids.length) setFocus(kids[0]);
+    });
+    step(1200, '访问历史：点条目快速回退', function () {
+      if (state.visitHistory.length > 1) gotoVisit(state.visitHistory[state.visitHistory.length - 1]);
+    });
+    step(1200, '退出聚焦 · 演示结束', function () { setFocus(null); });
+    step(1200, '', function () { demoSetCaption(''); });
+  }
+
+  function runEditTest() {
+    state.doc = MM.generateTree({ count: 20, depth: 3 });
+    state.focusInstanceId = null; state.depthLimit = 0; state.selectedIid = null; state.selectedNodeId = null;
+    state.history = new MM.History(50); state.camera = { scale: 0.9, tx: 0, ty: 0 };
+    recompute(); centerOnRoot(0.9);
+    var kids = state.instTree.instances['root'].children;
+    var iid = kids.length ? kids[0] : 'root';
+    state.selectedIid = iid; state.selectedNodeId = state.view.nodeOf[iid];
+    ensureInstanceVisible(iid, 0.85);
+    startRename();
+    var n = 0;
+    setInterval(function () {
+      n++;
+      zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, (n % 2) ? 1.15 : 1 / 1.15);
+    }, 150);
+  }
+
+  function init() {
+    MM.setMeasurer(makeMeasurer());
+    resize();
+    window.addEventListener('resize', resize);
+    state.history = new MM.History(100);
+    state.doc = MM.generateTree({ count: 120, depth: 5 });
+    recompute();
+    centerOnRoot(0.85);
+    requestAnimationFrame(loop);
+    if (/[?&]demo=1\b/.test(window.location.search)) setTimeout(runDemo, 300);
+    if (/[?&]etest=1\b/.test(window.location.search)) setTimeout(runEditTest, 300);
+  }
+  init();
+
+
+})();

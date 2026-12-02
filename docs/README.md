@@ -6,6 +6,10 @@
 - [requirements.md](./requirements.md) — 需求定稿 v1.4
 - [architecture.md](./architecture.md) — 架构设计（模块划分、内核、后端接口、目录、落地步骤）
 - [m0-validation-plan.md](./m0-validation-plan.md) — M0 技术验证方案（布局 / 投影 / 性能）
+- [m0-results.md](./m0-results.md) — M0 验证结果（25/25 逻辑测试、6/6 浏览器验证、Go/No-Go）
+- [m1-progress.md](./m1-progress.md) — M1 进展（加/改/删节点、撤销重做、键盘流、右键菜单）
+- [demo.mov](./demo.mov) — 自动演示短视频（约 16s：加子节点/加同级/重命名/切布局/加引用/聚焦/历史回退）
+
 
 ## 里程碑
 M0 技术验证 → M1 编辑器内核 → M2 层级·聚焦·路径导航 → M3 上云 → M4 导入导出 → M5 打磨

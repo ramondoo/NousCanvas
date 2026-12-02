@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MyMind · M0 Spike</title>
+<style>
+  :root { --bg:#f8fafc; --panel:#ffffff; --line:#e2e8f0; --ink:#0f172a; --muted:#64748b; --accent:#2563eb; --ok:#16a34a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  #topbar { height: 34px; display: flex; align-items: center; gap: 12px; padding: 0 12px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+  #crumb { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; }
+  #crumb .seg { color: var(--accent); cursor: pointer; padding: 2px 4px; border-radius: 4px; }
+  #crumb .seg:hover { background: #eff6ff; }
+  #crumb .sep { color: var(--muted); }
+  #crumb .cur { color: var(--ink); font-weight: 600; cursor: default; }
+  #crumb .empty { color: var(--muted); }
+  #hud { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 8px 12px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { color: var(--muted); }
+  button, select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button:hover, select:hover { border-color: #cbd5e1; }
+  button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #c { flex: 1 1 auto; display: block; width: 100%; height: 100%; background: var(--bg); cursor: grab; touch-action: none; }
+  #c.dragging { cursor: grabbing; }
+  .ctxmenu { position: fixed; z-index: 50; min-width: 150px; background: #fff;
+    border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(15,23,42,.16); padding: 4px; }
+  .ctxmenu[hidden] { display: none; }
+  .ctxmenu .item { padding: 7px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+  .ctxmenu .item:hover { background: #eff6ff; }
+  .ctxmenu .item.header { color: var(--muted); cursor: default; font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  .ctxmenu .item.header:hover { background: transparent; }
+  .ctxmenu .sep { height: 1px; background: var(--line); margin: 4px 2px; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .edit-layer { position: fixed; z-index: 40; pointer-events: none; transform-origin: 0 0; overflow: visible; }
+  .edit-layer .inline-edit { position: absolute; box-sizing: border-box; border: 2px solid var(--accent);
+    border-radius: 8px; background: #fff; padding: 0 10px; outline: none;
+    font-family: inherit; color: var(--ink); pointer-events: auto; }
+
+  .modal { position: fixed; inset: 0; z-index: 70; background: rgba(15,23,42,.14);
+    display: flex; align-items: flex-start; justify-content: center; }
+  .modal[hidden] { display: none; }
+  .modal-panel { margin-top: 72px; width: 400px; max-width: calc(100vw - 32px); background: #fff;
+    border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 48px rgba(15,23,42,.25); padding: 14px; }
+  .modal-title { font-weight: 600; margin-bottom: 10px; }
+  .modal-input { width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 10px; font: inherit; outline: none; }
+  .modal-input:focus { border-color: var(--accent); }
+  .modal-results { margin-top: 10px; max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .modal-results .empty { padding: 14px; color: var(--muted); text-align: center; }
+  .modal-results .result { padding: 8px 10px; cursor: pointer; border-bottom: 1px solid #f1f5f9; }
+  .modal-results .result:last-child { border-bottom: none; }
+  .modal-results .result:hover { background: #f8fafc; }
+  .modal-results .result.active { background: #eff6ff; outline: 1px solid #bfdbfe; }
+  .modal-results .result.disabled { color: var(--muted); cursor: not-allowed; background: #fafafa; }
+  .modal-results .result .p { color: var(--muted); font-size: 11px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modal-results .result .badge { float: right; font-size: 11px; color: #b91c1c; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  .visit { position: fixed; left: 12px; bottom: 12px; z-index: 30; width: 220px; max-height: 260px;
+    display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line);
+    border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,.12); }
+  .visit-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .visit-title { flex: 1 1 auto; font-weight: 600; color: var(--muted); font-size: 12px; }
+  .visit-head button { padding: 2px 8px; font-size: 12px; }
+  .visit-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px; }
+  .visit-item { padding: 6px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .visit-item:hover { background: #eff6ff; }
+  .visit-item.current { background: #f1f5f9; }
+  .visit-item.disabled { color: var(--muted); cursor: default; text-decoration: line-through; }
+  .visit-empty { padding: 10px; color: var(--muted); text-align: center; font-size: 12px; }
+  #demoCaption { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); z-index: 55;
+    background: rgba(15,23,42,.86); color: #fff; padding: 8px 16px; border-radius: 999px;
+    font-size: 15px; box-shadow: 0 6px 20px rgba(15,23,42,.25); pointer-events: none; }
+  #demoCaption[hidden] { display: none; }
+
+
+
+
+
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div id="crumb" class="crumb"></div>
+    <div id="hud" class="hud">准备中…</div>
+  </header>
+  <div id="toolbar">
+    <div class="grp">
+      <span class="lbl">布局</span>
+      <button data-mode="right" class="active">逻辑图</button>
+      <button data-mode="balanced">平衡图</button>
+    </div>
+    <div class="grp">
+      <span class="lbl">层级</span>
+      <select id="depth">
+        <option value="0">全部</option>
+        <option value="1">1 层</option>
+        <option value="2">2 层</option>
+        <option value="3">3 层</option>
+        <option value="4">4 层</option>
+        <option value="5">5 层</option>
+      </select>
+    </div>
+    <div class="grp">
+      <span class="lbl">生成</span>
+      <button data-gen="300">300 节点</button>
+      <button data-gen="1000">1000</button>
+      <button data-gen="2000">2000</button>
+    </div>
+    <div class="grp">
+      <button id="addChildBtn">加子节点</button>
+      <button id="addSiblingBtn">加同级</button>
+      <button id="renameBtn">重命名</button>
+      <button id="deleteBtn">删除</button>
+      <button id="undoBtn">撤销</button>
+      <button id="redoBtn">重做</button>
+    </div>
+    <div class="grp">
+      <button id="refBtn">加引用节点</button>
+      <button id="focusBtn">聚焦选中</button>
+      <button id="exitFocusBtn">退出聚焦</button>
+      <button id="fitBtn">适配视图</button>
+    </div>
+  </div>
+  <canvas id="c"></canvas>
+</div>
+  <div id="ctxmenu" class="ctxmenu" hidden></div>
+  <div id="refModal" class="modal" hidden>
+    <div class="modal-panel">
+      <div id="refTitle" class="modal-title">添加引用节点</div>
+      <input id="refSearch" class="modal-input" placeholder="输入关键词搜索节点…" />
+      <div id="refResults" class="modal-results"></div>
+      <div class="modal-actions">
+        <button id="refCancel">取消</button>
+        <button id="refConfirm" disabled>确认加为引用</button>
+      </div>
+    </div>
+  </div>
+  <div id="visitPanel" class="visit">
+    <div class="visit-head">
+      <span class="visit-title">访问历史</span>
+      <button id="visitBack" title="返回上一个访问的节点">←</button>
+      <button id="visitClear" title="清空访问历史">清空</button>
+    </div>
+    <div id="visitList" class="visit-list"></div>
+  </div>
+  <div id="demoCaption" hidden></div>
+  <div id="editLayer" class="edit-layer"></div>
+<script src="./core.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

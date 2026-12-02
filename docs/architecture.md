@@ -87,7 +87,8 @@
 Document { id: string; schemaVersion: number; rootId: string;
            nodes: Record<string, Node>; edges: Edge[];
            createdAt: number; updatedAt: number; }
-Node     { id: string; parentId: string | null; children: string[]; // 有序
+Node     { id: string; parentId: string | null; children: string[]; // 普通子节点(有序)
+           refs: string[];                                          // 引用子节点(指向已有节点)
            text: string; collapsed?: boolean; deleted?: boolean;
            createdAt: number; updatedAt: number; }
 Edge     { id: string; type: 'relation' | 'boundary' | 'summary';
@@ -313,6 +314,33 @@ MyMind/
 - 2000 节点在低端机可能需降级为只读 / 降帧，阈值由 M0 确定。
 - 无认证存在公网误用风险，V1 限内测 / 演示。
 - Markdown 导入的多根 / 层级处理规则待定。
+
+## 15. 引用子节点（复用 / DAG 扩展）
+
+### 15.1 语义
+- 子节点分两类：**普通子节点**（`children`）与**引用子节点**（`refs`）。
+- 引用子节点指向一个已存在节点，展示其内容与子树；**不改变**目标节点的父节点（目标保留其“家”位置）。
+- **实时联动**：同一节点只存一份，任何位置的编辑影响所有出现（单一数据源），以此解决重复子节点问题。
+- 折叠按节点共享；引用在视觉上以**虚线 + ↗** 标识（仅入口节点标记为引用，其子树内部为普通边）。
+
+### 15.2 数据模型变更
+`Node` 增加 `refs: string[]`；`children` 仍为普通子节点。文档由“树”变为“带引用的 **DAG（有向无环图）**”。
+
+### 15.3 实例树（Instance Tree）
+同一节点可出现多次，故布局/命中/聚焦不能再用 `nodeId` 作为显示单元：
+- 投影时把「放置（placement）」展开为**实例**：root 及每个 `children`/`refs` 链接各生成一个实例，实例 id 用路径编码（如 `root#0#0`）。
+- 每个实例记录：`nodeId`（共享内容）、`kind`（normal / ref / root）、父实例、子实例。
+- 布局、命中、聚焦、面包屑均基于**实例 id**；节点内容仍共享（`nodeId`）。
+- 聚焦以实例路径定位；面包屑显示祖先实例路径（引用项带 ↗）。
+
+### 15.4 防环与规模保护
+- 引用前 `wouldCreateCycle`：若目标子树可达父节点（含既有引用路径）则拒绝创建。
+- 投影时以祖先栈二次防环；并设 `maxInstances` 上限，避免引用放大导致实例爆炸。
+
+### 15.5 待定（产品）
+- 删除被引用节点的处理（阻止 / 引用置空 / 级联）——V1 暂不做节点删除。
+- 引用的折叠是否逐实例独立（当前按节点共享）。
+
 
 
 
