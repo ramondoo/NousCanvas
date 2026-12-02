@@ -123,6 +123,7 @@
       <button id="redoBtn">重做</button>
     </div>
     <div class="grp">
+      <button id="searchBtn">搜索定位</button>
       <button id="refBtn">加引用节点</button>
       <button id="focusBtn">聚焦选中</button>
       <button id="exitFocusBtn">退出聚焦</button>
@@ -140,6 +141,16 @@
       <div class="modal-actions">
         <button id="refCancel">取消</button>
         <button id="refConfirm" disabled>确认加为引用</button>
+      </div>
+    </div>
+  </div>
+  <div id="searchModal" class="modal" hidden>
+    <div class="modal-panel">
+      <div class="modal-title">搜索定位</div>
+      <input id="searchInput" class="modal-input" placeholder="输入关键词搜索节点…" />
+      <div id="searchResults" class="modal-results"></div>
+      <div class="modal-actions">
+        <button id="searchClose">关闭</button>
       </div>
     </div>
   </div>

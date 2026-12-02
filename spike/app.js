@@ -485,11 +485,16 @@
       if (e.key === 'Escape') { e.preventDefault(); closeRefModal(); }
       return;
     }
+    if (!document.getElementById('searchModal').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeSearchModal(); }
+      return;
+    }
     var tag = (document.activeElement && document.activeElement.tagName) || '';
     if (state.editingInput || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
     var meta = e.metaKey || e.ctrlKey;
     if (meta && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (meta && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
+    if (meta && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); openSearchModal(); return; }
     if (meta && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); copySelected(); return; }
     if (meta && (e.key === 'v' || e.key === 'V')) { e.preventDefault(); pasteIntoSelected(); return; }
     if (meta && (e.key === 'x' || e.key === 'X')) { e.preventDefault(); cutSelected(); return; }
@@ -795,6 +800,55 @@
     updateHUD();
   }
 
+  // --------------------------- search (locate only) ---------------------------
+  function openSearchModal() {
+    if (state.editingInput) state.editingInput.blur();
+    document.getElementById('searchInput').value = '';
+    renderSearchResults('');
+    document.getElementById('searchModal').hidden = false;
+    var inp = document.getElementById('searchInput');
+    inp.focus(); inp.select();
+  }
+  function closeSearchModal() {
+    var m = document.getElementById('searchModal');
+    if (m) m.hidden = true;
+  }
+  function renderSearchResults(keyword) {
+    var box = document.getElementById('searchResults');
+    if (!box) return;
+    box.innerHTML = '';
+    var list = MM.searchNodes(state.doc, keyword, 80);
+    if (!list.length) {
+      var e = document.createElement('div'); e.className = 'empty'; e.textContent = '没有匹配的节点'; box.appendChild(e); return;
+    }
+    for (var i = 0; i < list.length; i++) {
+      (function (item) {
+        var row = document.createElement('div'); row.className = 'result';
+        var t = document.createElement('div'); t.className = 't'; t.textContent = item.text;
+        var p = document.createElement('div'); p.className = 'p'; p.textContent = homePathText(item.id);
+        row.appendChild(t); row.appendChild(p);
+        row.addEventListener('click', function () { chooseSearchResult(item.id); });
+        box.appendChild(row);
+      })(list[i]);
+    }
+  }
+  function chooseSearchResult(nodeId) {
+    closeSearchModal();
+    var pick = null;
+    for (var iid in state.layoutResult.pos) {
+      if (state.view.nodeOf[iid] === nodeId) { pick = iid; break; }
+    }
+    if (pick) {
+      setSelOnly(pick);
+      centerOnInstance(pick, 0.85);
+      recordVisit(nodeId, pick);
+      updateHUD();
+      return;
+    }
+    var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
+    if (home) { setFocus(home); recordVisit(nodeId, home); }
+  }
+
   // toolbar wiring
   document.querySelectorAll('button[data-mode]').forEach(function (b) {
     b.addEventListener('click', function () {
@@ -838,6 +892,14 @@
   });
   document.getElementById('visitBack').addEventListener('click', visitBack);
   document.getElementById('visitClear').addEventListener('click', function () { state.visitHistory.length = 0; renderVisit(); });
+  document.getElementById('searchBtn').addEventListener('click', openSearchModal);
+  document.getElementById('searchClose').addEventListener('click', closeSearchModal);
+  document.getElementById('searchInput').addEventListener('input', function (e) { renderSearchResults(e.target.value); });
+  document.getElementById('searchModal').addEventListener('mousedown', function (e) { if (e.target === this) closeSearchModal(); });
+  document.getElementById('searchInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { e.preventDefault(); closeSearchModal(); }
+    else if (e.key === 'Enter') { e.preventDefault(); var first = document.querySelector('#searchResults .result'); if (first) first.click(); }
+  });
 
   // ------------------------------ loop ------------------------------
   var lastTs = 0, frames = 0, fpsT = 0;
