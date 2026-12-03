@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'm1s4';
+  var APP_VERSION = 'm1s5';
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {
@@ -31,6 +31,8 @@
     visitHistory: [],
     suppressVisitRecord: false,
     saveStatus: 'idle', saveTimer: null,
+    clientId: null, clientName: '', clientColor: '#2563eb',
+    ws: null, wsStatus: 'offline', remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceNodeId: null,
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -160,10 +162,12 @@
     var inst = state.instTree ? state.instTree.order.length : 0;
     var total = state.doc ? Object.keys(state.doc.nodes).length : 0;
     var selCount = (state.selectedIid ? 1 : 0) + Object.keys(state.multiSel || {}).length;
+    var online = state.remoteUsers ? state.remoteUsers.length : 0;
     var saveMap = { idle: '未保存', saving: '保存中…', saved: '已保存', error: '保存失败', offline: '离线' };
     var saveText = saveMap[state.saveStatus] || '';
     hudEl.textContent = state.mode + ' · 可见实例 ' + vis + '/' + inst + ' · 节点 ' + total +
-      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps · v' + APP_VERSION + (saveText ? ' · ' + saveText : '');
+      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 在线 ' + online + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps · v' + APP_VERSION + (saveText ? ' · ' + saveText : '');
+    if (state.ws && state.ws.readyState === 1 && state.selectedNodeId !== state.lastPresenceNodeId) sendPresence();
   }
 
   // ------------------------------ drawing ------------------------------
@@ -231,6 +235,22 @@
       }
     }
 
+    if (state.remoteUsers && state.remoteUsers.length) {
+      for (var ui = 0; ui < state.remoteUsers.length; ui++) {
+        var ru = state.remoteUsers[ui];
+        if (!ru.selection || !ru.selection.nodeId) continue;
+        for (var ri in L.pos) {
+          if (V.nodeOf[ri] !== ru.selection.nodeId) continue;
+          var rp = L.pos[ri];
+          ctx.setLineDash([]); ctx.lineWidth = 2; ctx.strokeStyle = ru.color || '#2563eb';
+          roundRect(rp.x - 3, rp.y - 3, rp.w + 6, rp.h + 6, 10); ctx.stroke();
+          ctx.fillStyle = ru.color || '#2563eb'; ctx.font = '10px -apple-system, sans-serif';
+          ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+          ctx.fillText(ru.name || '', rp.x - 2, rp.y - 5);
+          break;
+        }
+      }
+    }
     if (state.dragTargetIid && L.pos[state.dragTargetIid]) {
       var dp = L.pos[state.dragTargetIid];
       ctx.setLineDash([4, 4]); ctx.lineWidth = 2; ctx.strokeStyle = '#16a34a';
@@ -543,10 +563,10 @@
     state.saveStatus = 'saving'; updateHUD();
     fetch('/api/document', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': state.clientId || '' },
       body: JSON.stringify({ schemaVersion: 1, content: state.doc })
     }).then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
-      .then(function () { state.saveStatus = 'saved'; updateHUD(); })
+      .then(function (j) { if (j && typeof j.revision === 'number') state.revision = j.revision; state.saveStatus = 'saved'; updateHUD(); })
       .catch(function () { state.saveStatus = 'error'; updateHUD(); });
   }
   function commitMutation(before) { state.history.record(before); scheduleSave(); }
@@ -933,6 +953,7 @@
   });
   document.getElementById('visitBack').addEventListener('click', visitBack);
   document.getElementById('visitClear').addEventListener('click', function () { state.visitHistory.length = 0; renderVisit(); });
+  document.getElementById('remoteBannerReload').addEventListener('click', function () { reloadFromServer(); });
   document.getElementById('searchBtn').addEventListener('click', openSearchModal);
   document.getElementById('searchClose').addEventListener('click', closeSearchModal);
   document.getElementById('searchInput').addEventListener('input', function (e) { renderSearchResults(e.target.value); });
@@ -1037,6 +1058,111 @@
     }, 150);
   }
 
+  function ensureClientIdentity() {
+    if (state.clientId) return;
+    try { state.clientId = localStorage.getItem('mymind-client-id') || ''; } catch (e) { state.clientId = ''; }
+    if (!state.clientId) {
+      state.clientId = 'c' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36);
+      try { localStorage.setItem('mymind-client-id', state.clientId); } catch (e) {}
+    }
+    var colors = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d'];
+    var h = 0;
+    for (var i = 0; i < state.clientId.length; i++) h = (h * 31 + state.clientId.charCodeAt(i)) >>> 0;
+    state.clientColor = colors[h % colors.length];
+    state.clientName = '访客-' + state.clientId.slice(-4);
+  }
+  function connectWS() {
+    try {
+      var proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      var ws = new WebSocket(proto + '://' + location.host + '/ws');
+      state.ws = ws;
+      ws.onopen = function () { state.wsStatus = 'online'; sendJoin(); sendPresence(); updateHUD(); };
+      ws.onmessage = function (ev) {
+        var msg = null; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        handleWsMessage(msg);
+      };
+      ws.onclose = function () {
+        state.wsStatus = 'offline'; state.ws = null; state.remoteUsers = []; renderPresence(); updateHUD();
+        setTimeout(connectWS, 2000);
+      };
+      ws.onerror = function () {};
+    } catch (e) { state.wsStatus = 'offline'; setTimeout(connectWS, 3000); }
+  }
+  function sendJoin() {
+    if (state.ws && state.ws.readyState === 1) {
+      state.ws.send(JSON.stringify({ type: 'join', clientId: state.clientId, name: state.clientName, color: state.clientColor }));
+    }
+  }
+  function sendPresence() {
+    if (!state.ws || state.ws.readyState !== 1) return;
+    var nid = state.selectedNodeId;
+    var sel = (nid && state.doc && state.doc.nodes[nid]) ? { nodeId: nid, text: state.doc.nodes[nid].text } : null;
+    state.lastPresenceNodeId = nid;
+    try { state.ws.send(JSON.stringify({ type: 'presence', selection: sel })); } catch (e) {}
+  }
+  function handleWsMessage(msg) {
+    if (!msg || !msg.type) return;
+    if (msg.type === 'welcome') {
+      state.wsStatus = 'online';
+      if (typeof msg.revision === 'number') state.revision = msg.revision;
+      sendPresence(); updateHUD();
+    } else if (msg.type === 'presence') {
+      state.remoteUsers = msg.users || []; renderPresence(); updateHUD();
+    } else if (msg.type === 'doc') {
+      if (typeof msg.revision === 'number') state.revision = msg.revision;
+      if (msg.clientId && msg.clientId === state.clientId) return;
+      if (state.saveTimer || state.saveStatus === 'saving') {
+        state.remoteDirty = true; renderRemoteBanner();
+      } else {
+        reloadFromServer();
+      }
+    }
+  }
+  function reloadFromServer() {
+    return fetch('/api/document', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
+      var d = normalizeDoc(res && res.content);
+      if (!d) return;
+      var keepNode = state.selectedNodeId;
+      state.doc = d;
+      if (typeof res.revision === 'number') state.revision = res.revision;
+      state.saveStatus = 'saved'; state.remoteDirty = false; renderRemoteBanner();
+      recompute();
+      if (keepNode && state.doc.nodes[keepNode]) {
+        var home = MM.findHomeInstance(state.doc, state.instTree, keepNode);
+        if (home && state.layoutResult.pos[home]) { state.selectedIid = home; state.selectedNodeId = keepNode; }
+      }
+      updateHUD();
+    }).catch(function () {});
+  }
+  function renderPresence() {
+    var box = document.getElementById('presenceList'); if (!box) return;
+    box.innerHTML = '';
+    var users = state.remoteUsers || [];
+    if (!users.length) {
+      var e = document.createElement('div'); e.className = 'presence-empty';
+      e.textContent = state.wsStatus === 'online' ? '暂无其他在线' : '未连接';
+      box.appendChild(e); return;
+    }
+    for (var i = 0; i < users.length; i++) {
+      (function (u) {
+        var row = document.createElement('div'); row.className = 'presence-user';
+        var dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = u.color || '#2563eb';
+        var name = document.createElement('span'); name.className = 'name';
+        name.textContent = (u.name || '访客') + (u.clientId === state.clientId ? '（我）' : '');
+        row.appendChild(dot); row.appendChild(name);
+        if (u.selection && u.selection.text) {
+          var sel = document.createElement('div'); sel.className = 'sel'; sel.textContent = '▸ ' + u.selection.text;
+          row.appendChild(sel);
+        }
+        box.appendChild(row);
+      })(users[i]);
+    }
+  }
+  function renderRemoteBanner() {
+    var b = document.getElementById('remoteBanner'); if (!b) return;
+    b.hidden = !state.remoteDirty;
+  }
+
   function normalizeDoc(d) {
     if (!d || !d.nodes || typeof d.rootId !== 'string' || !d.nodes[d.rootId]) return null;
     for (var id in d.nodes) {
@@ -1054,7 +1180,7 @@
       return r.json();
     }).then(function (res) {
       var d = normalizeDoc(res && res.content);
-      if (d) { state.doc = d; state.saveStatus = 'saved'; }
+      if (d) { state.doc = d; state.saveStatus = 'saved'; if (typeof res.revision === 'number') state.revision = res.revision; }
       else {
         state.doc = MM.generateTree({ count: 80, depth: 5 });
         state.saveStatus = 'idle';
@@ -1073,6 +1199,9 @@
     window.addEventListener('beforeunload', function () { if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; doSave(); } });
     document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; doSave(); } });
     state.history = new MM.History(100);
+    ensureClientIdentity();
+    renderPresence();
+    connectWS();
     loadDocument().then(function () {
       recompute();
       centerOnRoot(0.85);

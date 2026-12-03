@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
+import { WebSocketServer } from 'ws';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -16,23 +17,61 @@ db.exec(`CREATE TABLE IF NOT EXISTS documents (
   id TEXT PRIMARY KEY,
   schema_version INTEGER NOT NULL,
   content TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL
 );`);
+const cols = db.prepare('PRAGMA table_info(documents)').all();
+if (!cols.some((c) => c.name === 'revision')) db.exec('ALTER TABLE documents ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
 
-const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
-
+function currentRevision() {
+  const row = db.prepare('SELECT revision FROM documents WHERE id = ?').get('shared');
+  return row ? row.revision : 0;
+}
 function readShared() {
-  const row = db.prepare('SELECT schema_version, content, updated_at FROM documents WHERE id = ?').get('shared');
-  if (!row) return { schemaVersion: 1, updatedAt: 0, content: null };
+  const row = db.prepare('SELECT schema_version, content, revision, updated_at FROM documents WHERE id = ?').get('shared');
+  if (!row) return { schemaVersion: 1, revision: 0, updatedAt: 0, content: null };
   try {
-    return { schemaVersion: row.schema_version, updatedAt: row.updated_at, content: JSON.parse(row.content) };
+    return { schemaVersion: row.schema_version, revision: row.revision, updatedAt: row.updated_at, content: JSON.parse(row.content) };
   } catch {
-    return { schemaVersion: 1, updatedAt: row.updated_at, content: null };
+    return { schemaVersion: 1, revision: row.revision, updatedAt: row.updated_at, content: null };
   }
 }
 
-app.get('/api/health', async () => ({ ok: true }));
+const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
 
+// ---- websocket presence ----
+const clients = new Map();
+function wsSend(socket, obj) { try { socket.send(JSON.stringify(obj)); } catch {} }
+function broadcastAll(obj) { const s = JSON.stringify(obj); for (const c of clients.values()) { try { c.socket.send(s); } catch {} } }
+function presencePayload() {
+  return {
+    type: 'presence',
+    users: [...clients.values()].map((c) => ({ clientId: c.clientId, name: c.name, color: c.color, selection: c.selection || null }))
+  };
+}
+function broadcastPresence() { broadcastAll(presencePayload()); }
+
+const wss = new WebSocketServer({ server: app.server, path: '/ws' });
+wss.on('connection', (socket) => {
+  let cid = null;
+  socket.on('message', (raw) => {
+    let msg; try { msg = JSON.parse(String(raw)); } catch { return; }
+    if (msg.type === 'join') {
+      cid = String(msg.clientId || '').slice(0, 64) || ('c' + Math.random().toString(36).slice(2));
+      clients.set(cid, { clientId: cid, socket, name: String(msg.name || '访客').slice(0, 24), color: String(msg.color || '#2563eb').slice(0, 16), selection: null });
+      wsSend(socket, { type: 'welcome', clientId: cid, revision: currentRevision() });
+      broadcastPresence();
+    } else if (msg.type === 'presence' && cid && clients.has(cid)) {
+      const sel = msg.selection;
+      clients.get(cid).selection = (sel && sel.nodeId) ? { nodeId: String(sel.nodeId).slice(0, 120), text: String(sel.text || '').slice(0, 80) } : null;
+      broadcastPresence();
+    }
+  });
+  socket.on('close', () => { if (cid) { clients.delete(cid); broadcastPresence(); } });
+  socket.on('error', () => {});
+});
+
+app.get('/api/health', async () => ({ ok: true }));
 app.get('/api/document', async () => readShared());
 
 app.put('/api/document', async (req, reply) => {
@@ -44,15 +83,18 @@ app.put('/api/document', async (req, reply) => {
   const now = Date.now();
   const schemaVersion = Number(body.schemaVersion) || 1;
   const json = JSON.stringify(content);
+  const prev = db.prepare('SELECT revision FROM documents WHERE id = ?').get('shared');
+  const revision = (prev ? prev.revision : 0) + 1;
   db.prepare(
-    `INSERT INTO documents (id, schema_version, content, updated_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET schema_version=excluded.schema_version, content=excluded.content, updated_at=excluded.updated_at`
-  ).run('shared', schemaVersion, json, now);
-  return { ok: true, updatedAt: now };
+    `INSERT INTO documents (id, schema_version, content, revision, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET schema_version=excluded.schema_version, content=excluded.content, revision=excluded.revision, updated_at=excluded.updated_at`
+  ).run('shared', schemaVersion, json, revision, now);
+  const origin = String(req.headers['x-client-id'] || (body && body.clientId) || '');
+  broadcastAll({ type: 'doc', revision, updatedAt: now, clientId: origin });
+  return { ok: true, revision, updatedAt: now };
 });
 
 await app.register(fastifyStatic, { root: webDir, prefix: '/' });
-
 app.setNotFoundHandler((req, reply) => {
   if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
   return reply.sendFile('index.html');
