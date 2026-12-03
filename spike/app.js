@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'm1s5';
+  var APP_VERSION = 'm1s6';
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {
@@ -1060,10 +1060,10 @@
 
   function ensureClientIdentity() {
     if (state.clientId) return;
-    try { state.clientId = localStorage.getItem('mymind-client-id') || ''; } catch (e) { state.clientId = ''; }
+    try { state.clientId = sessionStorage.getItem('mymind-client-id') || ''; } catch (e) { state.clientId = ''; }
     if (!state.clientId) {
       state.clientId = 'c' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36);
-      try { localStorage.setItem('mymind-client-id', state.clientId); } catch (e) {}
+      try { sessionStorage.setItem('mymind-client-id', state.clientId); } catch (e) {}
     }
     var colors = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d'];
     var h = 0;
