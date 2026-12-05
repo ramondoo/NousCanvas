@@ -11,6 +11,8 @@ const rootDir = path.resolve(__dirname, '..', '..');
 const webDir = path.join(rootDir, 'spike');
 const dataDir = path.join(rootDir, 'server', 'data');
 fs.mkdirSync(dataDir, { recursive: true });
+const uploadsDir = path.join(dataDir, 'uploads');
+fs.mkdirSync(uploadsDir, { recursive: true });
 
 const db = new DatabaseSync(path.join(dataDir, 'mymind.db'));
 db.exec(`CREATE TABLE IF NOT EXISTS documents (
@@ -84,6 +86,30 @@ wss.on('connection', (socket) => {
 
 app.get('/api/health', async () => ({ ok: true }));
 app.get('/api/document', async () => readShared());
+
+app.post('/api/upload', async (req, reply) => {
+  const body = req.body;
+  const m = /^data:(image\/(png|jpeg|jpg|gif|webp|svg\+xml));base64,(.+)$/.exec(String((body && body.dataUrl) || ''));
+  if (!m) return reply.code(400).send({ error: 'invalid image dataUrl' });
+  const subtype = m[2];
+  const ext = subtype === 'jpeg' ? 'jpg' : (subtype === 'svg+xml' ? 'svg' : subtype);
+  let buf;
+  try { buf = Buffer.from(m[3], 'base64'); } catch { return reply.code(400).send({ error: 'bad base64' }); }
+  if (buf.length > 10 * 1024 * 1024) return reply.code(413).send({ error: 'image too large (max 10MB)' });
+  const id = 'img_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + '.' + ext;
+  fs.writeFileSync(path.join(uploadsDir, id), buf);
+  return { url: '/uploads/' + id };
+});
+
+app.get('/uploads/:file', async (req, reply) => {
+  const file = path.basename(String(req.params.file || ''));
+  const full = path.join(uploadsDir, file);
+  if (!file || !fs.existsSync(full)) return reply.code(404).send({ error: 'not found' });
+  const ext = path.extname(file).toLowerCase();
+  const types = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+  reply.type(types[ext] || 'application/octet-stream');
+  return reply.send(fs.createReadStream(full));
+});
 
 app.put('/api/document', async (req, reply) => {
   const body = req.body;

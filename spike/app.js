@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'm1s11';
+  var APP_VERSION = 'm1s13';
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {
@@ -923,6 +923,22 @@
     var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
     if (home) { setFocus(home); recordVisit(nodeId, home); }
   }
+  function uploadPostImage(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        fetch('/api/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: file && file.name, dataUrl: reader.result })
+        }).then(function (r) { if (!r.ok) throw new Error('upload ' + r.status); return r.json(); })
+          .then(function (j) { if (j && j.url) resolve(j.url); else reject(new Error('no url')); })
+          .catch(reject);
+      };
+      reader.onerror = function () { reject(new Error('read error')); };
+      reader.readAsDataURL(file);
+    });
+  }
   window.__mmOpenSearch = openSearchModal;
 
   // --------------------------- node post editor (Milkdown) ---------------------------
@@ -963,7 +979,7 @@
     var host = document.getElementById('postEditor');
     host.innerHTML = '';
     try {
-      window.MyMilkdown.mount(host, markdown, onPostChange).then(function (inst) {
+      window.MyMilkdown.mount(host, markdown, onPostChange, uploadPostImage).then(function (inst) {
         state.postEditor = inst;
         setTimeout(function () { var pm = document.querySelector('#postEditor .ProseMirror'); if (pm) pm.focus(); }, 60);
       }).catch(function () { showPostFallback(markdown); });
@@ -1311,7 +1327,7 @@
         var id = null;
         for (var k in state.doc.nodes) { if (state.doc.nodes[k].parentId) { id = k; break; } }
         if (id) {
-          state.doc.nodes[id].post = '# 帖子标题\n\n这是 **Milkdown** 编辑的帖子内容。\n\n- 要点一\n- 要点二\n\n> 引用文本';
+          state.doc.nodes[id].post = '# 帖子标题\n\n这是 **Milkdown** 编辑的帖子内容。\n\n- 要点一\n- 要点二\n\n> 引用文本\n\n行内公式：$E=mc^2$\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$';
           openPostEditor(id);
         }
       }, 700);

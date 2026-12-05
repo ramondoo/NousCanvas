@@ -3,12 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild milkdown-entry.js --bundle --format=iife --global-name=MyMilkdown --minify --outfile=../spike/vendor/milkdown.js"
+    "build": "esbuild milkdown-entry.js --bundle --format=iife --global-name=MyMilkdown --minify --outdir=../spike/vendor --entry-names=milkdown --loader:.woff2=file --loader:.woff=file --loader:.ttf=file"
   },
   "dependencies": {
-    "@milkdown/core": "^7",
-    "@milkdown/preset-commonmark": "^7",
-    "@milkdown/plugin-listener": "^7"
+    "@milkdown/crepe": "^7"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"
