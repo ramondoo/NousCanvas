@@ -94,6 +94,7 @@
   .ctxmenu .item.header:hover { background: transparent; }
   .ctxmenu .item.disabled { opacity: .42; cursor: not-allowed; }
   .ctxmenu .item.disabled:hover { background: transparent; }
+  .ctxmenu .item.checked { color: var(--accent); font-weight: 600; }
   .ctxmenu .sep { height: 1px; background: var(--line); margin: 4px 2px; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   .edit-layer { position: fixed; z-index: 40; pointer-events: none; transform-origin: 0 0; overflow: visible; }
@@ -298,22 +299,7 @@
   </header>
   <div id="toolbar">
     <div class="grp">
-      <span class="lbl">布局</span>
-      <button data-mode="right" class="active">逻辑图</button>
-      <button data-mode="balanced">平衡图</button>
-    </div>
-    <div class="grp">
-      <span class="lbl">层级</span>
-      <select id="depth">
-        <option value="0">全部</option>
-        <option value="1">1 层</option>
-        <option value="2">2 层</option>
-        <option value="3">3 层</option>
-        <option value="4">4 层</option>
-        <option value="5">5 层</option>
-      </select>
-    </div>
-    <div class="grp">
+      <button id="displayBtn">显示</button>
       <button id="editBtn">编辑</button>
       <button id="demoBtn">演示</button>
     </div>
@@ -467,6 +453,6 @@
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v5"></script>
+<script src="./app.js?v=p4v6"></script>
 </body>
 </html>

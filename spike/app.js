@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v5';
+  var APP_VERSION = 'p4v6';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -478,8 +478,8 @@
       (function (it) {
         if (it.sep) { var s = document.createElement('div'); s.className = 'sep'; menuEl.appendChild(s); return; }
         var d = document.createElement('div');
-        d.className = 'item' + (it.header ? ' header' : '') + (it.disabled ? ' disabled' : '');
-        d.textContent = it.label;
+        d.className = 'item' + (it.header ? ' header' : '') + (it.disabled ? ' disabled' : '') + (it.checked ? ' checked' : '');
+        d.textContent = (it.checked ? '✓ ' : '') + it.label;
         if (it.disabled) d.setAttribute('aria-disabled', 'true');
         else if (!it.header) d.addEventListener('click', function (ev) { ev.stopPropagation(); var fn = it.action; hideMenu(); if (fn) fn(); });
         menuEl.appendChild(d);
@@ -1334,6 +1334,33 @@
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
   }
+  function setLayoutMode(mode) {
+    state.mode = mode === 'balanced' ? 'balanced' : 'right';
+    recompute(); fitView();
+  }
+  function setDepthLimit(limit) {
+    state.depthLimit = Math.max(0, Math.min(5, Number(limit) || 0));
+    recompute(); fitView();
+  }
+  function openDisplayMenu(btn) {
+    if (!state.doc) return;
+    var items = [
+      { header: true, label: '显示' },
+      { header: true, label: '布局' },
+      { label: '逻辑图', checked: state.mode !== 'balanced', action: function () { setLayoutMode('right'); } },
+      { label: '平衡图', checked: state.mode === 'balanced', action: function () { setLayoutMode('balanced'); } },
+      { sep: true },
+      { header: true, label: '层级' }
+    ];
+    var depths = [0, 1, 2, 3, 4, 5];
+    for (var i = 0; i < depths.length; i++) {
+      (function (d) {
+        items.push({ label: d === 0 ? '全部' : d + ' 层', checked: state.depthLimit === d, action: function () { setDepthLimit(d); } });
+      })(depths[i]);
+    }
+    var r = btn.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 4, items);
+  }
   // --------------------------- version diff (P2) ---------------------------
   var DIFF_CURRENT = 'current';
   function findVersionById(id) {
@@ -1616,17 +1643,7 @@
     return true;
   }
   // toolbar wiring
-  document.querySelectorAll('button[data-mode]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      state.mode = b.getAttribute('data-mode');
-      document.querySelectorAll('button[data-mode]').forEach(function (x) { x.classList.toggle('active', x === b); });
-      recompute(); fitView();
-    });
-  });
-  document.getElementById('depth').addEventListener('change', function (e) {
-    state.depthLimit = parseInt(e.target.value, 10) || 0;
-    recompute(); fitView();
-  });
+  document.getElementById('displayBtn').addEventListener('click', function () { openDisplayMenu(this); });
   document.getElementById('editBtn').addEventListener('click', function () { openEditMenu(this); });
   document.getElementById('demoBtn').addEventListener('click', function () { openDemoMenu(this); });
   document.getElementById('refBtn').addEventListener('click', openRefModal);
@@ -1707,7 +1724,6 @@
     state.doc = MM.generateTree({ count: 40, depth: 4 });
     state.mode = 'right'; state.focusInstanceId = null; state.selectedIid = null; state.selectedNodeId = null;
     state.visitHistory = []; state.camera = { scale: 0.9, tx: 0, ty: 0 };
-    document.querySelectorAll('button[data-mode]').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-mode') === 'right'); });
     recompute(); centerOnRoot(0.9);
     var t = 0;
     function step(delay, caption, fn) { t += delay; setTimeout(function () { demoSetCaption(caption); if (fn) fn(); }, t); }
@@ -1727,7 +1743,6 @@
     });
     step(1000, '切换「平衡图」布局', function () {
       state.mode = 'balanced';
-      document.querySelectorAll('button[data-mode]').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-mode') === 'balanced'); });
       recompute(); fitView();
     });
     step(1100, '加入引用节点（虚线 ↗）', function () {
