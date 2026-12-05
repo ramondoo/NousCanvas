@@ -85,6 +85,7 @@
   .modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .grp { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
   #topbar button { flex: 0 0 auto; white-space: nowrap; }
+  .kbd { margin-left: 3px; color: var(--muted); font-size: 11px; }
   .lbl { color: var(--muted); }
   button, select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line);
     border-radius: 6px; padding: 4px 10px; cursor: pointer; }
@@ -303,9 +304,8 @@
       <button id="demoBtn">演示</button>
     </div>
     <div class="grp">
-      <button id="searchBtn" onclick="window.__mmOpenSearch && window.__mmOpenSearch()">搜索定位</button>
+      <button id="searchBtn" onclick="window.__mmOpenSearch && window.__mmOpenSearch()">搜索定位 <span class="kbd">⌘F</span></button>
       <button id="versionsBtn">版本</button>
-      <button id="refBtn">加引用节点</button>
     </div>
     <div id="userBox">
       <span id="userName" class="uname"></span>
@@ -476,6 +476,6 @@
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v18"></script>
+<script src="./app.js?v=p4v19"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v18';
+  var APP_VERSION = 'p4v19';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -590,7 +590,9 @@
       if (e.key === 'Escape' && tag !== 'INPUT' && tag !== 'TEXTAREA') { e.preventDefault(); exitPreview(); }
       return;
     }
-    if (state.editingInput || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
+    if (state.editingInput || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (e.shiftKey && e.key === 'Tab') { e.preventDefault(); openRefModal(); return; }
+    if (tag === 'BUTTON') return;
     var meta = e.metaKey || e.ctrlKey;
     if (meta && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (meta && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
@@ -902,7 +904,7 @@
     return s.length > 48 ? '…' + s.slice(s.length - 47) : s;
   }
   function openRefModal() {
-    if (state.readOnly) return;
+    if (state.readOnly || !state.doc) return;
     if (state.editingInput) state.editingInput.blur();
     state.refParentNodeId = refParentNow();
     state.refPendingTargetId = null;
@@ -1295,7 +1297,7 @@
     }
   }
   function setReadOnlyUI() {
-    var ids = ['editBtn', 'demoBtn', 'refBtn', 'versionCommit', 'versionMessage'];
+    var ids = ['editBtn', 'demoBtn', 'versionCommit', 'versionMessage'];
     for (var i = 0; i < ids.length; i++) {
       var el = document.getElementById(ids[i]);
       if (el) el.disabled = state.readOnly;
@@ -1342,6 +1344,7 @@
     items.push({ label: '加同级 (Enter)', disabled: !hasSel || isRoot, action: addSiblingToSelected });
     items.push({ label: '重命名 (F2)', disabled: !hasSel, action: startRename });
     items.push({ label: '删除 (Delete)', disabled: !canDelete, action: deleteSelected });
+    items.push({ label: '加引用节点 (Shift+Tab)', action: openRefModal });
     items.push({ sep: true });
     items.push({ label: '撤销 (⌘Z)', disabled: !canUndoNow(), action: undo });
     items.push({ label: '重做 (⇧⌘Z)', disabled: !canRedoNow(), action: redo });
@@ -1670,7 +1673,6 @@
   document.getElementById('displayBtn').addEventListener('click', function () { openDisplayMenu(this); });
   document.getElementById('editBtn').addEventListener('click', function () { openEditMenu(this); });
   document.getElementById('demoBtn').addEventListener('click', function () { openDemoMenu(this); });
-  document.getElementById('refBtn').addEventListener('click', openRefModal);
   document.getElementById('refCancel').addEventListener('click', closeRefModal);
   document.getElementById('refConfirm').addEventListener('click', confirmRef);
   document.getElementById('refSearch').addEventListener('input', function (e) { renderRefResults(e.target.value); });
