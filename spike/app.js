@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v6';
+  var APP_VERSION = 'p4v7';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -1314,7 +1314,7 @@
     var ids = selectedNodeIds();
     var canDelete = false;
     for (var k in ids) if (k !== state.doc.rootId) canDelete = true;
-    var items = [{ header: true, label: '编辑' }];
+    var items = [];
     items.push({ label: '加子节点 (Tab)', action: addChildToSelected });
     items.push({ label: '加同级 (Enter)', disabled: !hasSel || isRoot, action: addSiblingToSelected });
     items.push({ label: '重命名 (F2)', disabled: !hasSel, action: startRename });
@@ -1327,7 +1327,7 @@
   }
   function openDemoMenu(btn) {
     if (state.readOnly || !state.doc) return;
-    var items = [{ header: true, label: '演示 / 样例' }];
+    var items = [];
     items.push({ label: '生成 300 节点样例', action: function () { generateSample(300); } });
     items.push({ label: '生成 1000 节点样例', action: function () { generateSample(1000); } });
     items.push({ label: '生成 2000 节点样例', action: function () { generateSample(2000); } });
@@ -1345,7 +1345,6 @@
   function openDisplayMenu(btn) {
     if (!state.doc) return;
     var items = [
-      { header: true, label: '显示' },
       { header: true, label: '布局' },
       { label: '逻辑图', checked: state.mode !== 'balanced', action: function () { setLayoutMode('right'); } },
       { label: '平衡图', checked: state.mode === 'balanced', action: function () { setLayoutMode('balanced'); } },
@@ -1358,6 +1357,8 @@
         items.push({ label: d === 0 ? '全部' : d + ' 层', checked: state.depthLimit === d, action: function () { setDepthLimit(d); } });
       })(depths[i]);
     }
+    items.push({ sep: true });
+    items.push({ label: '适配视图', action: fitView });
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
   }
@@ -1647,7 +1648,6 @@
   document.getElementById('editBtn').addEventListener('click', function () { openEditMenu(this); });
   document.getElementById('demoBtn').addEventListener('click', function () { openDemoMenu(this); });
   document.getElementById('refBtn').addEventListener('click', openRefModal);
-  document.getElementById('fitBtn').addEventListener('click', fitView);
   document.getElementById('refCancel').addEventListener('click', closeRefModal);
   document.getElementById('refConfirm').addEventListener('click', confirmRef);
   document.getElementById('refSearch').addEventListener('input', function (e) { renderRefResults(e.target.value); });
