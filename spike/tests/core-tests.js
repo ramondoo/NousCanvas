@@ -162,6 +162,16 @@
   eq(Object.keys(cp.nodes).length, cpCount + 4, 'snapshot paste adds 4 nodes');
   eq(cp.nodes[pastedSnap].text, 'A', 'snapshot text preserved');
 
+  var po = base();
+  po.nodes.A.post = 'hello post';
+  eq(MM.cloneDoc(po).nodes.A.post, 'hello post', 'clone preserves post');
+  var po2 = base();
+  po2.nodes.A.post = 'hello post';
+  var poSnap = MM.serializeSubtree(po2, 'A');
+  MM.deleteNode(po2, 'A');
+  var poNew = MM.insertSerialized(po2, 'B', poSnap);
+  eq(po2.nodes[poNew].post, 'hello post', 'paste preserves post');
+
   // ---- reference search / canReference (M1 modal) ----
   var sr = base();
   eq(MM.searchNodes(sr, '').length, 7, 'search empty returns all nodes');

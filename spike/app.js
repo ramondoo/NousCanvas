@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'm1s8';
+  var APP_VERSION = 'm1s10';
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {
@@ -33,6 +33,7 @@
     saveStatus: 'idle', saveTimer: null,
     clientId: null, clientName: '', clientColor: '#2563eb',
     ws: null, wsStatus: 'offline', connId: null, remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceNodeId: null,
+    postNodeId: null, postEditor: null, postBefore: null, postDirty: false, milkdownPromise: null,
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -224,6 +225,13 @@
       ctx.textAlign = 'left';
       var startY = p.cy - (lines.length - 1) * 10;
       for (var li = 0; li < lines.length; li++) ctx.fillText((li === 0 && isRef ? '↗ ' : '') + lines[li], p.x + 12, startY + li * 20);
+
+      if (node.post && String(node.post).trim()) {
+        ctx.fillStyle = isRef ? '#a855f7' : '#94a3b8';
+        ctx.textAlign = 'right';
+        ctx.fillText('▤', p.x + p.w - 6, p.cy);
+        ctx.textAlign = 'left';
+      }
 
       if (V.hasHidden[iid]) {
         var cx = p.dir < 0 ? (p.x - 8) : (p.x + p.w + 8);
@@ -484,6 +492,7 @@
     if (nodeId !== state.doc.rootId) {
       items.push({ label: '新增同级节点', action: function () { choose(); addSiblingToSelected(); } });
       items.push({ label: '重命名', action: function () { choose(); startRename(); } });
+      items.push({ label: '编辑帖子…', action: function () { choose(); openPostEditor(nodeId); } });
       items.push({ label: '删除节点', action: function () { choose(); deleteSelected(); } });
     }
     items.push({ sep: true });
@@ -526,6 +535,10 @@
     }
     if (!document.getElementById('searchModal').hidden) {
       if (e.key === 'Escape') { e.preventDefault(); closeSearchModal(); }
+      return;
+    }
+    if (!document.getElementById('postPage').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closePostEditor(); }
       return;
     }
     var tag = (document.activeElement && document.activeElement.tagName) || '';
@@ -909,6 +922,75 @@
   }
   window.__mmOpenSearch = openSearchModal;
 
+  // --------------------------- node post editor (Milkdown) ---------------------------
+  function loadMilkdown() {
+    if (window.MyMilkdown) return Promise.resolve(true);
+    if (state.milkdownPromise) return state.milkdownPromise;
+    state.milkdownPromise = new Promise(function (resolve) {
+      var s = document.createElement('script');
+      s.src = './vendor/milkdown.js';
+      s.onload = function () { resolve(!!window.MyMilkdown); };
+      s.onerror = function () { resolve(false); };
+      document.body.appendChild(s);
+    });
+    return state.milkdownPromise;
+  }
+  function openPostEditor(nodeId) {
+    nodeId = nodeId || state.selectedNodeId;
+    if (!nodeId || !state.doc.nodes[nodeId]) return;
+    if (state.editingInput) state.editingInput.blur();
+    state.postNodeId = nodeId;
+    state.postBefore = MM.cloneDoc(state.doc);
+    state.postDirty = false;
+    var node = state.doc.nodes[nodeId];
+    document.getElementById('postTitle').textContent = node.text || '帖子';
+    document.getElementById('postStatus').textContent = '';
+    document.getElementById('postFallback').value = node.post || '';
+    document.getElementById('postPage').hidden = false;
+    mountPost(node.post || '');
+  }
+  function mountPost(markdown) {
+    var host = document.getElementById('postEditor'), fb = document.getElementById('postFallback');
+    if (state.postEditor && state.postEditor.destroy) { try { state.postEditor.destroy(); } catch (e) {} state.postEditor = null; }
+    host.innerHTML = ''; host.hidden = false; fb.hidden = true;
+    if (window.MyMilkdown) { mountMilkdownNow(markdown); return; }
+    loadMilkdown().then(function (ok) { if (ok) mountMilkdownNow(markdown); else showPostFallback(markdown); });
+  }
+  function mountMilkdownNow(markdown) {
+    var host = document.getElementById('postEditor');
+    host.innerHTML = '';
+    try {
+      window.MyMilkdown.mount(host, markdown, onPostChange).then(function (inst) { state.postEditor = inst; })
+        .catch(function () { showPostFallback(markdown); });
+    } catch (e) { showPostFallback(markdown); }
+  }
+  function showPostFallback(markdown) {
+    var host = document.getElementById('postEditor'), fb = document.getElementById('postFallback');
+    host.hidden = true; fb.hidden = false; fb.value = markdown || '';
+    fb.oninput = function () { onPostChange(fb.value); };
+    fb.focus();
+  }
+  function onPostChange(md) {
+    if (!state.postNodeId) return;
+    var node = state.doc.nodes[state.postNodeId]; if (!node) return;
+    node.post = md;
+    state.postDirty = true;
+    var st = document.getElementById('postStatus'); if (st) st.textContent = '自动保存中…';
+    scheduleSave();
+    setTimeout(function () { var s2 = document.getElementById('postStatus'); if (s2 && state.postNodeId) s2.textContent = '已自动保存'; }, 600);
+  }
+  function closePostEditor() {
+    var page = document.getElementById('postPage');
+    if (!page || page.hidden) return;
+    if (state.postEditor && state.postEditor.destroy) { try { state.postEditor.destroy(); } catch (e) {} }
+    state.postEditor = null;
+    if (state.postDirty && state.postBefore) { state.history.record(state.postBefore); scheduleSave(); }
+    state.postDirty = false; state.postBefore = null; state.postNodeId = null;
+    page.hidden = true;
+    recompute();
+    updateHUD();
+  }
+
   // toolbar wiring
   document.querySelectorAll('button[data-mode]').forEach(function (b) {
     b.addEventListener('click', function () {
@@ -954,6 +1036,7 @@
   document.getElementById('visitBack').addEventListener('click', visitBack);
   document.getElementById('visitClear').addEventListener('click', function () { state.visitHistory.length = 0; renderVisit(); });
   document.getElementById('remoteBannerReload').addEventListener('click', function () { reloadFromServer(); });
+  document.getElementById('postClose').addEventListener('click', closePostEditor);
   document.getElementById('searchBtn').addEventListener('click', openSearchModal);
   document.getElementById('searchClose').addEventListener('click', closeSearchModal);
   document.getElementById('searchInput').addEventListener('input', function (e) { renderSearchResults(e.target.value); });
@@ -1180,6 +1263,7 @@
       n.refs = Array.isArray(n.refs) ? n.refs : [];
       n.collapsed = !!n.collapsed;
       if (n.text == null) n.text = '';
+      if (n.post == null) n.post = '';
     }
     return { rootId: d.rootId, nodes: d.nodes };
   }
@@ -1218,6 +1302,14 @@
       if (/[?&]demo=1\b/.test(window.location.search)) setTimeout(runDemo, 300);
       if (/[?&]etest=1\b/.test(window.location.search)) setTimeout(runEditTest, 300);
       if (/[?&]searchtest=1\b/.test(window.location.search)) setTimeout(openSearchModal, 400);
+      if (/[?&]posttest=1\b/.test(window.location.search)) setTimeout(function () {
+        var id = null;
+        for (var k in state.doc.nodes) { if (state.doc.nodes[k].parentId) { id = k; break; } }
+        if (id) {
+          state.doc.nodes[id].post = '# 帖子标题\n\n这是 **Milkdown** 编辑的帖子内容。\n\n- 要点一\n- 要点二\n\n> 引用文本';
+          openPostEditor(id);
+        }
+      }, 700);
     });
   }
   init();

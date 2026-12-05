@@ -23,7 +23,7 @@ var MM = (function () {
   // Node.children : normal child ids (owned; child.parentId === node.id)
   // Node.refs     : reference child ids (reuse an existing node/subtree; does NOT reparent it)
   function makeNode(id, parentId, text) {
-    return { id: id, parentId: parentId || null, text: text, children: [], refs: [], collapsed: false };
+    return { id: id, parentId: parentId || null, text: text, post: '', children: [], refs: [], collapsed: false };
   }
   function makeDoc(rootId, nodes) { return { rootId: rootId, nodes: nodes }; }
 
@@ -200,7 +200,7 @@ var MM = (function () {
     var nodes = {};
     for (var id in doc.nodes) {
       var n = doc.nodes[id];
-      nodes[id] = { id: n.id, parentId: n.parentId, text: n.text, children: n.children.slice(), refs: n.refs.slice(), collapsed: !!n.collapsed };
+      nodes[id] = { id: n.id, parentId: n.parentId, text: n.text, post: n.post || '', children: n.children.slice(), refs: n.refs.slice(), collapsed: !!n.collapsed };
     }
     return { rootId: doc.rootId, nodes: nodes };
   }
@@ -288,7 +288,7 @@ var MM = (function () {
   function serializeSubtree(doc, nodeId) {
     var n = doc.nodes[nodeId]; if (!n) return null;
     function ser(x) {
-      return { text: x.text, collapsed: !!x.collapsed, refs: x.refs.slice(), children: x.children.map(function (cid) { return ser(doc.nodes[cid]); }) };
+      return { text: x.text, post: x.post || '', collapsed: !!x.collapsed, refs: x.refs.slice(), children: x.children.map(function (cid) { return ser(doc.nodes[cid]); }) };
     }
     return ser(n);
   }
@@ -298,6 +298,7 @@ var MM = (function () {
       var id = genId();
       var n = makeNode(id, parentId, d.text);
       n.collapsed = !!d.collapsed;
+      n.post = d.post || '';
       n.refs = (d.refs || []).filter(function (t) { return !!doc.nodes[t]; });
       doc.nodes[id] = n;
       for (var i = 0; i < (d.children || []).length; i++) n.children.push(build(d.children[i], id));
