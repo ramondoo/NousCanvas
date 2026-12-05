@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v25';
+  var APP_VERSION = 'p4v26';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -1386,7 +1386,7 @@
   function openAIMenu(btn) {
     var items = [
       { label: 'AI 总结当前文档', disabled: !state.doc, action: openAISummary },
-      { label: 'AI 修改当前思维图', disabled: !state.doc || state.readOnly, action: openAIMindmap }
+      { label: '文字生成思维图', disabled: !state.doc || state.readOnly, action: openAIMindmap }
     ];
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
