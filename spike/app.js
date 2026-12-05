@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v16';
+  var APP_VERSION = 'p4v17';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -151,7 +151,11 @@
     crumbEl.innerHTML = '';
     function seg(label, cls, onClick) { var s = document.createElement('span'); s.className = cls; s.textContent = label; if (onClick) s.addEventListener('click', onClick); crumbEl.appendChild(s); }
     function sep() { var s = document.createElement('span'); s.className = 'sep'; s.textContent = '›'; crumbEl.appendChild(s); }
-    if (!state.focusInstanceId) return;
+    if (!state.focusInstanceId) {
+      var root = state.doc && state.doc.nodes ? state.doc.nodes[state.doc.rootId] : null;
+      if (root) seg(root.text || '中心主题', 'cur');
+      return;
+    }
     var path = MM.computeBreadcrumb(state.doc, state.instTree, state.focusInstanceId);
     for (var i = 0; i < path.length; i++) {
       (function (node, last) {
