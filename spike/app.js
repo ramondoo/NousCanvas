@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v3';
+  var APP_VERSION = 'p4v4';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -516,10 +516,10 @@
     items.push({ label: '新增子节点', action: function () { choose(); addChildToSelected(); } });
     if (nodeId !== state.doc.rootId) {
       items.push({ label: '新增同级节点', action: function () { choose(); addSiblingToSelected(); } });
-      items.push({ label: '重命名', action: function () { choose(); startRename(); } });
-      items.push({ label: '编辑帖子…', action: function () { choose(); openPostEditor(nodeId); } });
       items.push({ label: '删除节点', action: function () { choose(); deleteSelected(); } });
     }
+    items.push({ label: '重命名', action: function () { choose(); startRename(); } });
+    items.push({ label: '编辑帖子…', action: function () { choose(); openPostEditor(nodeId); } });
     items.push({ sep: true });
     items.push({ label: '复制子树', action: function () { choose(); copySelected(); } });
     items.push({ label: '粘贴为子节点', action: function () { choose(); pasteIntoSelected(); } });
