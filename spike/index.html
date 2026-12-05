@@ -41,6 +41,10 @@
     border-radius: 8px; padding: 8px 10px; font: inherit; color: var(--ink); outline: none; }
   .auth-field input:focus { border-color: var(--accent); }
   .auth-error { min-height: 18px; color: #b91c1c; font-size: 12px; margin: 4px 0 8px; }
+  .auth-notice { color: #166534; font-size: 12px; line-height: 1.5; margin: 2px 0 8px; word-break: break-word; }
+  .auth-notice a { color: var(--accent); }
+  .auth-resend { width: 100%; margin-bottom: 8px; padding: 6px 8px; font-size: 12px; }
+  .auth-resend[hidden] { display: none; }
   .auth-submit { width: 100%; padding: 8px 10px; background: var(--accent); border-color: var(--accent); color: #fff; }
   .auth-note { color: var(--muted); font-size: 11px; margin: 12px 0 0; line-height: 1.5; }
 
@@ -435,10 +439,15 @@
         <label class="auth-field">密码
           <input id="authPassword" type="password" autocomplete="current-password" placeholder="至少 8 位" minlength="8" required />
         </label>
+        <label class="auth-field" id="authPasswordConfirmWrap" hidden>确认密码
+          <input id="authPasswordConfirm" type="password" autocomplete="new-password" placeholder="再输入一次密码" minlength="8" />
+        </label>
         <div id="authError" class="auth-error"></div>
+        <div id="authNotice" class="auth-notice"></div>
+        <button id="authResend" class="auth-resend" type="button" hidden>重新发送确认邮件</button>
         <button id="authSubmit" class="auth-submit" type="submit">登录</button>
       </form>
-      <p class="auth-note">注册仅创建邮箱账号，不会发送验证邮件。密码使用 scrypt 加盐保存。</p>
+      <p class="auth-note">注册会发送邮箱确认邮件，点击邮件中的链接后才能登录。密码使用 scrypt 加盐保存。</p>
     </div>
   </div>
   <div id="docsModal" class="modal" hidden>
@@ -467,6 +476,6 @@
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v1"></script>
+<script src="./app.js?v=p4v2"></script>
 </body>
 </html>

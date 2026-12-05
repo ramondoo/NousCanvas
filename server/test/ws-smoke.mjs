@@ -6,13 +6,22 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const reg = await fetch(BASE + '/api/auth/register', {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ email: 'ws-' + Date.now() + '@example.com', username: 'ws-' + Date.now(), password: 'password123' })
+  body: JSON.stringify({ email: 'ws-' + Date.now() + '@example.com', username: 'ws-' + Date.now(), password: 'password123', passwordConfirm: 'password123' })
 });
 if (!reg.ok) throw new Error('register ' + reg.status);
-const setCookie = reg.headers.get('set-cookie');
-const cookie = setCookie ? setCookie.split(';')[0] : '';
 const regBody = await reg.json();
-const docId = regBody.documents[0].id;
+if (!regBody.devVerificationUrl) throw new Error('no dev verification URL');
+const verify = await fetch(regBody.devVerificationUrl, { redirect: 'manual' });
+if (verify.status !== 302 && verify.status !== 303) throw new Error('verify ' + verify.status);
+const login = await fetch(BASE + '/api/auth/login', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email: regBody.email, password: 'password123' })
+});
+if (!login.ok) throw new Error('login ' + login.status);
+const setCookie = login.headers.get('set-cookie');
+const cookie = setCookie ? setCookie.split(';')[0] : '';
+const loginBody = await login.json();
+const docId = loginBody.documents[0].id;
 
 function connect(name) {
   return new Promise((resolve, reject) => {

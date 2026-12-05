@@ -47,13 +47,22 @@ function fullUpdate(y) { return Buffer.from(Y.encodeStateAsUpdate(y)).toString('
 
 const reg = await fetch(BASE + '/api/auth/register', {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ email: 'crdt-' + Date.now() + '@example.com', username: 'crdt-' + Date.now(), password: 'password123' })
+  body: JSON.stringify({ email: 'crdt-' + Date.now() + '@example.com', username: 'crdt-' + Date.now(), password: 'password123', passwordConfirm: 'password123' })
 });
 if (!reg.ok) throw new Error('register ' + reg.status);
-const regCookie = reg.headers.get('set-cookie');
-cookie = regCookie ? regCookie.split(';')[0] : '';
 const regBody = await reg.json();
-docId = regBody.documents[0].id;
+if (!regBody.devVerificationUrl) throw new Error('no dev verification URL');
+const verify = await fetch(regBody.devVerificationUrl, { redirect: 'manual' });
+if (verify.status !== 302 && verify.status !== 303) throw new Error('verify ' + verify.status);
+const login = await fetch(BASE + '/api/auth/login', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email: regBody.email, password: 'password123' })
+});
+if (!login.ok) throw new Error('login ' + login.status);
+const loginCookie = login.headers.get('set-cookie');
+cookie = loginCookie ? loginCookie.split(';')[0] : '';
+const loginBody = await login.json();
+docId = loginBody.documents[0].id;
 
 // Reset the auto-created starter document through the legacy full-doc endpoint,
 // so the Y.Doc starts from the compact fixture (instead of root-only starter).

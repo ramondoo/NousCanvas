@@ -9,6 +9,7 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import * as Y from 'yjs';
 import { createYDoc, projectYDoc, syncDocToY } from '../../shared/yjs-model.js';
+import nodemailer from 'nodemailer';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..', '..');
@@ -53,8 +54,24 @@ db.exec(`CREATE TABLE IF NOT EXISTS users (
   username TEXT NOT NULL COLLATE NOCASE UNIQUE,
   password_hash TEXT NOT NULL,
   password_salt TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  email_verified INTEGER NOT NULL DEFAULT 0,
+  email_verified_at INTEGER
+);`);
+const userCols = db.prepare('PRAGMA table_info(users)').all();
+if (!userCols.some((c) => c.name === 'email_verified')) {
+  db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0');
+  db.exec('ALTER TABLE users ADD COLUMN email_verified_at INTEGER');
+  // Grandfather accounts that existed before email verification was introduced.
+  db.exec('UPDATE users SET email_verified = 1, email_verified_at = created_at');
+}
+db.exec(`CREATE TABLE IF NOT EXISTS email_verification_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_email_verify_user ON email_verification_tokens(user_id)');
 db.exec(`CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -164,6 +181,68 @@ function createSession(userId) {
   db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
     .run(hashToken(token), userId, now + 30 * 86400 * 1000, now);
   return token;
+}
+function publicBase(req) {
+  const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost:8787';
+  return String(process.env.MYMIND_PUBLIC_URL || (proto + '://' + host)).replace(/\/+$/, '');
+}
+function mailConfigured() {
+  return !!(process.env.MYMIND_SMTP_HOST && (process.env.MYMIND_SMTP_FROM || process.env.MYMIND_SMTP_USER));
+}
+let mailTransport = null;
+function getMailTransport() {
+  if (!mailConfigured()) return null;
+  if (mailTransport) return mailTransport;
+  const port = Number(process.env.MYMIND_SMTP_PORT || 587);
+  mailTransport = nodemailer.createTransport({
+    host: process.env.MYMIND_SMTP_HOST,
+    port,
+    secure: String(process.env.MYMIND_SMTP_SECURE || '') === '1' || port === 465,
+    auth: process.env.MYMIND_SMTP_USER ? { user: process.env.MYMIND_SMTP_USER, pass: process.env.MYMIND_SMTP_PASS || '' } : undefined
+  });
+  return mailTransport;
+}
+async function sendVerificationEmail(email, username, link) {
+  if (!mailConfigured()) {
+    if (process.env.NODE_ENV === 'production') {
+      const err = new Error('SMTP is not configured'); err.code = 'SMTP_NOT_CONFIGURED'; throw err;
+    }
+    try {
+      const outbox = path.join(dataDir, 'outbox');
+      fs.mkdirSync(outbox, { recursive: true });
+      fs.writeFileSync(path.join(outbox, 'verify-' + Date.now() + '.txt'), 'to=' + email + '\nlink=' + link + '\n');
+    } catch {}
+    console.log('[email-verification] ' + email + ' -> ' + link);
+    return { sent: false, devUrl: link };
+  }
+  const from = process.env.MYMIND_SMTP_FROM || process.env.MYMIND_SMTP_USER;
+  const text = '你好 ' + username + '，\n\n请点击下面的链接验证邮箱并启用 MyMind 账号（24 小时内有效）：\n' + link + '\n\n如果不是你注册的，请忽略这封邮件。';
+  await getMailTransport().sendMail({
+    from,
+    to: email,
+    subject: 'MyMind 邮箱确认',
+    text,
+    html: '<p>你好 ' + escapeHtml(username) + '，</p><p>请点击下面的链接验证邮箱并启用 MyMind 账号（24 小时内有效）：</p><p><a href="' + escapeHtml(link) + '">' + escapeHtml(link) + '</a></p><p>如果不是你注册的，请忽略这封邮件。</p>'
+  });
+  return { sent: true };
+}
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function createVerificationToken(userId) {
+  db.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').run(userId);
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = Date.now();
+  db.prepare('INSERT INTO email_verification_tokens (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+    .run(hashToken(token), userId, now + 24 * 3600 * 1000, now);
+  return token;
+}
+function activateUser(user) {
+  const now = Date.now();
+  db.prepare('UPDATE users SET email_verified = 1, email_verified_at = ? WHERE id = ?').run(now, user.id);
+  db.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').run(user.id);
+  acceptPendingInvites(user);
+  claimLegacyShared(user.id);
+  if (!listDocuments(user.id).length) createDocument(user.id, '我的思维导图');
 }
 function requireUser(req, reply) {
   const user = currentUser(req);
@@ -467,36 +546,49 @@ app.post('/api/auth/register', async (req, reply) => {
   const email = normalizeEmail(body.email);
   const username = normalizeUsername(body.username);
   const password = String(body.password || '');
+  const passwordConfirm = String(body.passwordConfirm || '');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: 'invalid email' });
   if (username.length < 2 || username.length > 32) return reply.code(400).send({ error: 'username must be 2-32 chars' });
   if (password.length < 8 || password.length > 200) return reply.code(400).send({ error: 'password must be 8-200 chars' });
+  if (password !== passwordConfirm) return reply.code(400).send({ error: 'passwords do not match' });
+  if (!mailConfigured() && process.env.NODE_ENV === 'production') {
+    return reply.code(503).send({ error: 'email service is not configured' });
+  }
   const existing = db.prepare('SELECT id FROM users WHERE email = ? OR username = ?').get(email, username);
   if (existing) return reply.code(409).send({ error: 'email or username already registered' });
   const id = newId('u_');
   const pw = makePassword(password);
   const now = Date.now();
   try {
-    db.prepare('INSERT INTO users (id, email, username, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    db.prepare('INSERT INTO users (id, email, username, password_hash, password_salt, created_at, email_verified) VALUES (?, ?, ?, ?, ?, ?, 0)')
       .run(id, email, username, pw.hash, pw.salt, now);
   } catch (e) {
     return reply.code(409).send({ error: 'email or username already registered' });
   }
-  const user = { id, email, username };
-  acceptPendingInvites(user);
-  claimLegacyShared(id);
-  if (!listDocuments(id).length) createDocument(id, '我的思维导图');
-  const token = createSession(id);
-  setSessionCookie(reply, token);
-  return { user, documents: listDocuments(id) };
+  const token = createVerificationToken(id);
+  const link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
+  let delivery;
+  try {
+    delivery = await sendVerificationEmail(email, username, link);
+  } catch (e) {
+    req.log.error(e);
+    return reply.code(500).send({ error: 'failed to send verification email' });
+  }
+  const out = { ok: true, verification_required: true, email, message: 'verification email sent' };
+  if (delivery.devUrl) out.devVerificationUrl = delivery.devUrl;
+  return out;
 });
 
 app.post('/api/auth/login', async (req, reply) => {
   const body = req.body || {};
   const email = normalizeEmail(body.email);
   const password = String(body.password || '');
-  const row = db.prepare('SELECT id, email, username, password_hash, password_salt FROM users WHERE email = ?').get(email);
+  const row = db.prepare('SELECT id, email, username, password_hash, password_salt, email_verified FROM users WHERE email = ?').get(email);
   if (!row || !checkPassword(password, row.password_salt, row.password_hash)) {
     return reply.code(401).send({ error: 'invalid email or password' });
+  }
+  if (!row.email_verified) {
+    return reply.code(403).send({ error: 'email is not verified', code: 'email_not_verified' });
   }
   const user = { id: row.id, email: row.email, username: row.username };
   acceptPendingInvites(user);
@@ -516,6 +608,47 @@ app.post('/api/auth/logout', async (req, reply) => {
   if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
   clearSessionCookie(reply);
   return { ok: true };
+});
+
+app.get('/api/auth/verify-email', async (req, reply) => {
+  const token = String(req.query.token || '');
+  const base = publicBase(req);
+  if (!token) return reply.redirect(base + '/?verify=invalid');
+  const row = db.prepare(
+    `SELECT u.id, u.email, u.username, u.email_verified, t.expires_at
+     FROM email_verification_tokens t JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = ?`
+  ).get(hashToken(token));
+  if (!row || row.expires_at <= Date.now()) {
+    if (row) db.prepare('DELETE FROM email_verification_tokens WHERE token_hash = ?').run(hashToken(token));
+    return reply.redirect(base + '/?verify=invalid');
+  }
+  if (!row.email_verified) activateUser({ id: row.id, email: row.email, username: row.username });
+  return reply.redirect(base + '/?verified=1&email=' + encodeURIComponent(row.email));
+});
+
+app.post('/api/auth/resend-verification', async (req, reply) => {
+  const email = normalizeEmail(req.body && req.body.email);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: 'invalid email' });
+  if (!mailConfigured() && process.env.NODE_ENV === 'production') {
+    return reply.code(503).send({ error: 'email service is not configured' });
+  }
+  const row = db.prepare('SELECT id, email, username, email_verified FROM users WHERE email = ?').get(email);
+  let devUrl;
+  if (row && !row.email_verified) {
+    const token = createVerificationToken(row.id);
+    const link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
+    try {
+      const delivery = await sendVerificationEmail(row.email, row.username, link);
+      if (delivery.devUrl) devUrl = delivery.devUrl;
+    } catch (e) {
+      req.log.error(e);
+      return reply.code(500).send({ error: 'failed to send verification email' });
+    }
+  }
+  const out = { ok: true, message: 'if the account exists and is unverified, a new email has been sent' };
+  if (devUrl) out.devVerificationUrl = devUrl;
+  return out;
 });
 
 // ---- documents ----

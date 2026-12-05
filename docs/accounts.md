@@ -1,22 +1,47 @@
 # P4 多文档 + 账号 + 分享
 
 > 状态：**MVP 已实现**
-> 账号：邮箱 + 用户名 + 密码；无匿名账号。
+> 账号：邮箱 + 用户名 + 密码 + **邮箱确认**；无匿名账号。
 > 文档：一个账号可拥有/加入多个文档；只有成员能访问。
 > 邀请：拥有者按邮箱邀请；未受邀用户访问返回 403。
 
 ## 1. 账号
 
-- 注册：`POST /api/auth/register` `{ email, username, password }`
+- 注册：`POST /api/auth/register` `{ email, username, password, passwordConfirm }`
   - 邮箱小写归一，用户名/邮箱唯一（大小写不敏感）
-  - 密码最少 8 位，`scrypt` + 随机盐保存
-  - **不发送验证邮件**（当前没有 SMTP 配置）；邮箱仅作为登录标识
+  - 密码最少 8 位；`passwordConfirm` 必须一致
+  - `scrypt` + 随机盐保存
+  - 注册后账号为 **未验证**，不会创建登录会话
+  - 生成 24 小时有效的邮箱确认令牌（数据库只存 sha256）
+  - 发送确认邮件；点击链接后账号才启用
 - 登录：`POST /api/auth/login` `{ email, password }`
-- 当前用户：`GET /api/auth/me`
-- 退出：`POST /api/auth/logout`
-- 会话：随机 32 字节 token，HttpOnly `mymind_session` Cookie，30 天；服务端只存 token 的 sha256
-- 首个注册用户会**认领旧的 `shared` 文档**（`owner_id IS NULL` 时）；之后注册的用户创建自己的默认文档
-- 登录/注册时自动接受待处理邀请
+  - 未验证返回 `403 { code: "email_not_verified" }`
+- 确认：`GET /api/auth/verify-email?token=...`
+  - 成功：标记 verified、删除令牌、接受待处理邀请、认领旧 `shared`、创建默认文档
+  - 重定向到 `/?verified=1&email=...`（前端提示登录）
+  - 失败/过期：`/?verify=invalid`
+- 重新发送：`POST /api/auth/resend-verification` `{ email }`（不泄露账号是否存在）
+- 会话：HttpOnly `mymind_session` Cookie，30 天；服务端只存 token 的 sha256
+- 首个完成邮箱验证的账号会**认领旧的 `shared` 文档**（`owner_id IS NULL` 时）
+- 迁移前已存在的账号会自动标记为已验证，避免升级后无法登录
+
+### SMTP 配置
+
+只有配置 SMTP 才会真正发邮件：
+
+```bash
+export MYMIND_SMTP_HOST=smtp.example.com
+export MYMIND_SMTP_PORT=587
+export MYMIND_SMTP_SECURE=0          # 465 时设为 1
+export MYMIND_SMTP_USER=no-reply@example.com
+export MYMIND_SMTP_PASS=...
+export MYMIND_SMTP_FROM="MyMind <no-reply@example.com>"
+export MYMIND_PUBLIC_URL=https://mymind.example.com
+```
+
+- 未配置 SMTP 且非 production：**开发模式**把确认链接写入 `server/data/outbox/` 并打印到日志，注册响应带 `devVerificationUrl`，前端显示可点击链接。
+- `NODE_ENV=production` 且未配置 SMTP：注册返回 503，避免产生永远无法验证的账号。
+- 生产建议设置 `MYMIND_PUBLIC_URL`，否则链接使用请求的 Host。
 
 ## 2. 文档与角色
 
@@ -48,11 +73,11 @@ POST   /api/documents/:docId/invites  邀请（owner）
 ## 3. 邀请
 
 - 拥有者输入邮箱；不存在的账号会写入 `document_invites`
-- 该邮箱注册或登录时自动加入文档并标记 accepted
+- 该邮箱注册且完成邮箱验证后自动加入文档并标记 accepted
 - 已存在的账号会直接加入 `document_members`（状态 `added`）
 - 被邀请者会在文档列表看到该文档
 - 非 owner 调用邀请接口返回 403
-- 当前没有邮件通知；邀请在对方下次注册/登录时生效
+- 当前没有单独的邀请邮件；邀请在对方注册/登录后生效
 
 ## 4. 权限与实时协作
 
@@ -65,20 +90,23 @@ POST   /api/documents/:docId/invites  邀请（owner）
 ## 5. 兼容与迁移
 
 - `documents` 增加 `owner_id` / `title`；旧 `shared` 保留
-- 第一个新注册账号认领 `shared`（标题默认“我的思维导图”），原有节点/版本/帖子/图片继续可用
+- 第一个完成邮箱验证的账号认领 `shared`（标题默认“我的思维导图”），原有节点/版本/帖子/图片继续可用
 - 旧 `/api/document`、`/api/upload` 保留但要求登录且能访问 `shared`
 - 旧 PUT 仍会同步到该文档 Y.Doc，但新客户端不再使用 PUT
 
 ## 6. 安全边界
 
 已做：
+- 邮箱确认链接（24h、一次性、数据库只存哈希）
+- 未验证账号禁止登录
 - HttpOnly 会话 Cookie、SameSite=Lax
 - 密码 scrypt + salt
 - 所有文档/版本/上传/WS 成员校验
 - 上传文件按文档归属鉴权
 
 暂未做：
-- 邮箱验证、找回密码、邮件通知（需要 SMTP/邮件服务）
+- 找回密码
+- 邀请邮件通知（需要另发邮件；当前确认邮件已接 SMTP）
 - CSRF token（当前依赖 SameSite=Lax + JSON 同源）
 - 登录限流/验证码
 - 成员移除、转让拥有者、文档删除
@@ -94,11 +122,13 @@ npm run test:auth
 
 覆盖：
 - 未登录 401
-- 注册/登录 Cookie
+- 二次密码不一致 400
+- 注册返回 verification_required，未验证登录 403
+- 点击确认链接后登录
 - 创建多文档
-- 邀请未注册邮箱 → 注册后自动加入
+- 邀请未注册邮箱 → 注册并确认后自动加入
 - 未受邀访问 403
 - 非 owner 邀请 403
 - 上传图片只有成员可读
 - 版本提交/列表需要成员权限
-- 旧 `shared` 首次注册认领
+- 旧 `shared` 首次验证账号认领

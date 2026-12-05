@@ -20,10 +20,10 @@
 - 版本 P1：`versions`（doc 维度）+ 提交/列表/详情 + 只读预览 + `readOnly` 保护 + 冒烟测试
 - 版本 P2：结构 diff + 帖子行级 diff + 对比弹层 + 定位到画布
 - 协作 P3：Yjs 每文档 WS 增量、localStorage 离线缓存、Y.UndoManager、SQLite 投影
-- P4：邮箱+用户名账号、Cookie 会话、多文档、owner/editor、邮箱邀请、图片按文档鉴权
+- P4：邮箱+用户名账号（**邮箱确认**）、Cookie 会话、多文档、owner/editor、邮箱邀请、图片按文档鉴权
 - 质量：内核 110 项单测、WS 冒烟、版本冒烟、CRDT 冒烟、账号/邀请冒烟、浏览器验证
 - 备份 P0：`npm run backup` + `npm run restore:drill` + `docs/backup.md`
-- 限制：旧 `PUT` 兼容、无邮箱验证/找回密码、无成员移除/转让/删除、版本只读（无恢复/导出）、P0 上传校验/E2E/TLS 待补
+- 限制：旧 `PUT` 兼容、需配置 SMTP 才能实际发确认邮件（本地开发显示链接）、无找回密码、无成员移除/转让/删除、版本只读（无恢复/导出）、P0 上传校验/E2E/TLS 待补
 
 ## 2. 阶段路线
 
@@ -78,12 +78,12 @@
 - 详见 `docs/crdt.md`；测试 `npm run test:crdt`。
 
 ### P4 多文档 + 账号 + 分享（2–4 周）✅ MVP 已实现
-- 邮箱 + 用户名注册；scrypt 密码、HttpOnly Cookie 会话；无匿名账号。
+- 邮箱 + 用户名注册；**二次密码 + 邮箱确认链接**；scrypt 密码、HttpOnly Cookie 会话；无匿名账号。
+- 未验证账号禁止登录；确认后才会认领旧文档/接受邀请。
 - 文档 owner/editor 成员；拥有者按邮箱邀请；未受邀 403。
-- 未注册邮箱的邀请在对方注册/登录时自动加入。
 - 所有文档内容/版本/Diff/CRDT WS/上传都按 docId 鉴权。
-- 旧 `shared` 由首个注册用户认领，保留原有节点/版本/图片。
-- 已知限制：无邮箱验证/找回密码/邮件通知；无 CSRF token/登录限流；无成员移除/转让/文档删除；角色仅 owner/editor。
+- 旧 `shared` 由首个完成邮箱验证的用户认领，保留原有节点/版本/图片。
+- 已知限制：需要配置 SMTP 才真正发邮件（本地开发显示确认链接）；无找回密码；无 CSRF token/登录限流；无成员移除/转让/文档删除；角色仅 owner/editor。
 - 详见 `docs/accounts.md`；测试 `npm run test:auth`。
 
 ### P5 体验与导出（持续）

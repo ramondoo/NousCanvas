@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v1';
+  var APP_VERSION = 'p4v2';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -43,7 +43,7 @@
     versions: [], versionsOpen: false, versionsBusy: false,
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
     crdtActive: false, ydoc: null, yUndo: null, yAckSeq: 0, yLastSent: 0, yWaiters: {},
-    user: null, docId: null, docTitle: '', role: null, documents: [], docsOpen: false, members: [], invites: [], authMode: 'login', authBusy: false,
+    user: null, docId: null, docTitle: '', role: null, documents: [], docsOpen: false, members: [], invites: [], authMode: 'login', authBusy: false, lastAuthEmail: '',
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -1779,6 +1779,39 @@
       if (err) err.textContent = '';
       var pw = document.getElementById('authPassword');
       if (pw) pw.value = '';
+      var pc = document.getElementById('authPasswordConfirm');
+      if (pc) pc.value = '';
+    }
+  }
+  function showAuthNotice(text, link) {
+    var n = document.getElementById('authNotice');
+    if (!n) return;
+    n.innerHTML = '';
+    if (text) n.appendChild(document.createTextNode(text));
+    if (link) {
+      if (text) n.appendChild(document.createTextNode(' '));
+      var a = document.createElement('a');
+      a.href = link; a.textContent = '打开确认链接'; a.target = '_self';
+      n.appendChild(a);
+    }
+  }
+  function handleVerifyQuery() {
+    var p = null;
+    try { p = new URLSearchParams(location.search); } catch (e) {}
+    if (!p) return;
+    if (p.get('verified') === '1') {
+      var email = p.get('email') || '';
+      showAuth(true);
+      if (email) {
+        state.lastAuthEmail = email;
+        var inp = document.getElementById('authEmail'); if (inp) inp.value = email;
+      }
+      showAuthNotice('邮箱已验证，请使用刚才的邮箱和密码登录。', null);
+      setAuthMode('login');
+    } else if (p.get('verify') === 'invalid') {
+      showAuth(true);
+      var err = document.getElementById('authError');
+      if (err) err.textContent = '确认链接无效或已过期，请重新发送确认邮件。';
     }
   }
   function setAuthMode(mode) {
@@ -1786,8 +1819,31 @@
     document.querySelectorAll('[data-auth]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-auth') === state.authMode); });
     var wrap = document.getElementById('authUsernameWrap');
     if (wrap) wrap.hidden = state.authMode !== 'register';
+    var cwrap = document.getElementById('authPasswordConfirmWrap');
+    if (cwrap) cwrap.hidden = state.authMode !== 'register';
     var btn = document.getElementById('authSubmit');
-    if (btn) btn.textContent = state.authMode === 'register' ? '注册并进入' : '登录';
+    if (btn) btn.textContent = state.authMode === 'register' ? '注册并发送确认邮件' : '登录';
+    var resend = document.getElementById('authResend');
+    if (resend && state.authMode !== 'login') resend.hidden = true;
+    var err = document.getElementById('authError'); if (err) err.textContent = '';
+  }
+  function resendVerification() {
+    var email = state.lastAuthEmail || (document.getElementById('authEmail').value || '').trim();
+    if (!email) return;
+    var err = document.getElementById('authError');
+    var resend = document.getElementById('authResend');
+    if (resend) resend.disabled = true;
+    if (err) err.textContent = '';
+    fetch('/api/auth/resend-verification', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || '发送失败');
+      showAuthNotice(res.j.devVerificationUrl ? '开发模式确认链接：' : '如果账号存在且未验证，新的确认邮件已发送。', res.j.devVerificationUrl || null);
+    }).catch(function (e) {
+      if (err) err.textContent = '发送失败：' + (e && e.message ? e.message : '未知错误');
+    }).then(function () { if (resend) resend.disabled = false; });
   }
   function submitAuth(e) {
     if (e) e.preventDefault();
@@ -1795,17 +1851,42 @@
     var email = (document.getElementById('authEmail').value || '').trim();
     var password = document.getElementById('authPassword').value || '';
     var username = (document.getElementById('authUsername').value || '').trim();
+    var passwordConfirm = document.getElementById('authPasswordConfirm').value || '';
     var errEl = document.getElementById('authError');
+    var notice = document.getElementById('authNotice');
     var btn = document.getElementById('authSubmit');
+    var resend = document.getElementById('authResend');
+    state.lastAuthEmail = email;
     state.authBusy = true; if (btn) btn.disabled = true;
     if (errEl) errEl.textContent = '';
-    var body = state.authMode === 'register' ? { email: email, username: username, password: password } : { email: email, password: password };
+    if (notice) notice.innerHTML = '';
+    if (state.authMode === 'register' && password !== passwordConfirm) {
+      if (errEl) errEl.textContent = '两次输入的密码不一致';
+      state.authBusy = false; if (btn) btn.disabled = false;
+      return;
+    }
+    var body = state.authMode === 'register'
+      ? { email: email, username: username, password: password, passwordConfirm: passwordConfirm }
+      : { email: email, password: password };
     fetch('/api/auth/' + state.authMode, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || 'request failed');
+      if (!res.ok) {
+        if (res.j && res.j.code === 'email_not_verified') {
+          if (errEl) errEl.textContent = '邮箱还未验证，请点击邮件中的确认链接。';
+          if (resend) resend.hidden = false;
+          return;
+        }
+        throw new Error((res.j && res.j.error) || 'request failed');
+      }
+      if (res.j && res.j.verification_required) {
+        if (res.j.devVerificationUrl) showAuthNotice('开发模式：点击打开确认链接。', res.j.devVerificationUrl);
+        else showAuthNotice('确认邮件已发送，请点击邮件中的链接后再登录。', null);
+        if (resend) resend.hidden = false;
+        return;
+      }
       location.reload();
     }).catch(function (err) {
       if (errEl) errEl.textContent = err && err.message ? err.message : '请求失败';
@@ -1822,7 +1903,7 @@
       if (!r.ok) throw new Error('http ' + r.status);
       return r.json();
     }).then(function (res) {
-      if (!res) { showAuth(true); return; }
+      if (!res) { showAuth(true); handleVerifyQuery(); return; }
       state.user = res.user;
       state.documents = res.documents || [];
       state.clientName = state.user.username;
@@ -2284,6 +2365,7 @@
     document.getElementById('inviteEmail').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); inviteMember(); }
     });
+    document.getElementById('authResend').addEventListener('click', resendVerification);
     document.getElementById('logoutBtn').addEventListener('click', logout);
     requestAnimationFrame(loop);
     boot();

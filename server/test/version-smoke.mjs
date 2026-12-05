@@ -68,13 +68,22 @@ try {
   await waitHealth();
   const reg = await fetch(base + '/api/auth/register', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'version@example.com', username: 'version-tester', password: 'password123' })
+    body: JSON.stringify({ email: 'version@example.com', username: 'version-tester', password: 'password123', passwordConfirm: 'password123' })
   });
   if (!reg.ok) throw new Error('register failed ' + reg.status);
-  const regSet = reg.headers.get('set-cookie');
-  cookie = regSet ? regSet.split(';')[0] : '';
   const regBody = await reg.json();
-  docId = regBody.documents[0].id;
+  if (!regBody.devVerificationUrl) throw new Error('no dev verification URL');
+  const verify = await fetch(regBody.devVerificationUrl, { redirect: 'manual' });
+  if (verify.status !== 302 && verify.status !== 303) throw new Error('verify failed ' + verify.status);
+  const login = await fetch(base + '/api/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'version@example.com', password: 'password123' })
+  });
+  if (!login.ok) throw new Error('login failed ' + login.status);
+  const loginSet = login.headers.get('set-cookie');
+  cookie = loginSet ? loginSet.split(';')[0] : '';
+  const loginBody = await login.json();
+  docId = loginBody.documents[0].id;
   ws = new WebSocket('ws://127.0.0.1:' + port + '/ws', { headers: { Cookie: cookie } });
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('ws open timeout')), 3000);

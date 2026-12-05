@@ -42,21 +42,41 @@ function user(prefix) {
   const n = prefix + Date.now();
   return { email: n + '@example.com', username: n, password: 'password123' };
 }
+async function registerVerify(who, u, beforeVerify) {
+  const reg = await req(who, '/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ email: u.email, username: u.username, password: u.password, passwordConfirm: u.password })
+  });
+  if (reg.status !== 200 || !reg.body.devVerificationUrl) throw new Error('register/verification not available ' + JSON.stringify(reg));
+  if (beforeVerify) await beforeVerify(reg);
+  const verify = await fetch(reg.body.devVerificationUrl, { redirect: 'manual' });
+  if (verify.status !== 302 && verify.status !== 303) throw new Error('verify ' + verify.status);
+  const login = await req(who, '/api/auth/login', { method: 'POST', body: JSON.stringify({ email: u.email, password: u.password }) });
+  if (login.status !== 200) throw new Error('login after verify ' + login.status + ' ' + JSON.stringify(login.body));
+  return { reg, login };
+}
 
 let ok = false, out = {};
 try {
   await health();
   const A = user('alice'), B = user('bob'), C = user('carol'), D = user('dave');
   const unauth = await req('x', '/api/documents');
-  const ra = await req('a', '/api/auth/register', { method: 'POST', body: JSON.stringify(A) });
-  const docA = ra.body.documents[0];
+  const mismatch = await req('x', '/api/auth/register', {
+    method: 'POST', body: JSON.stringify({ email: A.email, username: A.username, password: A.password, passwordConfirm: 'different123' })
+  });
+  const ra = await registerVerify('a', A);
+  const docA = ra.login.body.documents[0];
   const created = await req('a', '/api/documents', { method: 'POST', body: JSON.stringify({ title: 'A second' }) });
   const doc2 = created.body.document;
   const inviteB = await req('a', '/api/documents/' + doc2.id + '/invites', { method: 'POST', body: JSON.stringify({ email: B.email }) });
-  const rb = await req('b', '/api/auth/register', { method: 'POST', body: JSON.stringify(B) });
+  let unverifiedLogin = null;
+  const rb = await registerVerify('b', B, async () => {
+    const pre = await req('b', '/api/auth/login', { method: 'POST', body: JSON.stringify({ email: B.email, password: B.password }) });
+    unverifiedLogin = pre.status;
+  });
   const bDocs = await req('b', '/api/documents');
   const bContent = await req('b', '/api/documents/' + doc2.id + '/content');
-  const rc = await req('c', '/api/auth/register', { method: 'POST', body: JSON.stringify(C) });
+  const rc = await registerVerify('c', C);
   const cDenied = await req('c', '/api/documents/' + doc2.id + '/content');
   const cInviteByB = await req('b', '/api/documents/' + doc2.id + '/invites', { method: 'POST', body: JSON.stringify({ email: D.email }) });
   const inviteC = await req('a', '/api/documents/' + doc2.id + '/invites', { method: 'POST', body: JSON.stringify({ email: C.email }) });
@@ -69,22 +89,25 @@ try {
   const ver = await req('b', '/api/documents/' + doc2.id + '/versions', { method: 'POST', body: JSON.stringify({ message: 'bob version' }) });
   const verList = await req('c', '/api/documents/' + doc2.id + '/versions');
 
-  // Legacy shared doc must be claimed by the next registration when owner_id is NULL.
+  // Legacy shared doc must be claimed by the next verified registration when owner_id is NULL.
   const db = new DatabaseSync(path.join(dataDir, 'mymind.db'));
   db.prepare("INSERT OR IGNORE INTO documents (id, schema_version, content, revision, updated_at, owner_id, title) VALUES ('shared', 1, ?, 5, ?, NULL, NULL)")
     .run(JSON.stringify({ rootId: 'root', nodes: { root: { id: 'root', parentId: null, text: 'Legacy', children: [], refs: [], collapsed: false, post: '' } } }), Date.now());
   db.close();
-  const rd = await req('d', '/api/auth/register', { method: 'POST', body: JSON.stringify(D) });
+  const rd = await registerVerify('d', D);
   const dDocs = await req('d', '/api/documents');
   let shared = null;
   for (const d of (dDocs.body.documents || [])) if (d.id === 'shared') shared = d;
 
   out = {
     unauth: unauth.status,
-    registerA: ra.status,
+    mismatch: mismatch.status,
+    registerA: ra.reg.status,
+    verificationRequired: !!ra.reg.body.verification_required,
+    unverifiedLogin,
     created: created.status,
     inviteB: inviteB.status + ':' + (inviteB.body && inviteB.body.status),
-    registerB: rb.status,
+    registerB: rb.login.status,
     bDocs: bDocs.body.documents ? bDocs.body.documents.length : -1,
     bContent: bContent.status,
     cDenied: cDenied.status,
@@ -96,8 +119,9 @@ try {
     version: ver.status, versionList: verList.status,
     sharedClaimed: !!(shared && shared.role === 'owner')
   };
-  ok = unauth.status === 401 && ra.status === 200 && !!docA && created.status === 200 &&
-    inviteB.body.status === 'invited' && rb.status === 200 && bDocs.body.documents.length === 1 && bContent.status === 200 &&
+  ok = unauth.status === 401 && mismatch.status === 400 && ra.reg.status === 200 && out.verificationRequired &&
+    unverifiedLogin === 403 && created.status === 200 &&
+    inviteB.body.status === 'invited' && rb.login.status === 200 && bDocs.body.documents.length === 1 && bContent.status === 200 &&
     cDenied.status === 403 && cInviteByB.status === 403 && inviteC.body.status === 'added' && cAllowed.status === 200 &&
     up.status === 200 && imgB.status === 200 && imgC.status === 200 && imgNoAuth.status === 401 &&
     ver.status === 200 && verList.status === 200 && out.sharedClaimed;
