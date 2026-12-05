@@ -4,6 +4,12 @@
 > 目标：类似 Git 的「提交 / 历史 / 只读回看 / 恢复 / Diff」，但不引入分支与复杂合并。
 > 与实时协作（B2/B3）解耦：**同步层负责实时，版本层负责历史**。
 
+## 0. 已确认的长期决策
+- 长期形态：**多文档 + 账号 + 分享**
+- 分支 / 合并：**不做**（复杂且使用率低）；用「选择性恢复 / 摘取」替代
+- 工程化：**功能稳定后**再迁移 React + TS + pnpm
+- 因此：版本管理从第一天就按 **文档维度** 设计（`document_id`）；当前单文档用 `document_id='shared'`，多文档上线后无需改表结构。
+
 ## 1. 背景与目标
 
 当前系统：单文档（`documents` 表）、自动保存、revision 自增、WebSocket 广播、last-write-wins。
@@ -25,9 +31,9 @@
 - 快照压缩、保留策略、备份建议
 - 与现有 WebSocket 广播协作（提交/恢复后刷新）
 
-### 不做（本阶段）
-- 分支（branch）、HEAD 切换、三方合并（3-way merge）
-- 按用户隔离版本（等 B4 账号/权限）
+### 不做（明确不做）
+- 分支（branch）、HEAD 切换、三方合并（3-way merge）——**已确认不做**（复杂且使用率低）
+- 版本级权限（等账号/分享阶段）
 - CRDT 内部历史的直接呈现（等 B3）
 - 自动合并冲突 UI
 
@@ -56,21 +62,24 @@
 ```sql
 CREATE TABLE versions (
   id            TEXT PRIMARY KEY,   -- v_<seq>_<hash8>
-  seq           INTEGER UNIQUE,     -- 1,2,3… 线性历史
-  parent_id     TEXT,               -- 上一条版本；首条为 NULL
+  document_id   TEXT NOT NULL,      -- 所属文档（当前 'shared'）
+  seq           INTEGER NOT NULL,   -- 每文档内 1,2,3…
+  parent_id     TEXT,               -- 同文档上一条；首条为 NULL
   hash          TEXT,               -- 快照内容哈希（sha256 前 8/16 位）
   message       TEXT NOT NULL,
-  author_id     TEXT,               -- 当前匿名 clientId；B4 后为用户 id
+  author_id     TEXT,               -- 当前匿名 clientId；账号后为用户 id
   author_name   TEXT,
   created_at    INTEGER NOT NULL,   -- 毫秒
   revision      INTEGER NOT NULL,   -- 提交时工作区的 revision
   doc_json      BLOB NOT NULL,      -- gzip 压缩后的完整文档 JSON
   stats_json    TEXT                -- {nodes, posts, added, removed,...}
 );
-CREATE INDEX idx_versions_seq ON versions(seq DESC);
+CREATE UNIQUE INDEX uq_versions_doc_seq ON versions(document_id, seq);
+CREATE INDEX idx_versions_seq ON versions(document_id, seq DESC);
 ```
 
 ### 4.3 说明
+- **按文档维度**：`seq` 在文档内自增；当前单文档 `document_id='shared'`；多文档上线后表结构不变。
 - **全量快照 + gzip**：先保证正确性；2000 节点约几百 KB，压缩后更小。后续量级上来再考虑 delta。
 - **线性历史**：`parent_id` 指向 `seq-1`；不存分支指针。
 - **id**：`v_<seq>_<hash8>`，既有序又可读；`hash` 取规范化 JSON 的 sha256。
@@ -93,26 +102,28 @@ CREATE INDEX idx_versions_seq ON versions(seq DESC);
 ## 6. 接口契约
 
 ```
-POST /api/versions
+POST /api/documents/:docId/versions
   headers: X-Client-Id, X-Client-Name
   body: { message }
   200: { id, seq, hash, message, authorName, createdAt, revision, stats }
   400: message 为空 / 过长
 
-GET /api/versions?limit=50&before=<seq>
+GET /api/documents/:docId/versions?limit=50&before=<seq>
   200: { versions: [ {id,seq,parentId,hash,message,authorName,createdAt,revision,stats} ] }  // 不含快照体
 
-GET /api/versions/:id
+GET /api/documents/:docId/versions/:id
   200: { id, seq, message, authorName, createdAt, revision, stats, doc: Document }
   404
 
-POST /api/versions/:id/restore
+POST /api/documents/:docId/versions/:id/restore
   headers: X-Client-Id, X-Client-Name
   200: { ok, restoredFrom, newVersion: {id,seq,...}, revision }
   404, 409（可选：并发恢复提示）
 
-GET /api/versions/:id/export?format=json|md   （可选，后续）
+GET /api/documents/:docId/versions/:id/export?format=json|md   （可选，后续）
 ```
+
+> 当前单文档阶段可保留兼容别名 `/api/versions*`（内部固定 `docId='shared'`）；多文档上线后只保留文档维度路由。
 
 - 列表分页按 `seq DESC`；最近 50 条。
 - `restore`：读取旧 `doc` → 写入工作区（revision+1）→ 以“恢复至 vX”生成新版本 → 广播 `doc` + `version`。
@@ -189,7 +200,7 @@ GET /api/versions/:id/export?format=json|md   （可选，后续）
   - 从旧版本恢复**某节点的帖子**到当前节点；
   - 从旧版本**摘取某棵子树**（深拷贝 + 新 UUID）挂到当前选中节点（类似粘贴）；
   - 不覆盖其他改动，风险低、覆盖大多数“拿回旧内容”的需求。
-- **V4 分支 + 三方合并**：仅在确有“并行草稿/离线分支”需求时做；未来可借助 Yjs 的 update 合并，减少自研成本。
+- **分支/合并：已确认不做**（复杂、使用率低）。需要并行草稿时，用“复制为新文档 / 导出再导入”替代；多文档上线后天然支持。
 
 ## 12. 与实时协作（B2/B3）的关系
 
@@ -307,8 +318,9 @@ server/src/versions/
 - [ ] 操作进入历史与撤销
 验收：可把旧版本的帖子/子树拿回当前，且不覆盖其他改动。
 
-### V4 · 分支与三方合并（可选，仅在需要时）
-- 分支指针、并行草稿、三方合并、冲突 UI；优先评估用 Yjs update 合并。
+### 后续独立阶段 · 多文档 + 账号 + 分享（不属于版本管理）
+- 文档列表/归属/成员权限/分享链接；版本按文档维度天然生效；
+- 作者由匿名 clientId 迁移为账号 id。
 
 ### 前置 P0（建议先做）
 - 备份、上传校验、错误处理、E2E 冒烟、生产移除 strict-ssl 例外。
@@ -342,15 +354,20 @@ server/src/versions/
 | Yjs 迁移影响版本层 | 版本层只存 JSON，接口不变 |
 | UI 概念复杂（自动保存 vs 提交） | 文案区分“自动保存/保存版本”；提交说明必填 |
 
-## 19. 未决问题（需产品确认）
+## 19. 决策与未决问题
 
+### 已确认
+- 长期形态：**多文档 + 账号 + 分享**
+- 分支 / 合并：**不做**
+- 工程化：**功能稳定后**再做
+
+### 仍需确认
 1. 是否要**自动快照**？频率与保留条数？
 2. 版本保留策略：手动永久、自动 N 条/30 天，是否可接受？
-3. 恢复权限：所有编辑者 vs 仅管理员？
-4. 是否需要“提交我的视角”（客户端当前文档）而不是服务端当前状态？
-5. 版本是否需要**导出**（JSON/Markdown）与**删除**？
-6. 是否最终需要分支/合并（决定 V4 是否排期）？
-7. 账号上线后，历史匿名作者如何展示/归属？
+3. 恢复权限：所有编辑者 vs 仅管理员？（账号阶段定）
+4. 提交抓“服务端当前状态”还是“我的视角”？
+5. 版本是否需要导出/删除？
+6. 账号上线后，历史匿名作者如何展示/归属？
 
 ## 附录
 
@@ -358,7 +375,8 @@ server/src/versions/
 ```sql
 CREATE TABLE IF NOT EXISTS versions (
   id TEXT PRIMARY KEY,
-  seq INTEGER UNIQUE NOT NULL,
+  document_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
   parent_id TEXT,
   hash TEXT NOT NULL,
   message TEXT NOT NULL,
@@ -369,7 +387,8 @@ CREATE TABLE IF NOT EXISTS versions (
   doc_json BLOB NOT NULL,
   stats_json TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_versions_seq ON versions(seq DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_versions_doc_seq ON versions(document_id, seq);
+CREATE INDEX IF NOT EXISTS idx_versions_seq ON versions(document_id, seq DESC);
 ```
 
 ### B. API 示例

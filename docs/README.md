@@ -12,6 +12,8 @@
 - [b2-realtime.md](./b2-realtime.md) — B2 实时同步与在线状态（WebSocket、presence、远端更新）
 - [post-editor.md](./post-editor.md) — 节点帖子编辑器（Milkdown，右键「编辑帖子…」）
 - [versioning.md](./versioning.md) — 版本管理设计（提交/历史/预览/恢复/Diff；Merge 决策）
+- [roadmap.md](./roadmap.md) — 路线图 v2（多文档+账号+分享；不做分支合并；工程化后置）
+
 
 - [demo.mov](./demo.mov) — 自动演示短视频（约 16s：加子节点/加同级/重命名/切布局/加引用/聚焦/历史回退）
 
