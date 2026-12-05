@@ -21,7 +21,6 @@
   #crumb .seg:hover { background: #eff6ff; }
   #crumb .sep { color: var(--muted); }
   #crumb .cur { color: var(--ink); font-weight: 600; cursor: default; }
-  #crumb .empty { color: var(--muted); }
   #hud { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 1 auto; min-width: 0; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
   #userBox { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; flex: 0 0 auto; margin-left: auto; }
   @media (max-width: 900px) { #hud { display: none; } }
@@ -193,7 +192,6 @@
   .post-fallback { width: 100%; min-height: 340px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 12px; font: 14px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; outline: none; }
   /* Crepe theme uses 60px/120px padding on ProseMirror; tighten it inside the post card */
   .post-editor .milkdown { padding: 0 !important; }
-  .post-editor .milkdown .ProseMirror,
   .post-editor .ProseMirror {
     padding: 8px 2px 24px !important;
     max-width: none !important;
@@ -326,11 +324,6 @@
     background: rgba(15,23,42,.86); color: #fff; padding: 8px 16px; border-radius: 999px;
     font-size: 15px; box-shadow: 0 6px 20px rgba(15,23,42,.25); pointer-events: none; }
   #demoCaption[hidden] { display: none; }
-
-
-
-
-
 </style>
 </head>
 <body>
@@ -348,8 +341,8 @@
     </div>
   </header>
   <div id="navbar">
-    <div id="crumb" class="crumb"></div>
-    <div id="hud" class="hud">准备中…</div>
+    <div id="crumb"></div>
+    <div id="hud">准备中…</div>
   </div>
   <canvas id="c"></canvas>
 </div>
@@ -485,7 +478,7 @@
         <button id="authResend" class="auth-resend" type="button" hidden>重新发送确认邮件</button>
         <button id="authSubmit" class="auth-submit" type="submit">登录</button>
       </form>
-      <p class="auth-note">注册会发送邮箱确认邮件，点击邮件中的链接后才能登录。密码使用 scrypt 加盐保存。</p>
+      <p class="auth-note">注册后即可开始使用；若服务端开启邮箱验证（MYMIND_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。</p>
     </div>
   </div>
   <div id="docsModal" class="modal" hidden>
@@ -570,8 +563,8 @@
   </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./core.js?v=p2v2"></script>
+<script src="./core.js?v=p2v3"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v29"></script>
+<script src="./app.js?v=p4v31"></script>
 </body>
 </html>

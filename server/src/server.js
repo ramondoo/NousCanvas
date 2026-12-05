@@ -18,7 +18,18 @@ const rootDir = path.resolve(__dirname, '..', '..');
 try { process.loadEnvFile(path.join(__dirname, '..', '.env')); } catch {}
 const webDir = path.join(rootDir, 'spike');
 const dataDir = process.env.MYMIND_DATA_DIR ? path.resolve(process.env.MYMIND_DATA_DIR) : path.join(rootDir, 'server', 'data');
-fs.mkdirSync(dataDir, { recursive: true });
+// An empty (or missing) data directory is expected on first deploy: everything
+// below creates itself. Only fail early with a clear hint when it is not writable.
+try {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.accessSync(dataDir, fs.constants.W_OK);
+} catch (e) {
+  console.error('[mymind] data directory is not writable: ' + dataDir);
+  console.error('  hint: the container runs as uid 1000 (node). On Linux bind mounts, run:');
+  console.error('        mkdir -p <host-dir> && sudo chown -R 1000:1000 <host-dir>');
+  console.error('  cause: ' + (e && e.message ? e.message : e));
+  process.exit(1);
+}
 const uploadsDir = path.join(dataDir, 'uploads');
 fs.mkdirSync(uploadsDir, { recursive: true });
 
@@ -134,7 +145,6 @@ function readDocument(docId) {
     return { schemaVersion: 1, revision: row.revision, updatedAt: row.updated_at, content: null };
   }
 }
-function readShared() { return readDocument('shared'); }
 
 // ---- auth / permissions helpers ----
 function newId(prefix) { return prefix + crypto.randomBytes(12).toString('hex'); }
@@ -208,6 +218,12 @@ function publicBase(req) {
 }
 function mailConfigured() {
   return !!(process.env.MYMIND_SMTP_HOST && (process.env.MYMIND_SMTP_FROM || process.env.MYMIND_SMTP_USER));
+}
+// Email verification is opt-in: off unless MYMIND_EMAIL_VERIFICATION is truthy.
+// When off, registration activates the account and signs the user in directly.
+function emailVerificationEnabled() {
+  const v = String(process.env.MYMIND_EMAIL_VERIFICATION || '').trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes' || v === 'on';
 }
 let mailTransport = null;
 function getMailTransport() {
@@ -804,6 +820,10 @@ function readCurrentDocument(docId) {
     content: content.rootId ? content : null
   };
 }
+// Payload shared by GET /api/documents/:docId/content and legacy GET /api/document.
+function documentPayload(docId, access, fallbackTitle) {
+  return { ...readCurrentDocument(docId), docId, title: access.doc.title || fallbackTitle, role: access.role };
+}
 
 function stableStringify(value) {
   if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']';
@@ -960,6 +980,13 @@ function saveDocumentContent(docId, content, schemaVersion, clientId, connId) {
   broadcastToDoc(docId, { type: 'doc', docId, revision, updatedAt: now, clientId: clientId || '', connId: connId || '' });
   return { ok: true, revision, updatedAt: now };
 }
+// Shared body for PUT /api/documents/:docId/content and legacy PUT /api/document.
+function putDocumentContent(req, reply, docId) {
+  const body = req.body || {};
+  const content = body.content;
+  if (!validDocContent(content)) return reply.code(400).send({ error: 'invalid document' });
+  return saveDocumentContent(docId, content, body.schemaVersion, req.headers['x-client-id'], req.headers['x-conn-id']);
+}
 function storeUpload(docId, userId, body) {
   const m = /^data:(image\/(png|jpeg|jpg|gif|webp|svg\+xml));base64,(.+)$/.exec(String((body && body.dataUrl) || ''));
   if (!m) return { error: 'invalid image dataUrl', status: 400 };
@@ -973,7 +1000,13 @@ function storeUpload(docId, userId, body) {
   db.prepare('INSERT INTO uploads (id, document_id, user_id, created_at) VALUES (?, ?, ?, ?)').run(id, docId, userId, Date.now());
   return { url: '/uploads/' + id, id };
 }
-app.get('/api/health', async () => ({ ok: true }));
+// Shared response for the per-document and legacy upload endpoints.
+function uploadResponse(reply, docId, user, body) {
+  const r = storeUpload(docId, user.id, body);
+  if (r.error) return reply.code(r.status).send({ error: r.error });
+  return { url: r.url, id: r.id };
+}
+app.get('/api/health', async () => ({ ok: true, emailVerification: emailVerificationEnabled() }));
 
 // ---- auth ----
 app.post('/api/auth/register', async (req, reply) => {
@@ -982,11 +1015,12 @@ app.post('/api/auth/register', async (req, reply) => {
   const username = normalizeUsername(body.username);
   const password = String(body.password || '');
   const passwordConfirm = String(body.passwordConfirm || '');
+  const verify = emailVerificationEnabled();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: 'invalid email' });
   if (username.length < 2 || username.length > 32) return reply.code(400).send({ error: 'username must be 2-32 chars' });
   if (password.length < 8 || password.length > 200) return reply.code(400).send({ error: 'password must be 8-200 chars' });
   if (password !== passwordConfirm) return reply.code(400).send({ error: 'passwords do not match' });
-  if (!mailConfigured() && process.env.NODE_ENV === 'production') {
+  if (verify && !mailConfigured() && process.env.NODE_ENV === 'production') {
     return reply.code(503).send({ error: 'email service is not configured' });
   }
   const existing = db.prepare('SELECT id FROM users WHERE email = ? OR username = ?').get(email, username);
@@ -995,10 +1029,18 @@ app.post('/api/auth/register', async (req, reply) => {
   const pw = makePassword(password);
   const now = Date.now();
   try {
-    db.prepare('INSERT INTO users (id, email, username, password_hash, password_salt, created_at, email_verified) VALUES (?, ?, ?, ?, ?, ?, 0)')
-      .run(id, email, username, pw.hash, pw.salt, now);
+    db.prepare('INSERT INTO users (id, email, username, password_hash, password_salt, created_at, email_verified, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, email, username, pw.hash, pw.salt, now, verify ? 0 : 1, verify ? null : now);
   } catch (e) {
     return reply.code(409).send({ error: 'email or username already registered' });
+  }
+  if (!verify) {
+    // Verification is disabled: activate immediately (pending invites, legacy
+    // shared claim, starter document) and start the session right away.
+    activateUser({ id, email, username });
+    const user = { id, email, username };
+    setSessionCookie(reply, createSession(id));
+    return { ok: true, verification_required: false, email, user, documents: listDocuments(id) };
   }
   const token = createVerificationToken(id);
   const link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
@@ -1023,7 +1065,11 @@ app.post('/api/auth/login', async (req, reply) => {
     return reply.code(401).send({ error: 'invalid email or password' });
   }
   if (!row.email_verified) {
-    return reply.code(403).send({ error: 'email is not verified', code: 'email_not_verified' });
+    if (emailVerificationEnabled()) {
+      return reply.code(403).send({ error: 'email is not verified', code: 'email_not_verified' });
+    }
+    // Verification is off: activate legacy unverified accounts on first login.
+    activateUser({ id: row.id, email: row.email, username: row.username });
   }
   const user = { id: row.id, email: row.email, username: row.username };
   acceptPendingInvites(user);
@@ -1065,6 +1111,9 @@ app.get('/api/auth/verify-email', async (req, reply) => {
 app.post('/api/auth/resend-verification', async (req, reply) => {
   const email = normalizeEmail(req.body && req.body.email);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: 'invalid email' });
+  if (!emailVerificationEnabled()) {
+    return { ok: true, message: 'email verification is disabled' };
+  }
   if (!mailConfigured() && process.env.NODE_ENV === 'production') {
     return reply.code(503).send({ error: 'email service is not configured' });
   }
@@ -1231,20 +1280,14 @@ app.get('/api/documents/:docId/content', async (req, reply) => {
   const docId = String(req.params.docId || '');
   const access = requireDoc(req, reply, docId);
   if (!access) return;
-  const current = readCurrentDocument(docId);
-  return { ...current, docId, title: access.doc.title || '未命名', role: access.role };
+  return documentPayload(docId, access, '未命名');
 });
 
 app.put('/api/documents/:docId/content', async (req, reply) => {
   const docId = String(req.params.docId || '');
   const access = requireDoc(req, reply, docId);
   if (!access) return;
-  const body = req.body || {};
-  const content = body.content;
-  if (!content || typeof content !== 'object' || typeof content.rootId !== 'string' || !content.nodes || typeof content.nodes !== 'object') {
-    return reply.code(400).send({ error: 'invalid document' });
-  }
-  return saveDocumentContent(docId, content, body.schemaVersion, req.headers['x-client-id'], req.headers['x-conn-id']);
+  return putDocumentContent(req, reply, docId);
 });
 
 app.get('/api/documents/:docId/members', async (req, reply) => {
@@ -1288,18 +1331,14 @@ app.post('/api/documents/:docId/upload', async (req, reply) => {
   const docId = String(req.params.docId || '');
   const access = requireDoc(req, reply, docId);
   if (!access) return;
-  const r = storeUpload(docId, access.user.id, req.body);
-  if (r.error) return reply.code(r.status).send({ error: r.error });
-  return { url: r.url, id: r.id };
+  return uploadResponse(reply, docId, access.user, req.body);
 });
 
 // Legacy upload endpoint for old clients: requires access to shared.
 app.post('/api/upload', async (req, reply) => {
   const access = requireDoc(req, reply, 'shared');
   if (!access) return;
-  const r = storeUpload('shared', access.user.id, req.body);
-  if (r.error) return reply.code(r.status).send({ error: r.error });
-  return { url: r.url, id: r.id };
+  return uploadResponse(reply, 'shared', access.user, req.body);
 });
 
 app.get('/uploads/:file', async (req, reply) => {
@@ -1321,18 +1360,13 @@ app.get('/uploads/:file', async (req, reply) => {
 app.get('/api/document', async (req, reply) => {
   const access = requireDoc(req, reply, 'shared');
   if (!access) return;
-  return { ...readCurrentDocument('shared'), docId: 'shared', title: access.doc.title || '我的思维导图', role: access.role };
+  return documentPayload('shared', access, '我的思维导图');
 });
 
 app.put('/api/document', async (req, reply) => {
   const access = requireDoc(req, reply, 'shared');
   if (!access) return;
-  const body = req.body || {};
-  const content = body.content;
-  if (!content || typeof content !== 'object' || typeof content.rootId !== 'string' || !content.nodes || typeof content.nodes !== 'object') {
-    return reply.code(400).send({ error: 'invalid document' });
-  }
-  return saveDocumentContent('shared', content, body.schemaVersion, req.headers['x-client-id'], req.headers['x-conn-id']);
+  return putDocumentContent(req, reply, 'shared');
 });
 
 // ---- version history (P1: commit/list/detail; no restore/export) ----

@@ -25,7 +25,7 @@
 - **搜索定位**：工具栏「搜索定位」或 `Cmd/Ctrl+F`；输入关键词过滤，点击结果直接居中/选中该节点（仅定位，无引用逻辑）；若该节点当前不可见则聚焦到其家位置。
 
 ## 内核 API（`spike/core.js`）
-`cloneDoc` / `History(max).record|undo|redo|canUndo|canRedo` / `nextId` /
+`cloneDoc` / `History(max).record|undo|redo|canUndo|canRedo` /
 `addChild(doc,parentId,text)` / `addSibling(doc,nodeId,text)` / `setText(doc,nodeId,text)` / `deleteNode(doc,nodeId)`。
 
 ## 验证

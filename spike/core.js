@@ -212,11 +212,6 @@ var MM = (function () {
   History.prototype.undo = function (current) { if (!this.past.length) return null; var prev = this.past.pop(); this.future.push(cloneDoc(current)); return prev; };
   History.prototype.redo = function (current) { if (!this.future.length) return null; var next = this.future.pop(); this.past.push(cloneDoc(current)); return next; };
 
-  function nextId(doc) {
-    var max = 0;
-    for (var id in doc.nodes) { var m = /^n(\d+)$/.exec(id); if (m) { var v = parseInt(m[1], 10); if (v > max) max = v; } }
-    return 'n' + (max + 1);
-  }
   function genId() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) return 'n' + crypto.randomUUID();
     return 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
@@ -411,10 +406,43 @@ var MM = (function () {
   }
 
   // ------------------------------- Diff ---------------------------------
+  // Shared LCS core: emit equal/delete/insert ops between two string arrays.
+  function lcsOps(a, b) {
+    var n = a.length, m = b.length, ops = [], i, j;
+    if (n && m) {
+      var dp = [];
+      for (i = 0; i <= n; i++) dp[i] = new Int32Array(m + 1);
+      for (i = n - 1; i >= 0; i--) {
+        for (j = m - 1; j >= 0; j--) {
+          dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
+      }
+      i = 0; j = 0;
+      while (i < n && j < m) {
+        if (a[i] === b[j]) { ops.push({ type: 'equal', text: a[i] }); i++; j++; }
+        else if (dp[i + 1][j] >= dp[i][j + 1]) { ops.push({ type: 'delete', text: a[i] }); i++; }
+        else { ops.push({ type: 'insert', text: b[j] }); j++; }
+      }
+      while (i < n) { ops.push({ type: 'delete', text: a[i] }); i++; }
+      while (j < m) { ops.push({ type: 'insert', text: b[j] }); j++; }
+      return ops;
+    }
+    for (i = 0; i < n; i++) ops.push({ type: 'delete', text: a[i] });
+    for (j = 0; j < m; j++) ops.push({ type: 'insert', text: b[j] });
+    return ops;
+  }
+
+  // Set of values that stay in order (LCS) between two arrays.
+  function lcsStable(a, b) {
+    var ops = lcsOps(a, b), stable = {}, i;
+    for (i = 0; i < ops.length; i++) if (ops[i].type === 'equal') stable[ops[i].text] = true;
+    return stable;
+  }
+
   // Line-level LCS diff for post Markdown. Returns equal/insert/delete ops.
   function diffPostLines(baseText, targetText) {
     function splitLines(s) { s = String(s == null ? '' : s); return s === '' ? [] : s.split('\n'); }
-    var a = splitLines(baseText), b = splitLines(targetText), ops = [];
+    var a = splitLines(baseText), b = splitLines(targetText), ops = [], i;
     var start = 0;
     while (start < a.length && start < b.length && a[start] === b[start]) {
       ops.push({ type: 'equal', text: a[start] }); start++;
@@ -423,30 +451,13 @@ var MM = (function () {
     while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
       suffix.unshift({ type: 'equal', text: a[endA - 1] }); endA--; endB--;
     }
-    var n = endA - start, m = endB - start, i, j;
-    function push(type, text) { ops.push({ type: type, text: text }); }
-    if (n * m > 400000) {
+    var midA = a.slice(start, endA), midB = b.slice(start, endB);
+    if (midA.length * midB.length > 400000) {
       // Coarse fallback for pathological posts: replace the middle block.
-      for (i = 0; i < n; i++) push('delete', a[start + i]);
-      for (j = 0; j < m; j++) push('insert', b[start + j]);
-    } else if (n || m) {
-      var dp = [];
-      for (i = 0; i <= n; i++) dp[i] = new Int32Array(m + 1);
-      for (i = n - 1; i >= 0; i--) {
-        for (j = m - 1; j >= 0; j--) {
-          dp[i][j] = a[start + i] === b[start + j]
-            ? dp[i + 1][j + 1] + 1
-            : Math.max(dp[i + 1][j], dp[i][j + 1]);
-        }
-      }
-      i = 0; j = 0;
-      while (i < n && j < m) {
-        if (a[start + i] === b[start + j]) { push('equal', a[start + i]); i++; j++; }
-        else if (dp[i + 1][j] >= dp[i][j + 1]) { push('delete', a[start + i]); i++; }
-        else { push('insert', b[start + j]); j++; }
-      }
-      while (i < n) { push('delete', a[start + i]); i++; }
-      while (j < m) { push('insert', b[start + j]); j++; }
+      for (i = 0; i < midA.length; i++) ops.push({ type: 'delete', text: midA[i] });
+      for (i = 0; i < midB.length; i++) ops.push({ type: 'insert', text: midB[i] });
+    } else {
+      ops = ops.concat(lcsOps(midA, midB));
     }
     ops = ops.concat(suffix);
     var bi = 1, ti = 1, added = 0, removed = 0;
@@ -457,25 +468,6 @@ var MM = (function () {
       else { op.baseLine = null; op.targetLine = ti++; added++; }
     }
     return { ops: ops, addedLines: added, removedLines: removed, baseLines: a.length, targetLines: b.length };
-  }
-
-  // Set of ids that stay in order (LCS) between two child id arrays.
-  function lcsIdSet(a, b) {
-    var n = a.length, m = b.length, dp = [], i, j;
-    for (i = 0; i <= n; i++) dp[i] = new Int32Array(m + 1);
-    for (i = n - 1; i >= 0; i--) {
-      for (j = m - 1; j >= 0; j--) {
-        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-      }
-    }
-    var stable = {};
-    i = 0; j = 0;
-    while (i < n && j < m) {
-      if (a[i] === b[j]) { stable[a[i]] = true; i++; j++; }
-      else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
-      else j++;
-    }
-    return stable;
   }
 
   function refsDiff(baseRefs, targetRefs) {
@@ -566,7 +558,7 @@ var MM = (function () {
         var tid = tc[x];
         if (bn[tid] && tn[tid] && bn[tid].parentId === pid && tn[tid].parentId === pid) tCommon.push(tid);
       }
-      var stable = lcsIdSet(bCommon, tCommon);
+      var stable = lcsStable(bCommon, tCommon);
       for (x = 0; x < bCommon.length; x++) {
         if (!stable[bCommon[x]]) addKind(ensure(bCommon[x]), 'reordered');
       }
@@ -605,7 +597,7 @@ var MM = (function () {
     searchNodes: searchNodes, canReference: canReference,
     buildInstanceTree: buildInstanceTree, applyView: applyView, computeBreadcrumb: computeBreadcrumb,
     findHomeInstance: findHomeInstance,
-    cloneDoc: cloneDoc, History: History, nextId: nextId,
+    cloneDoc: cloneDoc, History: History,
     addChild: addChild, addSibling: addSibling, setText: setText, deleteNode: deleteNode,
     canMove: canMove, moveNode: moveNode, pasteSubtree: pasteSubtree,
     serializeSubtree: serializeSubtree, insertSerialized: insertSerialized,

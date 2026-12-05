@@ -24,7 +24,11 @@ MYMIND_COOKIE_SECURE=0
 # MYMIND_COOKIE_SECURE=1
 # MYMIND_PUBLIC_URL=https://mind.example.com
 
-# 邮件验证/通知（不配置则开发环境只写 outbox）
+# 邮箱验证（默认关闭：注册后直接登录、不发邮件）
+MYMIND_EMAIL_VERIFICATION=0
+# 设为 1 时注册需点击邮件确认链接，生产环境必须同时配置下面的 SMTP
+
+# 邮件发送（仅在 MYMIND_EMAIL_VERIFICATION=1 时需要；不配置则开发环境只写 outbox）
 MYMIND_SMTP_HOST=smtp.example.com
 MYMIND_SMTP_PORT=587
 MYMIND_SMTP_SECURE=0
@@ -50,6 +54,36 @@ curl http://127.0.0.1:8787/api/health
 ```
 
 默认只绑定本机 `127.0.0.1:8787`，建议通过 HTTPS 反向代理对外提供访问。
+
+### 首次部署：`data` 目录为空也可以
+
+`server/data` 为空、甚至不存在都支持，服务启动时会自动完成初始化：
+
+- 创建 `mymind.db` 及全部表结构（含后续版本的列迁移）
+- 创建 `uploads/`（图片）
+- 第一个注册的账号会自动创建默认文档「我的思维导图」
+- 空库没有旧版 `shared` 文档，旧接口 `/api/document` 在首个账号认领前不可用；新前端不使用这些接口
+- 首次启动前执行 `npm run backup` 会提示 `database not found`，属正常现象
+
+注意（主要影响 Linux 原生 Docker）：
+
+```bash
+# 建议先在宿主机建好目录，并让容器内的 node 用户（uid 1000）可写
+mkdir -p server/data
+sudo chown -R 1000:1000 server/data
+```
+
+如果不想处理绑定挂载权限，可把 `docker-compose.yml` 的卷改成命名卷（镜像会带正确的属主）：
+
+```yaml
+volumes:
+  - mymind-data:/app/data
+# 并在文件末尾声明：
+volumes:
+  mymind-data:
+```
+
+macOS / Docker Desktop 的绑定挂载会自动映射权限，通常无需额外处理（本机已实测空目录可直接启动）。
 
 ## 3. 使用 HTTPS 反向代理
 

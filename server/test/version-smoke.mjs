@@ -72,9 +72,11 @@ try {
   });
   if (!reg.ok) throw new Error('register failed ' + reg.status);
   const regBody = await reg.json();
-  if (!regBody.devVerificationUrl) throw new Error('no dev verification URL');
-  const verify = await fetch(regBody.devVerificationUrl, { redirect: 'manual' });
-  if (verify.status !== 302 && verify.status !== 303) throw new Error('verify failed ' + verify.status);
+  // Email verification is optional; when disabled the account is ready at once.
+  if (regBody.devVerificationUrl) {
+    const verify = await fetch(regBody.devVerificationUrl, { redirect: 'manual' });
+    if (verify.status !== 302 && verify.status !== 303) throw new Error('verify failed ' + verify.status);
+  }
   const login = await fetch(base + '/api/auth/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: 'version@example.com', password: 'password123' })

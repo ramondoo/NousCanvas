@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v29';
+  var APP_VERSION = 'p4v31';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -48,6 +48,46 @@
   };
 
   function now() { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); }
+
+  // Uniform JSON request helper: every API call needs the same { ok, json }
+  // result and the same fallback when a response body is empty.
+  function apiJson(url, options) {
+    return fetch(url, options).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        return { ok: r.ok, status: r.status, j: j };
+      });
+    });
+  }
+
+  // Every modal closes the same way: hide it, then drop focus trapped inside.
+  function hideModal(id) {
+    var m = document.getElementById(id);
+    if (!m) return;
+    m.hidden = true;
+    if (m.contains(document.activeElement)) document.activeElement.blur();
+  }
+
+  // IME bookkeeping shared by all text inputs: Enter confirms a composition
+  // candidate and must not trigger the surrounding shortcut.
+  function bindComposition(el) {
+    if (!el) return;
+    el.addEventListener('compositionstart', function () { el._composing = true; });
+    el.addEventListener('compositionend', function () { setTimeout(function () { el._composing = false; }, 0); });
+  }
+
+  // A local/offline placeholder tree used when a document has no content yet.
+  function defaultSampleDoc() { return MM.generateTree({ count: 80, depth: 5 }); }
+
+  // Fetch the current document content. 401/403 are surfaced as auth/forbidden
+  // so callers can route to the login page or the document picker.
+  function fetchDocContent() {
+    return fetch(docApi() + '/content', { cache: 'no-store' }).then(function (r) {
+      if (r.status === 401) throw new Error('auth');
+      if (r.status === 403) throw new Error('forbidden');
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.json();
+    });
+  }
 
   function makeMeasurer() {
     return function (text) {
@@ -623,17 +663,25 @@
 
 
   // --------------------------- editing ops ---------------------------
+  // Undo/redo availability is shared by the toolbar buttons and the edit menu.
+  function undoState() {
+    if (state.crdtActive) {
+      return {
+        canUndo: !!(state.yUndo && state.yUndo.canUndo()),
+        canRedo: !!(state.yUndo && state.yUndo.canRedo())
+      };
+    }
+    return {
+      canUndo: !!(state.history && state.history.canUndo()),
+      canRedo: !!(state.history && state.history.canRedo())
+    };
+  }
   function updateUndoButtons() {
     var u = document.getElementById('undoBtn'), r = document.getElementById('redoBtn');
     if (!u || !r) return;
-    if (state.crdtActive) {
-      u.disabled = state.readOnly || !state.yUndo || !state.yUndo.canUndo();
-      r.disabled = state.readOnly || !state.yUndo || !state.yUndo.canRedo();
-      return;
-    }
-    if (!state.history) return;
-    u.disabled = state.readOnly || !state.history.canUndo();
-    r.disabled = state.readOnly || !state.history.canRedo();
+    var s = undoState();
+    u.disabled = state.readOnly || !s.canUndo;
+    r.disabled = state.readOnly || !s.canRedo;
   }
   function scheduleSave(immediate) {
     if (state.readOnly) return;
@@ -930,11 +978,7 @@
     inp.focus(); inp.select();
   }
   function closeRefModal() {
-    var m = document.getElementById('refModal');
-    if (m) {
-      m.hidden = true;
-      if (m.contains(document.activeElement)) document.activeElement.blur();
-    }
+    hideModal('refModal');
     state.refPendingTargetId = null;
   }
   function renderRefResults(keyword) {
@@ -1005,10 +1049,7 @@
     var inp = document.getElementById('searchInput');
     inp.focus(); inp.select();
   }
-  function closeSearchModal() {
-    var m = document.getElementById('searchModal');
-    if (m) m.hidden = true;
-  }
+  function closeSearchModal() { hideModal('searchModal'); }
   function renderSearchResults(keyword) {
     var box = document.getElementById('searchResults');
     if (!box) return;
@@ -1028,21 +1069,31 @@
       })(list[i]);
     }
   }
-  function chooseSearchResult(nodeId) {
-    closeSearchModal();
-    var pick = null;
-    for (var iid in state.layoutResult.pos) {
+  // Find a node in the current view (any placement), else focus its home
+  // instance, then select + center it. Returns the instance id or null.
+  function selectNode(nodeId) {
+    if (!nodeId || !state.doc || !state.doc.nodes[nodeId] || !state.layoutResult || !state.view) return null;
+    var pick = null, iid;
+    for (iid in state.layoutResult.pos) {
       if (state.view.nodeOf[iid] === nodeId) { pick = iid; break; }
     }
-    if (pick) {
-      setSelOnly(pick);
-      centerOnInstance(pick, 0.85);
-      recordVisit(nodeId, pick);
-      updateHUD();
-      return;
+    if (!pick) {
+      var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
+      if (!home) return null;
+      pick = home;
+      if (!state.layoutResult.pos[pick]) setFocus(pick);
     }
-    var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
-    if (home) { setFocus(home); recordVisit(nodeId, home); }
+    if (!state.layoutResult.pos[pick]) return null;
+    state.selectedIid = pick; state.selectedNodeId = nodeId; state.multiSel = {};
+    centerOnInstance(pick, 0.85);
+    recordVisit(nodeId, pick);
+    updateHUD();
+    renderVisit();
+    return pick;
+  }
+  function chooseSearchResult(nodeId) {
+    closeSearchModal();
+    selectNode(nodeId);
   }
   function uploadPostImage(file) {
     return new Promise(function (resolve, reject) {
@@ -1233,18 +1284,14 @@
     state.versionsBusy = true; if (btn) btn.disabled = true;
     if (hint) hint.textContent = '正在保存版本…';
     flushPendingSave().then(function () {
-      return fetch(docApi() + '/versions', {
+      return apiJson(docApi() + '/versions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Client-Id': state.clientId || '' },
         body: JSON.stringify({ message: msg, authorName: state.clientName || '访客' })
       });
-    }).then(function (r) {
-      if (!r.ok) {
-        return r.json().catch(function () { return {}; }).then(function (j) {
-          throw new Error((j && j.error) || ('http ' + r.status));
-        });
-      }
-      return r.json();
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || ('http ' + res.status));
+      return res.j;
     }).then(function (v) {
       if (inp) inp.value = '';
       if (hint) hint.textContent = '已保存 v' + (v && v.seq ? v.seq : '') + ' · 只读历史';
@@ -1299,7 +1346,7 @@
       recompute(); centerOnRoot(0.85); updateHUD();
       return Promise.resolve();
     }
-    return fetch(docApi() + '/content', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
+    return fetchDocContent().then(function (res) {
       var d = normalizeDoc(res && res.content);
       if (d) { state.doc = d; state.saveStatus = 'saved'; }
       if (typeof res.revision === 'number') state.revision = res.revision;
@@ -1322,16 +1369,8 @@
     }
     updateUndoButtons();
   }
-  function canUndoNow() {
-    if (state.readOnly) return false;
-    if (state.crdtActive) return !!(state.yUndo && state.yUndo.canUndo());
-    return !!(state.history && state.history.canUndo());
-  }
-  function canRedoNow() {
-    if (state.readOnly) return false;
-    if (state.crdtActive) return !!(state.yUndo && state.yUndo.canRedo());
-    return !!(state.history && state.history.canRedo());
-  }
+  function canUndoNow() { return !state.readOnly && undoState().canUndo; }
+  function canRedoNow() { return !state.readOnly && undoState().canRedo; }
   function generateSample(n) {
     if (state.readOnly) return;
     if (Object.keys(state.doc.nodes).length > 1 && !window.confirm('生成样例会覆盖当前文档，且不可恢复。建议先保存一个版本。继续？')) return;
@@ -1479,7 +1518,7 @@
   function diffSnapshot(id) {
     if (id === DIFF_CURRENT) {
       if (!state.readOnly && state.doc) return Promise.resolve(state.doc);
-      return fetch(docApi() + '/content', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
+      return fetchDocContent().then(function (res) {
         var d = normalizeDoc(res && res.content);
         if (!d) throw new Error('当前文档无效');
         return d;
@@ -1685,22 +1724,7 @@
     }
   }
   function locateNodeInCurrent(nodeId) {
-    if (!state.doc || !state.doc.nodes[nodeId] || !state.layoutResult || !state.view) return false;
-    var pick = null, iid;
-    for (iid in state.layoutResult.pos) {
-      if (state.view.nodeOf[iid] === nodeId) { pick = iid; break; }
-    }
-    if (!pick) {
-      var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
-      if (home) { setFocus(home); pick = home; }
-    }
-    if (!pick) return false;
-    state.selectedIid = pick; state.selectedNodeId = nodeId; state.multiSel = {};
-    centerOnInstance(pick, 0.85);
-    recordVisit(nodeId, pick);
-    updateHUD();
-    renderVisit();
-    return true;
+    return !!selectNode(nodeId);
   }
   // toolbar wiring
   document.getElementById('displayBtn').addEventListener('click', function () { openDisplayMenu(this); });
@@ -1734,10 +1758,7 @@
   document.getElementById('feedbackSubmit').addEventListener('click', submitFeedback);
   document.getElementById('feedbackModal').addEventListener('mousedown', function (e) { if (e.target === this) closeFeedbackModal(); });
   var feedbackText = document.getElementById('feedbackText');
-  feedbackText.addEventListener('compositionstart', function () { feedbackText._composing = true; });
-  feedbackText.addEventListener('compositionend', function () {
-    setTimeout(function () { feedbackText._composing = false; }, 0);
-  });
+  bindComposition(feedbackText);
   feedbackText.addEventListener('keydown', function (e) {
     if (e.isComposing || e.keyCode === 229 || feedbackText._composing) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); submitFeedback(); }
@@ -1760,20 +1781,14 @@
     copyText(document.getElementById('aiPanelOutput').textContent);
   });
   var aiPanelInput = document.getElementById('aiPanelInput');
-  aiPanelInput.addEventListener('compositionstart', function () { aiPanelInput._composing = true; });
-  aiPanelInput.addEventListener('compositionend', function () {
-    setTimeout(function () { aiPanelInput._composing = false; }, 0);
-  });
+  bindComposition(aiPanelInput);
   aiPanelInput.addEventListener('keydown', function (e) {
     if (e.isComposing || e.keyCode === 229 || aiPanelInput._composing) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); applyAIPanelEdit(); }
     else if (e.key === 'Escape') { e.preventDefault(); closeAIPanel(); }
   });
   var aiMindmapText = document.getElementById('aiMindmapText');
-  aiMindmapText.addEventListener('compositionstart', function () { aiMindmapText._composing = true; });
-  aiMindmapText.addEventListener('compositionend', function () {
-    setTimeout(function () { aiMindmapText._composing = false; }, 0);
-  });
+  bindComposition(aiMindmapText);
   aiMindmapText.addEventListener('keydown', function (e) {
     if (e.isComposing || e.keyCode === 229 || aiMindmapText._composing) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); submitAIMindmap(); }
@@ -1795,11 +1810,8 @@
     if (e.key === 'Escape') { e.preventDefault(); closeSearchModal(); }
     else if (e.key === 'Enter') { e.preventDefault(); var first = document.querySelector('#searchResults .result'); if (first) first.click(); }
   });
-  ['refSearch', 'searchInput'].forEach(function (id) {
-    var el = document.getElementById(id);
-    el.addEventListener('compositionstart', function () { el._composing = true; });
-    el.addEventListener('compositionend', function () { setTimeout(function () { el._composing = false; }, 0); });
-  });
+  bindComposition(document.getElementById('refSearch'));
+  bindComposition(document.getElementById('searchInput'));
 
   // ------------------------------ loop ------------------------------
   var lastTs = 0, frames = 0, fpsT = 0;
@@ -1869,23 +1881,6 @@
     });
     step(1200, '退出分支聚焦，返回完整视图', function () { setFocus(null); });
     step(1200, '', function () { demoSetCaption(''); });
-  }
-
-  function runEditTest() {
-    state.doc = MM.generateTree({ count: 20, depth: 3 });
-    state.focusInstanceId = null; state.depthLimit = 0; state.selectedIid = null; state.selectedNodeId = null;
-    state.history = new MM.History(50); state.camera = { scale: 0.9, tx: 0, ty: 0 };
-    recompute(); centerOnRoot(0.9);
-    var kids = state.instTree.instances['root'].children;
-    var iid = kids.length ? kids[0] : 'root';
-    state.selectedIid = iid; state.selectedNodeId = state.view.nodeOf[iid];
-    ensureInstanceVisible(iid, 0.85);
-    startRename();
-    var n = 0;
-    setInterval(function () {
-      n++;
-      zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, (n % 2) ? 1.15 : 1 / 1.15);
-    }, 150);
   }
 
   function ensureClientIdentity() {
@@ -1970,7 +1965,7 @@
     var cwrap = document.getElementById('authPasswordConfirmWrap');
     if (cwrap) cwrap.hidden = state.authMode !== 'register';
     var btn = document.getElementById('authSubmit');
-    if (btn) btn.textContent = state.authMode === 'register' ? '注册并发送确认邮件' : '登录';
+    if (btn) btn.textContent = state.authMode === 'register' ? '注册' : '登录';
     var resend = document.getElementById('authResend');
     if (resend && state.authMode !== 'login') resend.hidden = true;
     var err = document.getElementById('authError'); if (err) err.textContent = '';
@@ -1982,10 +1977,8 @@
     var resend = document.getElementById('authResend');
     if (resend) resend.disabled = true;
     if (err) err.textContent = '';
-    fetch('/api/auth/resend-verification', {
+    apiJson('/api/auth/resend-verification', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || '发送失败');
       showAuthNotice(res.j.devVerificationUrl ? '开发模式确认链接：' : '如果账号存在且未验证，新的确认邮件已发送。', res.j.devVerificationUrl || null);
@@ -2016,10 +2009,8 @@
     var body = state.authMode === 'register'
       ? { email: email, username: username, password: password, passwordConfirm: passwordConfirm }
       : { email: email, password: password };
-    fetch('/api/auth/' + state.authMode, {
+    apiJson('/api/auth/' + state.authMode, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
       if (!res.ok) {
         if (res.j && res.j.code === 'email_not_verified') {
@@ -2035,6 +2026,8 @@
         if (resend) resend.hidden = false;
         return;
       }
+      // Registration signs in immediately when email verification is off.
+      if (state.authMode === 'register' && btn) btn.textContent = '注册成功，正在进入…';
       location.reload();
     }).catch(function (err) {
       if (errEl) errEl.textContent = err && err.message ? err.message : '请求失败';
@@ -2072,7 +2065,11 @@
   function clearReconnectTimer() {
     if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
   }
-  function clearActiveDocument() {
+  // Detach the socket + CRDT state before switching or deleting a document.
+  // `persistY` flushes the current Y.Doc to localStorage first (document
+  // switch); a delete drops it on purpose.
+  function teardownDocumentSession(persistY) {
+    if (state.postNodeId) { try { closePostEditor(); } catch (e) {} }
     clearReconnectTimer();
     closeAIPanel();
     if (state.ws) {
@@ -2081,9 +2078,11 @@
       old.onopen = null; old.onmessage = null; old.onclose = null; old.onerror = null;
       try { old.close(); } catch (e) {}
     }
-    if (state.ydoc) { try { state.ydoc.destroy(); } catch (e) {} }
+    if (state.ydoc) {
+      if (persistY) { try { persistYLocal(state.ydoc); } catch (e) {} }
+      try { state.ydoc.destroy(); } catch (e) {}
+    }
     if (state.yUndo) { try { state.yUndo.destroy(); } catch (e) {} }
-    state.docId = null; state.docTitle = ''; state.role = null;
     state.connId = null; state.wsStatus = 'offline'; state.remoteUsers = [];
     state.crdtActive = false; state.ydoc = null; state.yUndo = null; state.yWaiters = {}; state.yAckSeq = 0; state.yLastSent = 0;
     state.doc = null; state.layoutResult = null;
@@ -2094,7 +2093,10 @@
     state.history = new MM.History(100);
     var vp = document.getElementById('versionsPanel'); if (vp) vp.hidden = true;
     var dp = document.getElementById('diffPage'); if (dp) dp.hidden = true;
-    var pp = document.getElementById('postPage'); if (pp && !pp.hidden) { try { closePostEditor(); } catch (e) {} }
+  }
+  function clearActiveDocument() {
+    teardownDocumentSession(false);
+    state.docId = null; state.docTitle = ''; state.role = null;
     try {
       var url = new URL(location.href); url.searchParams.delete('doc'); history.replaceState(null, '', url.toString());
     } catch (e) {}
@@ -2107,9 +2109,7 @@
     var name = doc.title || '未命名';
     if (!window.confirm('确定删除「' + name + '」？此操作不可恢复，会同时删除版本、成员和附件。')) return;
     state.deletingDoc = doc.id;
-    fetch('/api/documents/' + encodeURIComponent(doc.id), { method: 'DELETE' }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
-    }).then(function (res) {
+    apiJson('/api/documents/' + encodeURIComponent(doc.id), { method: 'DELETE' }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || '删除失败');
       state.deletingDoc = null;
       state.documents = (res.j && res.j.documents) || state.documents.filter(function (d) { return d.id !== doc.id; });
@@ -2147,37 +2147,17 @@
   }
   function openDocument(id) {
     if (!id) return;
-    clearReconnectTimer();
-    closeAIPanel();
-    if (state.ws) {
-      var old = state.ws;
-      state.ws = null;
-      old.onopen = null; old.onmessage = null; old.onclose = null; old.onerror = null;
-      try { old.close(); } catch (e) {}
-    }
     // Flush and detach the previous document's CRDT before changing docId.
     // Otherwise late updates from the old Y.Doc can be projected/saved into the
     // newly selected document and leak old content into it.
-    if (state.ydoc) {
-      try { persistYLocal(state.ydoc); } catch (e) {}
-      try { state.ydoc.destroy(); } catch (e) {}
-    }
-    if (state.yUndo) { try { state.yUndo.destroy(); } catch (e) {} }
+    teardownDocumentSession(true);
     state.docId = id;
     var info = null;
     for (var i = 0; i < state.documents.length; i++) if (state.documents[i].id === id) info = state.documents[i];
     state.docTitle = info ? info.title : '';
     state.role = info ? info.role : null;
-    state.connId = null; state.wsStatus = 'offline'; state.remoteUsers = [];
-    state.crdtActive = false; state.ydoc = null; state.yUndo = null; state.yWaiters = {}; state.yAckSeq = 0; state.yLastSent = 0;
-    state.history = new MM.History(100);
-    state.doc = null; state.layoutResult = null; state.previewVersion = null; state.previewStale = false; state.readOnly = false;
-    state.versions = []; state.versionsOpen = false; state.diff = null; state.diffSnapshots = {}; state.diffRun++;
-    state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.focusInstanceId = null; state.visitHistory = [];
-    state.saveStatus = 'idle'; state.revision = 0; state.remoteDirty = false;
+    state.diffRun++;
     setReadOnlyUI(); renderPreviewBanner();
-    var vp = document.getElementById('versionsPanel'); if (vp) vp.hidden = true;
-    var dp = document.getElementById('diffPage'); if (dp) dp.hidden = true;
     var dm = document.getElementById('docsModal'); if (dm) dm.hidden = true;
     var nm = document.getElementById('newDocModal'); if (nm) nm.hidden = true;
     var sm = document.getElementById('shareModal'); if (sm) sm.hidden = true;
@@ -2193,8 +2173,7 @@
     });
   }
   function closeDocsModal() {
-    var m = document.getElementById('docsModal');
-    if (m) m.hidden = true;
+    hideModal('docsModal');
     state.docsOpen = false;
   }
   function openDocsModal() {
@@ -2205,10 +2184,7 @@
     renderDocsList();
     loadDocuments().then(function () { renderDocsList(); });
   }
-  function closeNewDocModal() {
-    var m = document.getElementById('newDocModal');
-    if (m) m.hidden = true;
-  }
+  function closeNewDocModal() { hideModal('newDocModal'); }
   function openNewDocModal() {
     if (!state.user) return;
     closeDocsModal();
@@ -2221,10 +2197,7 @@
     if (status) { status.textContent = ''; status.className = 'newdoc-status'; }
     if (input) setTimeout(function () { input.focus(); }, 0);
   }
-  function closeShareModal() {
-    var m = document.getElementById('shareModal');
-    if (m) m.hidden = true;
-  }
+  function closeShareModal() { hideModal('shareModal'); }
   function openFeedbackModal() {
     if (!state.user) return;
     closeDocsModal(); closeNewDocModal(); closeShareModal(); closeRefModal();
@@ -2238,13 +2211,7 @@
     if (btn) { btn.disabled = false; btn.textContent = '提交反馈'; }
     if (text) setTimeout(function () { text.focus(); }, 0);
   }
-  function closeFeedbackModal() {
-    var m = document.getElementById('feedbackModal');
-    if (m) {
-      m.hidden = true;
-      if (m.contains(document.activeElement)) document.activeElement.blur();
-    }
-  }
+  function closeFeedbackModal() { hideModal('feedbackModal'); }
   function submitFeedback() {
     if (!state.user) return;
     var text = document.getElementById('feedbackText');
@@ -2259,7 +2226,7 @@
     if (btn && btn.disabled) return;
     if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
     if (status) { status.textContent = ''; status.className = 'feedback-status'; }
-    fetch('/api/feedback', {
+    apiJson('/api/feedback', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message: message,
@@ -2267,8 +2234,6 @@
         docTitle: state.docTitle || '',
         page: location.href
       })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || '提交失败');
       if (status) status.textContent = '反馈已提交，谢谢！';
@@ -2369,10 +2334,8 @@
     var email = input ? input.value.trim() : '';
     if (!email) return;
     if (status) status.textContent = '邀请中…';
-    fetch(docApi() + '/invites', {
+    apiJson(docApi() + '/invites', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || '邀请失败');
       if (input) input.value = '';
@@ -2390,10 +2353,8 @@
     if (button && button.disabled) return;
     if (button) { button.disabled = true; button.textContent = '创建中…'; }
     if (status) { status.textContent = ''; status.className = 'newdoc-status'; }
-    fetch('/api/documents', {
+    apiJson('/api/documents', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title || '新文档' })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || '创建失败');
       if (input) input.value = '';
@@ -2432,11 +2393,7 @@
   }
   function closeAIPanel() {
     state.aiOpen = false;
-    var p = document.getElementById('aiPanel');
-    if (p) {
-      p.hidden = true;
-      if (p.contains(document.activeElement)) document.activeElement.blur();
-    }
+    hideModal('aiPanel');
   }
   function aiPanelSetStatus(text, isError) {
     var status = document.getElementById('aiPanelStatus');
@@ -2457,11 +2414,9 @@
     if (reportBtn) reportBtn.disabled = true;
     if (applyBtn) applyBtn.disabled = true;
     aiPanelSetStatus('AI 正在整理报告…');
-    fetch('/api/ai/report', {
+    apiJson('/api/ai/report', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: state.docTitle || '', content: state.doc, instruction: instruction })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || '生成报告失败');
       var report = res.j && res.j.report ? String(res.j.report) : '';
@@ -2473,6 +2428,30 @@
       if (output) output.textContent = '生成报告失败：' + (e && e.message ? e.message : '未知错误');
       aiPanelSetStatus('生成报告失败', true);
     }).then(function () { updateAIPanelButtons(); });
+  }
+  // Apply an AI-returned document and register it on the undo stack. Shared by
+  // the AI side panel ("修改当前文档") and the "文字生成思维图" modal.
+  function applyAIEditResult(next, before) {
+    state.doc = next;
+    var root = next.nodes[next.rootId];
+    state.docTitle = root ? String(root.text || '').trim() : state.docTitle;
+    state.focusInstanceId = null;
+    state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.visitHistory = [];
+    commitMutation(before);
+    recompute(); centerOnRoot(0.85); updateDocChrome();
+  }
+  function requestAIEdit(instruction) {
+    var before = MM.cloneDoc(state.doc);
+    return apiJson('/api/ai/edit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: state.doc, instruction: instruction, title: state.docTitle || '' })
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || 'AI 修改失败');
+      var next = normalizeDoc(res.j && res.j.content);
+      if (!next) throw new Error('AI 返回的思维图无效');
+      applyAIEditResult(next, before);
+      return next;
+    });
   }
   function applyAIPanelEdit() {
     if (!state.doc || state.readOnly) return;
@@ -2489,23 +2468,7 @@
     if (reportBtn) reportBtn.disabled = true;
     if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = '修改中…'; }
     aiPanelSetStatus('AI 正在修改当前思维图…');
-    var before = MM.cloneDoc(state.doc);
-    fetch('/api/ai/edit', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: state.doc, instruction: instruction, title: state.docTitle || '' })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
-    }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || 'AI 修改失败');
-      var next = normalizeDoc(res.j && res.j.content);
-      if (!next) throw new Error('AI 返回的思维图无效');
-      state.doc = next;
-      var root = next.nodes[next.rootId];
-      state.docTitle = root ? String(root.text || '').trim() : state.docTitle;
-      state.focusInstanceId = null;
-      state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.visitHistory = [];
-      commitMutation(before);
-      recompute(); centerOnRoot(0.85); updateDocChrome();
+    requestAIEdit(instruction).then(function () {
       aiPanelSetStatus('修改已应用，可用撤销恢复');
     }).catch(function (e) {
       aiPanelSetStatus('修改失败：' + (e && e.message ? e.message : '未知错误'), true);
@@ -2524,11 +2487,9 @@
     if (text) text.textContent = '正在总结…';
     if (source) source.textContent = '';
     if (copy) copy.disabled = true;
-    fetch('/api/ai/summary', {
+    apiJson('/api/ai/summary', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: state.docTitle || '', content: state.doc })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || '总结失败');
       if (text) text.textContent = res.j.summary || '没有生成总结';
@@ -2539,13 +2500,7 @@
       if (source) source.textContent = '';
     });
   }
-  function closeAISummary() {
-    var m = document.getElementById('aiSummaryModal');
-    if (m) {
-      m.hidden = true;
-      if (m.contains(document.activeElement)) document.activeElement.blur();
-    }
-  }
+  function closeAISummary() { hideModal('aiSummaryModal'); }
   function openAIMindmap() {
     if (!state.user || !state.doc || state.readOnly) return;
     closeAISummary(); closeDocsModal(); closeNewDocModal(); closeShareModal(); closeRefModal(); closeFeedbackModal();
@@ -2559,13 +2514,7 @@
     if (btn) { btn.disabled = false; btn.textContent = '应用修改'; }
     if (text) setTimeout(function () { text.focus(); }, 0);
   }
-  function closeAIMindmap() {
-    var m = document.getElementById('aiMindmapModal');
-    if (m) {
-      m.hidden = true;
-      if (m.contains(document.activeElement)) document.activeElement.blur();
-    }
-  }
+  function closeAIMindmap() { hideModal('aiMindmapModal'); }
   function submitAIMindmap() {
     if (!state.user || !state.doc || state.readOnly) return;
     var textEl = document.getElementById('aiMindmapText');
@@ -2580,23 +2529,7 @@
     if (btn && btn.disabled) return;
     if (btn) { btn.disabled = true; btn.textContent = '修改中…'; }
     if (status) { status.textContent = 'AI 正在修改当前思维图…'; status.className = 'ai-status'; }
-    var before = MM.cloneDoc(state.doc);
-    fetch('/api/ai/edit', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: state.doc, instruction: instruction, title: state.docTitle || '' })
-    }).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
-    }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || 'AI 修改失败');
-      var next = normalizeDoc(res.j && res.j.content);
-      if (!next) throw new Error('AI 返回的思维图无效');
-      state.doc = next;
-      var root = next.nodes[next.rootId];
-      state.docTitle = root ? String(root.text || '').trim() : state.docTitle;
-      state.focusInstanceId = null;
-      state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.visitHistory = [];
-      commitMutation(before);
-      recompute(); centerOnRoot(0.85); updateDocChrome();
+    requestAIEdit(instruction).then(function () {
       if (status) status.textContent = '修改已应用';
       closeAIMindmap();
     }).catch(function (e) {
@@ -2782,7 +2715,7 @@
   function reloadFromServer() {
     if (state.crdtActive) return Promise.resolve();
     if (state.readOnly) return Promise.resolve();
-    return fetch(docApi() + '/content', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
+    return fetchDocContent().then(function (res) {
       var d = normalizeDoc(res && res.content);
       if (!d) return;
       var keepNode = state.selectedNodeId;
@@ -2840,12 +2773,7 @@
     return { rootId: d.rootId, nodes: d.nodes };
   }
   function loadDocument() {
-    return fetch(docApi() + '/content', { cache: 'no-store' }).then(function (r) {
-      if (r.status === 401) throw new Error('auth');
-      if (r.status === 403) throw new Error('forbidden');
-      if (!r.ok) throw new Error('http ' + r.status);
-      return r.json();
-    }).then(function (res) {
+    return fetchDocContent().then(function (res) {
       var d = normalizeDoc(res && res.content);
       var rootTitle = d && d.nodes[d.rootId] ? String(d.nodes[d.rootId].text == null ? '' : d.nodes[d.rootId].text).trim() : '';
       if (rootTitle) state.docTitle = rootTitle;
@@ -2855,7 +2783,7 @@
       if (typeof res.revision === 'number') state.revision = res.revision;
       if (initCRDT(d)) {
         if (!state.doc) {
-          state.doc = d || MM.generateTree({ count: 80, depth: 5 });
+          state.doc = d || defaultSampleDoc();
           if (!d) crdtSyncLocal();
           state.saveStatus = d ? 'saved' : 'saving';
         } else {
@@ -2865,7 +2793,7 @@
       }
       if (d) { state.doc = d; state.saveStatus = 'saved'; }
       else {
-        state.doc = MM.generateTree({ count: 80, depth: 5 });
+        state.doc = defaultSampleDoc();
         state.saveStatus = 'idle';
         scheduleSave(true);
       }
@@ -2877,11 +2805,11 @@
         return;
       }
       if (initCRDT(null)) {
-        if (!state.doc) { state.doc = MM.generateTree({ count: 80, depth: 5 }); crdtSyncLocal(); }
+        if (!state.doc) { state.doc = defaultSampleDoc(); crdtSyncLocal(); }
         state.saveStatus = 'offline';
         return;
       }
-      state.doc = MM.generateTree({ count: 80, depth: 5 });
+      state.doc = defaultSampleDoc();
       state.saveStatus = 'offline';
     });
   }
@@ -2912,10 +2840,7 @@
     document.getElementById('newDocCancel').addEventListener('click', closeNewDocModal);
     document.getElementById('newDocCreate').addEventListener('click', createDocFromUI);
     var newDocInput = document.getElementById('newDocTitle');
-    newDocInput.addEventListener('compositionstart', function () { newDocInput._composing = true; });
-    newDocInput.addEventListener('compositionend', function () {
-      setTimeout(function () { newDocInput._composing = false; }, 0);
-    });
+    bindComposition(newDocInput);
     newDocInput.addEventListener('keydown', function (e) {
       // Enter is also used to confirm Chinese/Japanese IME candidates. Do not
       // treat that Enter as "create document".
