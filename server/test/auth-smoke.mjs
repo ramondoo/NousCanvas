@@ -72,7 +72,7 @@ try {
     rootId: 'root',
     nodes: {
       root: { id: 'root', parentId: null, text: '测试文档', children: ['a'], refs: [], collapsed: false, post: '' },
-      a: { id: 'a', parentId: 'root', text: '分支 A', children: [], refs: [], collapsed: false, post: '' }
+      a: { id: 'a', parentId: 'root', text: '分支 A', children: [], refs: ['root'], collapsed: false, post: '这是分支A的帖子内容', tags: ['重点'] }
     }
   };
   const aiSummary = await req('a', '/api/ai/summary', { method: 'POST', body: JSON.stringify({ title: '测试文档', content: sampleDoc }) });
@@ -132,6 +132,9 @@ try {
     aiSummaryHasText: !!(aiSummary.body && aiSummary.body.summary),
     aiReport: aiReport.status,
     aiReportHasMarkdown: !!(aiReport.body && /^#/m.test(aiReport.body.report || '')),
+    aiReportHasPost: !!(aiReport.body && String(aiReport.body.report || '').includes('这是分支A的帖子内容')),
+    aiReportHasTags: !!(aiReport.body && String(aiReport.body.report || '').includes('重点')),
+    aiReportHasRefs: !!(aiReport.body && String(aiReport.body.report || '').includes('引用')),
     aiMindmap: aiMindmap.status,
     aiMindmapNodes: aiMindmap.body && aiMindmap.body.content ? Object.keys(aiMindmap.body.content.nodes || {}).length : -1,
     aiUnauth: aiUnauth.status,
@@ -157,6 +160,7 @@ try {
     feedback.status === 200 && feedbackUnauth.status === 401 &&
     aiSummary.status === 200 && out.aiSummaryHasText && aiMindmap.status === 200 && out.aiMindmapNodes >= 3 && aiUnauth.status === 401 &&
     aiReport.status === 200 && out.aiReportHasMarkdown &&
+    out.aiReportHasPost && out.aiReportHasTags && out.aiReportHasRefs &&
     inviteB.body.status === 'invited' && rb.login.status === 200 && bDocs.body.documents.length === 1 && bContent.status === 200 &&
     cDenied.status === 403 && cInviteByB.status === 403 && inviteC.body.status === 'added' && cAllowed.status === 200 &&
     up.status === 200 && imgB.status === 200 && imgC.status === 200 && imgNoAuth.status === 401 &&

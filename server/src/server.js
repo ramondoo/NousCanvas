@@ -501,40 +501,92 @@ function localDocSummary(content, title) {
   return lines.join('\n');
 }
 
-function localDocReport(content, title, instruction) {
+function nodePathText(nodes, nodeId) {
+  const parts = [];
+  let cur = nodes[nodeId], guard = 0;
+  while (cur && guard++ < 200) {
+    parts.unshift(String(cur.text || '').trim() || '未命名');
+    cur = cur.parentId ? nodes[cur.parentId] : null;
+  }
+  return parts.join(' › ') || '未命名';
+}
+
+function nodeTags(node) {
+  const raw = node && (node.tags != null ? node.tags : node.labels);
+  if (Array.isArray(raw)) return raw.map((x) => String(x).trim()).filter(Boolean);
+  if (typeof raw === 'string') return raw.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+  return [];
+}
+
+function nodeExtras(node) {
+  const base = new Set(['id', 'parentId', 'text', 'children', 'refs', 'collapsed', 'post', 'tags', 'labels']);
+  const out = [];
+  for (const key of Object.keys(node || {})) {
+    if (base.has(key) || node[key] == null || node[key] === '') continue;
+    out.push('- ' + key + '：' + (typeof node[key] === 'string' ? node[key] : JSON.stringify(node[key])));
+  }
+  return out;
+}
+
+function buildDocumentText(content, title) {
   const nodes = content.nodes;
   const root = nodes[content.rootId];
   const rootText = String((root && root.text) || title || '当前文档').trim() || '当前文档';
-  let count = 0, posts = 0, maxDepth = 0;
+  const ids = Object.keys(nodes);
+  let posts = 0;
+  for (const id of ids) if (String(nodes[id].post || '').trim()) posts++;
+  const lines = ['# ' + rootText, '', '> 节点 ' + ids.length + ' 个 · 帖子 ' + posts + ' 条'];
+  lines.push('', '## 结构总览', '');
   const seen = new Set();
   function walk(id, depth) {
-    if (!id || seen.has(id) || depth > 20) return;
+    if (!id || seen.has(id) || depth > 30) return;
     const n = nodes[id];
     if (!n) return;
-    seen.add(id); count++; maxDepth = Math.max(maxDepth, depth);
-    if (String(n.post || '').trim()) posts++;
+    seen.add(id);
+    lines.push('  '.repeat(depth) + '- ' + (String(n.text || '').trim() || '未命名'));
     for (const childId of (n.children || [])) walk(childId, depth + 1);
   }
   walk(content.rootId, 0);
-  const branches = ((root && root.children) || []).map((id) => nodes[id]).filter(Boolean);
-  const lines = ['# ' + rootText, '', '> 共 ' + count + ' 个节点、' + posts + ' 条帖子，最大层级 ' + (maxDepth + 1) + ' 层。'];
-  if (instruction) lines.push('', '## 本次关注', '', String(instruction).slice(0, 1000));
-  lines.push('', '## 概览', '');
-  lines.push(branches.length ? '文档以「' + rootText + '」为中心，展开为 ' + branches.length + ' 个主要分支。' : '当前只有中心主题，尚未展开分支。');
-  lines.push('', '## 主要分支', '');
-  if (!branches.length) lines.push('- 暂无');
-  branches.slice(0, 12).forEach((n) => {
-    const kids = (n.children || []).length;
-    lines.push('- **' + (n.text || '未命名') + '**' + (kids ? '（' + kids + ' 个子节点）' : ''));
+  for (const id of ids) if (!seen.has(id)) {
+    lines.push('- ' + (String(nodes[id].text || '').trim() || '未命名') + '（未连接到根节点）');
+  }
+  lines.push('', '## 节点详情', '');
+  ids.forEach((id, index) => {
+    const n = nodes[id];
+    if (!n) return;
+    lines.push('### ' + (index + 1) + '. ' + (String(n.text || '').trim() || '未命名'));
+    lines.push('- 路径：' + nodePathText(nodes, id));
+    if (n.parentId && nodes[n.parentId]) lines.push('- 父节点：' + (nodes[n.parentId].text || nodes[n.parentId].id));
+    const refs = Array.isArray(n.refs) ? n.refs.map((refId) => nodes[refId]).filter(Boolean) : [];
+    if (refs.length) lines.push('- 引用：' + refs.map((r) => String(r.text || r.id)).join('、'));
+    const tags = nodeTags(n);
+    if (tags.length) lines.push('- 标签：' + tags.join('、'));
+    lines.push(...nodeExtras(n));
+    const post = String(n.post || '').trim();
+    if (post) {
+      lines.push('- 帖子：');
+      post.split('\n').forEach((line) => lines.push('  > ' + line));
+    }
+    lines.push('');
   });
-  if (branches.length > 12) lines.push('- …还有 ' + (branches.length - 12) + ' 个分支');
-  const withPosts = Object.values(nodes).filter((n) => n && String(n.post || '').trim()).slice(0, 6);
-  lines.push('', '## 帖子内容', '');
-  if (!withPosts.length) lines.push('- 暂无帖子内容');
-  withPosts.forEach((n) => lines.push('- **' + (n.text || '节点') + '**：' + String(n.post || '').trim().replace(/\s+/g, ' ').slice(0, 160)));
-  lines.push('', '## 建议', '');
-  lines.push(branches.length ? '- 可继续补充各分支的帖子内容，沉淀细节。' : '- 建议先补充中心主题下的主要分支。');
+  lines.push('## 引用关系', '');
+  let refCount = 0;
+  for (const id of ids) {
+    const n = nodes[id];
+    for (const refId of (Array.isArray(n.refs) ? n.refs : [])) {
+      if (!nodes[refId]) continue;
+      refCount++;
+      lines.push('- ' + (n.text || n.id) + ' → ' + (nodes[refId].text || refId));
+    }
+  }
+  if (!refCount) lines.push('- 暂无引用');
   return lines.join('\n');
+}
+
+function localDocReport(content, title, instruction) {
+  const text = buildDocumentText(content, title);
+  if (!instruction) return text;
+  return text + '\n\n## 本次关注\n\n' + String(instruction).slice(0, 1000);
 }
 
 function outlineForAI(content) {
@@ -573,6 +625,7 @@ function normalizeAIDoc(raw) {
   if (!validDocContent(d)) return null;
   const src = d.nodes;
   const nodes = {};
+  const baseKeys = new Set(['id', 'parentId', 'text', 'children', 'refs', 'collapsed', 'post']);
   for (const key of Object.keys(src)) {
     const n = src[key];
     if (!n || typeof n !== 'object') continue;
@@ -586,6 +639,10 @@ function normalizeAIDoc(raw) {
       collapsed: !!n.collapsed,
       post: String(n.post == null ? '' : n.post)
     };
+    // Keep tags and future node metadata when an AI edit returns them.
+    for (const extraKey of Object.keys(n)) {
+      if (!baseKeys.has(extraKey)) nodes[id][extraKey] = n[extraKey];
+    }
   }
   const rootId = String(d.rootId);
   if (!nodes[rootId]) return null;
@@ -1098,15 +1155,19 @@ app.post('/api/ai/report', async (req, reply) => {
   if (!validDocContent(content)) return reply.code(400).send({ error: 'invalid document' });
   const title = String(body.title || '').slice(0, 120);
   const instruction = String(body.instruction || '').trim().slice(0, 4000);
-  const outline = outlineForAI(content);
+  const fullDocumentText = buildDocumentText(content, title);
+  const promptText = fullDocumentText.slice(0, 120000);
   const ai = await askAI(
-    '你是 MyMind 的中文思维导图报告助手。根据文档大纲和用户关注点，输出一份结构清晰的 Markdown 报告。' +
-    '使用标题、列表、引用等 Markdown；只基于文档内容，不编造；不要输出代码块包裹整份报告。',
-    '标题：' + (title || '未命名') + '\n用户关注点：' + (instruction || '无，按默认结构总结') +
-      '\n\n文档大纲：\n' + outline,
-    1600
+    '你是 MyMind 的中文思维导图报告助手。输入是从导图展开的完整文本，包含结构、节点详情、帖子全文、引用、标签和扩展字段。' +
+    '请把这些原本镶嵌在图中的全部信息转化为结构清晰的 Markdown 报告；不要遗漏帖子、标签、引用和重要分支；只基于输入内容，不编造。' +
+    '使用标题、列表、引用等 Markdown；不要输出代码块包裹整份报告。',
+    '标题：' + (title || '未命名') + '\n用户关注点：' + (instruction || '无，按默认结构完整整理') +
+      '\n\n导图完整文本：\n' + promptText,
+    1800
   );
-  const report = (ai && ai.trim()) ? ai.trim() : localDocReport(content, title, instruction);
+  const report = (ai && ai.trim())
+    ? ai.trim() + '\n\n---\n\n## 附录：图中完整信息\n\n' + fullDocumentText
+    : localDocReport(content, title, instruction);
   return { report, source: ai && ai.trim() ? 'ai' : 'local' };
 });
 
