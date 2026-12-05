@@ -12,7 +12,7 @@ const port = 8971 + Math.floor(Math.random() * 20);
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mymind-auth-'));
 const base = 'http://127.0.0.1:' + port;
 const child = spawn(process.execPath, ['src/server.js'], {
-  cwd: serverDir, env: { ...process.env, PORT: String(port), MYMIND_DATA_DIR: dataDir },
+  cwd: serverDir, env: { ...process.env, PORT: String(port), MYMIND_DATA_DIR: dataDir, AI_DISABLED: '1' },
   stdio: ['ignore', 'pipe', 'pipe']
 });
 let logs = '';

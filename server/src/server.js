@@ -3,6 +3,7 @@ import fastifyStatic from '@fastify/static';
 import { WebSocketServer } from 'ws';
 import path from 'node:path';
 import fs from 'node:fs';
+import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import zlib from 'node:zlib';
@@ -386,34 +387,59 @@ function deleteDocumentData(docId) {
 }
 
 // ---- optional AI provider + local fallback ----
-const aiBaseUrl = (process.env.AI_BASE_URL || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
-const aiApiKey = process.env.AI_API_KEY || process.env.OPENAI_API_KEY || '';
-const aiModel = process.env.AI_MODEL || 'gpt-4o-mini';
+const AI_DISABLED = process.env.AI_DISABLED === '1' || process.env.MYMIND_AI_DISABLED === '1';
+const DEFAULT_DEEPSEEK_KEY = 'sk-REDACTED';
+const aiBaseUrl = (process.env.AI_BASE_URL || process.env.OPENAI_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
+const aiApiKey = AI_DISABLED ? '' : (process.env.AI_API_KEY || process.env.DEEPSEEK_API_KEY || DEFAULT_DEEPSEEK_KEY);
+const aiModel = process.env.AI_MODEL || 'deepseek-flash';
+const aiTlsInsecure = process.env.AI_TLS_INSECURE === '1' || process.env.AI_TLS_INSECURE === 'true' ||
+  (process.env.NODE_ENV !== 'production' && process.env.AI_TLS_INSECURE !== '0');
+
+function postJson(url, payload, timeout) {
+  return new Promise((resolve, reject) => {
+    let target;
+    try { target = new URL(url); } catch (e) { reject(e); return; }
+    const body = JSON.stringify(payload);
+    const req = https.request({
+      hostname: target.hostname,
+      port: target.port || 443,
+      path: target.pathname + target.search,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+        'Authorization': 'Bearer ' + aiApiKey
+      },
+      rejectUnauthorized: !aiTlsInsecure
+    }, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        if (res.statusCode < 200 || res.statusCode >= 300) { reject(new Error('AI http ' + res.statusCode)); return; }
+        try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(timeout || 20000, () => req.destroy(new Error('AI timeout')));
+    req.write(body);
+    req.end();
+  });
+}
 
 async function askAI(system, user, maxTokens) {
   if (!aiApiKey) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
   try {
-    const r = await fetch(aiBaseUrl + '/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + aiApiKey },
-      body: JSON.stringify({
-        model: aiModel,
-        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-        temperature: 0.2,
-        max_tokens: maxTokens || 800
-      }),
-      signal: controller.signal
-    });
-    if (!r.ok) return null;
-    const j = await r.json();
+    const j = await postJson(aiBaseUrl + '/chat/completions', {
+      model: aiModel,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      temperature: 0.2,
+      max_tokens: maxTokens || 800
+    }, 20000);
     const text = j && j.choices && j.choices[0] && j.choices[0].message ? j.choices[0].message.content : '';
     return text ? String(text) : null;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -502,6 +528,51 @@ function parseAITree(text) {
   } catch {
     return null;
   }
+}
+
+function normalizeAIDoc(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const d = raw.document || raw.content || raw;
+  if (!validDocContent(d)) return null;
+  const src = d.nodes;
+  const nodes = {};
+  for (const key of Object.keys(src)) {
+    const n = src[key];
+    if (!n || typeof n !== 'object') continue;
+    const id = String(n.id || key);
+    nodes[id] = {
+      id,
+      parentId: n.parentId == null ? null : String(n.parentId),
+      text: String(n.text == null ? '' : n.text).slice(0, 120),
+      children: Array.isArray(n.children) ? n.children.map(String).filter((x) => x !== id) : [],
+      refs: Array.isArray(n.refs) ? n.refs.map(String).filter((x) => x !== id) : [],
+      collapsed: !!n.collapsed,
+      post: String(n.post == null ? '' : n.post)
+    };
+  }
+  const rootId = String(d.rootId);
+  if (!nodes[rootId]) return null;
+  for (const id of Object.keys(nodes)) {
+    nodes[id].children = nodes[id].children.filter((childId) => !!nodes[childId] && childId !== id);
+    nodes[id].refs = nodes[id].refs.filter((refId) => !!nodes[refId] && refId !== id);
+    if (nodes[id].parentId && !nodes[nodes[id].parentId]) nodes[id].parentId = null;
+  }
+  // Drop cycles in parent/children links; references are intentionally allowed
+  // to form a DAG and are not traversed here.
+  const seen = new Set();
+  function visit(id, stack) {
+    if (!nodes[id] || seen.has(id) || stack.has(id)) return;
+    seen.add(id);
+    stack.add(id);
+    for (const childId of nodes[id].children) visit(childId, stack);
+    stack.delete(id);
+  }
+  visit(rootId, new Set());
+  for (const id of Object.keys(nodes)) {
+    if (!seen.has(id)) continue;
+    nodes[id].children = nodes[id].children.filter((childId) => seen.has(childId));
+  }
+  return { rootId, nodes };
 }
 
 function ensureYDoc(docId) {
@@ -1001,6 +1072,36 @@ app.post('/api/ai/mindmap', async (req, reply) => {
     }
   }
   return localMindmap(text);
+});
+
+app.post('/api/ai/edit', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = req.body || {};
+  const content = body.content;
+  const instruction = String(body.instruction || '').trim().slice(0, 12000);
+  if (!validDocContent(content)) return reply.code(400).send({ error: 'invalid document' });
+  if (instruction.length < 2) return reply.code(400).send({ error: 'instruction required' });
+  if (!aiApiKey) return reply.code(503).send({ error: 'AI is not configured' });
+  const source = JSON.stringify(content);
+  if (source.length > 120000) return reply.code(413).send({ error: 'document too large for AI edit' });
+  const ai = await askAI(
+    '你是思维导图编辑助手。根据用户指令直接修改当前文档。只输出修改后的完整文档 JSON，不要解释，不要 Markdown 代码块。' +
+    '必须保持 {"rootId":"...","nodes":{...}} 结构；每个节点包含 id、parentId、text、children、refs、collapsed、post。' +
+    '规则：保留未被要求修改的节点 id、parentId 和内容；新增节点使用唯一 id；删除节点时同步从父节点 children 中移除；' +
+    '引用写入 refs 数组且只能引用已有节点；帖子内容写入 post 字符串；children 必须与 parentId 对应；不要丢失原有帖子。',
+    '当前文档标题：' + (String(body.title || '').slice(0, 120) || '未命名') + '\n当前文档 JSON：\n' + source +
+      '\n\n用户修改要求：\n' + instruction,
+    5000
+  );
+  const next = ai ? normalizeAIDoc(parseAITree(ai) || (function () {
+    const s = String(ai || '');
+    const a = s.indexOf('{'), b = s.lastIndexOf('}');
+    if (a < 0 || b <= a) return null;
+    try { return JSON.parse(s.slice(a, b + 1)); } catch { return null; }
+  })()) : null;
+  if (!next) return reply.code(502).send({ error: 'AI returned an invalid document' });
+  return { content: next, source: 'ai' };
 });
 
 app.get('/api/documents/:docId/content', async (req, reply) => {

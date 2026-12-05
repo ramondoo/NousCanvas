@@ -513,22 +513,22 @@
   <div id="aiMindmapModal" class="modal" hidden>
     <div class="modal-panel ai-panel">
       <div class="docs-head">
-        <div class="modal-title">文字生成思维图</div>
+        <div class="modal-title">AI 修改当前思维图</div>
         <button id="aiMindmapClose" title="关闭">×</button>
       </div>
-      <div class="feedback-hint">粘贴或输入文字，AI 会自动整理成一份新的思维导图。当前文档不会被覆盖。</div>
-      <textarea id="aiMindmapText" class="ai-textarea" maxlength="20000" placeholder="例如：项目背景、目标用户、核心功能、里程碑…"></textarea>
+      <div class="feedback-hint">输入修改要求，AI 会在当前文档上增删节点、更新引用和帖子内容。修改可直接撤销。</div>
+      <textarea id="aiMindmapText" class="ai-textarea" maxlength="12000" placeholder="例如：把功能节点整理成三组，并给用户节点补充一段帖子…"></textarea>
       <div class="modal-actions">
         <button id="aiMindmapCancel">取消</button>
-        <button id="aiMindmapGenerate" class="primary">生成思维图</button>
+        <button id="aiMindmapGenerate" class="primary">应用修改</button>
       </div>
-      <div id="aiMindmapStatus" class="ai-status">快捷键：⌘Enter 生成</div>
+      <div id="aiMindmapStatus" class="ai-status">快捷键：⌘Enter 应用</div>
     </div>
   </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v24"></script>
+<script src="./app.js?v=p4v25"></script>
 </body>
 </html>

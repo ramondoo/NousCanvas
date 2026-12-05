@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v24';
+  var APP_VERSION = 'p4v25';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -1386,7 +1386,7 @@
   function openAIMenu(btn) {
     var items = [
       { label: 'AI 总结当前文档', disabled: !state.doc, action: openAISummary },
-      { label: '文字生成思维图', action: openAIMindmap }
+      { label: 'AI 修改当前思维图', disabled: !state.doc || state.readOnly, action: openAIMindmap }
     ];
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
@@ -2424,7 +2424,7 @@
     }
   }
   function openAIMindmap() {
-    if (!state.user) return;
+    if (!state.user || !state.doc || state.readOnly) return;
     closeAISummary(); closeDocsModal(); closeNewDocModal(); closeShareModal(); closeRefModal(); closeFeedbackModal();
     var m = document.getElementById('aiMindmapModal');
     if (m) m.hidden = false;
@@ -2432,8 +2432,8 @@
     var status = document.getElementById('aiMindmapStatus');
     var btn = document.getElementById('aiMindmapGenerate');
     if (text) text.value = '';
-    if (status) { status.textContent = '快捷键：⌘Enter 生成'; status.className = 'ai-status'; }
-    if (btn) { btn.disabled = false; btn.textContent = '生成思维图'; }
+    if (status) { status.textContent = '快捷键：⌘Enter 应用'; status.className = 'ai-status'; }
+    if (btn) { btn.disabled = false; btn.textContent = '应用修改'; }
     if (text) setTimeout(function () { text.focus(); }, 0);
   }
   function closeAIMindmap() {
@@ -2444,49 +2444,41 @@
     }
   }
   function submitAIMindmap() {
-    if (!state.user) return;
+    if (!state.user || !state.doc || state.readOnly) return;
     var textEl = document.getElementById('aiMindmapText');
     var status = document.getElementById('aiMindmapStatus');
     var btn = document.getElementById('aiMindmapGenerate');
-    var source = textEl ? textEl.value.trim() : '';
-    if (source.length < 2) {
-      if (status) { status.textContent = '请先输入文字'; status.className = 'ai-status error'; }
+    var instruction = textEl ? textEl.value.trim() : '';
+    if (instruction.length < 2) {
+      if (status) { status.textContent = '请先输入修改要求'; status.className = 'ai-status error'; }
       if (textEl) textEl.focus();
       return;
     }
     if (btn && btn.disabled) return;
-    if (btn) { btn.disabled = true; btn.textContent = '生成中…'; }
-    if (status) { status.textContent = 'AI 正在整理…'; status.className = 'ai-status'; }
-    fetch('/api/ai/mindmap', {
+    if (btn) { btn.disabled = true; btn.textContent = '修改中…'; }
+    if (status) { status.textContent = 'AI 正在修改当前思维图…'; status.className = 'ai-status'; }
+    var before = MM.cloneDoc(state.doc);
+    fetch('/api/ai/edit', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: source })
+      body: JSON.stringify({ content: state.doc, instruction: instruction, title: state.docTitle || '' })
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || '生成失败');
-      var title = (res.j && res.j.title) || 'AI 思维图';
-      var content = res.j && res.j.content;
-      if (!content || !content.rootId || !content.nodes) throw new Error('生成结果无效');
-      if (status) status.textContent = '正在创建新文档…';
-      return fetch('/api/documents', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title })
-      }).then(function (r) {
-        return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
-      }).then(function (created) {
-        if (!created.ok) throw new Error((created.j && created.j.error) || '创建文档失败');
-        var id = created.j.document && created.j.document.id;
-        if (!id) throw new Error('创建文档失败');
-        return fetch('/api/documents/' + encodeURIComponent(id) + '/content', {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ schemaVersion: 1, content: content })
-        }).then(function (r) { if (!r.ok) throw new Error('保存思维图失败'); return { id: id }; });
-      });
-    }).then(function (created) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || 'AI 修改失败');
+      var next = normalizeDoc(res.j && res.j.content);
+      if (!next) throw new Error('AI 返回的思维图无效');
+      state.doc = next;
+      var root = next.nodes[next.rootId];
+      state.docTitle = root ? String(root.text || '').trim() : state.docTitle;
+      state.focusInstanceId = null;
+      state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.visitHistory = [];
+      commitMutation(before);
+      recompute(); centerOnRoot(0.85); updateDocChrome();
+      if (status) status.textContent = '修改已应用';
       closeAIMindmap();
-      return loadDocuments().then(function () { openDocument(created.id); });
     }).catch(function (e) {
-      if (status) { status.textContent = '生成失败：' + (e && e.message ? e.message : '未知错误'); status.className = 'ai-status error'; }
-      if (btn) { btn.disabled = false; btn.textContent = '生成思维图'; }
+      if (status) { status.textContent = '修改失败：' + (e && e.message ? e.message : '未知错误'); status.className = 'ai-status error'; }
+      if (btn) { btn.disabled = false; btn.textContent = '应用修改'; }
     });
   }
   function crdtKey() { return 'mymind.yjs.' + (state.docId || 'shared'); }
