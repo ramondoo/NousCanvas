@@ -1,0 +1,133 @@
+# 部署 MyMind
+
+## 1. 准备服务端配置
+
+```bash
+cp server/.env.example server/.env
+chmod 600 server/.env
+```
+
+编辑 `server/.env`，至少填写：
+
+```bash
+DEEPSEEK_API_KEY=...
+AI_MODEL=deepseek-flash
+AI_BASE_URL=https://api.deepseek.com
+```
+
+生产环境建议同时配置：
+
+```bash
+# Docker 部署默认使用 HTTP 本地访问
+MYMIND_COOKIE_SECURE=0
+# 启用 HTTPS 后改为 1，并设置公开地址
+# MYMIND_COOKIE_SECURE=1
+# MYMIND_PUBLIC_URL=https://mind.example.com
+
+# 邮件验证/通知（不配置则开发环境只写 outbox）
+MYMIND_SMTP_HOST=smtp.example.com
+MYMIND_SMTP_PORT=587
+MYMIND_SMTP_SECURE=0
+MYMIND_SMTP_USER=...
+MYMIND_SMTP_PASS=...
+MYMIND_SMTP_FROM=MyMind <no-reply@example.com>
+```
+
+**不要把 `server/.env` 提交到 Git。**
+
+## 2. 构建并启动
+
+```bash
+docker compose build
+docker compose up -d
+```
+
+查看日志和健康状态：
+
+```bash
+docker compose logs -f --tail=100
+curl http://127.0.0.1:8787/api/health
+```
+
+默认只绑定本机 `127.0.0.1:8787`，建议通过 HTTPS 反向代理对外提供访问。
+
+## 3. 使用 HTTPS 反向代理
+
+生产环境需要 HTTPS，否则登录 Cookie 不应以明文传输。设置：
+
+```bash
+MYMIND_PUBLIC_URL=https://mind.example.com
+MYMIND_COOKIE_SECURE=1
+```
+
+Caddy 示例：
+
+```caddyfile
+mind.example.com {
+    reverse_proxy 127.0.0.1:8787
+}
+```
+
+Nginx 需要转发：
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8787;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+}
+```
+
+WebSocket 用于实时协作，必须保留 `Upgrade` / `Connection` 头。
+
+## 4. 数据持久化
+
+Compose 使用命名卷：
+
+```text
+mymind-data -> /app/data
+```
+
+里面包含：
+
+- `mymind.db` SQLite 数据库
+- `uploads/` 上传附件
+- `outbox/` 开发环境邮件
+- `backups/` 备份
+
+备份示例：
+
+```bash
+docker run --rm \
+  -v mymind_mymind-data:/data \
+  -v "$PWD/backups:/backup" \
+  alpine tar czf /backup/mymind-$(date +%F).tar.gz -C /data .
+```
+
+## 5. 直接使用 Dockerfile
+
+```bash
+docker build -t mymind .
+docker run -d \
+  --name mymind \
+  --restart unless-stopped \
+  -p 127.0.0.1:8787:8787 \
+  -e MYMIND_COOKIE_SECURE=0 \
+  --env-file server/.env \
+  -v mymind-data:/app/data \
+  mymind
+```
+
+## 6. 更新
+
+```bash
+git pull
+docker compose build
+docker compose up -d
+```
+
+数据卷不会因容器重建丢失。

@@ -182,12 +182,17 @@ function currentUser(req) {
   req._mymindUser = userFromCookie(req.headers && req.headers.cookie);
   return req._mymindUser;
 }
+function cookieSecureSuffix() {
+  if (process.env.MYMIND_COOKIE_SECURE === '1') return '; Secure';
+  if (process.env.MYMIND_COOKIE_SECURE === '0') return '';
+  return process.env.NODE_ENV === 'production' ? '; Secure' : '';
+}
 function setSessionCookie(reply, token) {
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  const secure = cookieSecureSuffix();
   reply.header('Set-Cookie', 'mymind_session=' + encodeURIComponent(token) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + (30 * 86400) + secure);
 }
 function clearSessionCookie(reply) {
-  reply.header('Set-Cookie', 'mymind_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+  reply.header('Set-Cookie', 'mymind_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + cookieSecureSuffix());
 }
 function createSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');

@@ -1,0 +1,18 @@
+services:
+  mymind:
+    build: .
+    image: mymind:latest
+    restart: unless-stopped
+    env_file:
+      - server/.env
+    environment:
+      NODE_ENV: production
+      PORT: 8787
+      MYMIND_DATA_DIR: /app/data
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - mymind-data:/app/data
+
+volumes:
+  mymind-data:
