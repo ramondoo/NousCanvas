@@ -1,6 +1,6 @@
 // B2 smoke test: two WS clients, presence, selection, doc broadcast.
-const BASE = 'http://localhost:8787';
-const WS_URL = 'ws://localhost:8787/ws';
+const BASE = process.env.MYMIND_BASE || 'http://localhost:8787';
+const WS_URL = BASE.replace(/^http/, 'ws') + '/ws';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function connect(name) {

@@ -19,9 +19,10 @@
 - 协作 B2：WebSocket 广播、在线状态、远端选中、更新刷新
 - 版本 P1：`versions`（doc 维度）+ 提交/列表/详情 + 只读预览 + `readOnly` 保护 + 冒烟测试
 - 版本 P2：结构 diff + 帖子行级 diff + 对比弹层 + 定位到画布
-- 质量：内核 110 项单测、WS 冒烟、版本冒烟、浏览器验证
+- 协作 P3：Yjs 单文档 WS 增量、localStorage 离线缓存、Y.UndoManager、SQLite 投影
+- 质量：内核 110 项单测、WS 冒烟、版本冒烟、CRDT 冒烟、浏览器验证
 - 备份 P0：`npm run backup` + `npm run restore:drill` + `docs/backup.md`
-- 限制：last-write-wins、无账号/权限、单文档、版本只读（无恢复/导出）、P0 上传校验/E2E/TLS 待补
+- 限制：旧 `PUT` 兼容、无账号/权限、单文档、版本只读（无恢复/导出）、P0 上传校验/E2E/TLS 待补
 
 ## 2. 阶段路线
 
@@ -66,11 +67,14 @@
 - 定位：目标版本会先进入只读预览再选中节点；删除节点定位到基准侧。
 - 核心自测：`spike/run-tests.sh`（110 项）。
 
-### P3 CRDT（1.5–3 周）
-- Yjs 映射：nodes `Y.Map`、children `Y.Array`、`post` `Y.Text`；`y-websocket` + `y-indexeddb`。
-- `updatedAt` + 墓碑软删；`Y.UndoManager` 按人撤销；awareness 在线/选中。
-- 版本层仍存可移植 JSON（不存 Yjs 二进制）。
-- 验收：并发增删改/移动收敛；离线重连合并；撤销隔离。
+### P3 CRDT（1.5–3 周）✅ MVP 已实现
+- Yjs 映射：nodes `Y.Map`、text/post `Y.Text`、children/refs `Y.Array`；复用现有 `/ws` 传 Yjs 增量。
+- 服务端维护 `Y.Doc`，120ms debounce 投影回 SQLite；版本快照从 Y.Doc 投影。
+- 客户端 localStorage 离线缓存；重连发送完整状态后合并。
+- `Y.UndoManager` 按本地用户撤销；远端更新不进入本地撤销栈。
+- 在线/选中继续使用现有 presence；未接 Yjs awareness。
+- 已知限制：帖子编辑器尚未直接绑定 `Y.Text`；单文档；localStorage 容量；旧 `PUT` 仍兼容。
+- 详见 `docs/crdt.md`；测试 `npm run test:crdt`。
 
 ### P4 多文档 + 账号 + 分享（2–4 周）
 - 登录（**无匿名账号**）、文档列表/归属、成员权限、分享链接。
@@ -86,7 +90,7 @@
 
 ## 4. 质量与测试
 - 单元：core 110 项 + 版本（gzip/hash/seq/stats/diff）+ 协作（收敛/离线）。
-- 集成：API（文档/版本/上传）、WS 冒烟、事务并发；**确认无 restore 路由**（`npm run test:versions`）。
+- 集成：API（文档/版本/上传）、WS 冒烟、CRDT 冒烟、事务并发；**确认无 restore 路由**（`npm run test:versions`）。
 - E2E：编辑/帖子/版本预览/Diff/多人广播/只读保护。
 - 性能：300 节点编辑流畅、2000 节点查看；提交快照耗时与体积监控。
 

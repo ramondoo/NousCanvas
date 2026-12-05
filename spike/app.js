@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p2v2';
+  var APP_VERSION = 'p3v2';
   var DOC_ID = 'shared';
   var DOC_API = '/api/documents/' + DOC_ID;
   function showError(msg) {
@@ -16,6 +16,10 @@
   }
   window.addEventListener('error', function (e) {
     showError('JS Error: ' + (e.message || e) + (e.filename ? ' @ ' + e.filename + ':' + e.lineno : ''));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e && e.reason;
+    showError('Promise Error: ' + (r && r.message ? r.message : String(r || 'unknown')));
   });
   var canvas = document.getElementById('c');
   var ctx = canvas.getContext('2d');
@@ -39,6 +43,7 @@
     readOnly: false, previewVersion: null, previewStale: false,
     versions: [], versionsOpen: false, versionsBusy: false,
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
+    crdtActive: false, ydoc: null, yUndo: null, yAckSeq: 0, yLastSent: 0, yWaiters: {},
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -522,7 +527,7 @@
     if (nodeId !== state.doc.rootId) items.push({ label: '剪切子树', action: function () { choose(); cutSelected(); } });
     items.push({ sep: true });
     items.push({ label: '聚焦此节点', action: function () { setFocus(instanceId); } });
-    items.push({ label: node.collapsed ? '展开子树' : '折叠子树', action: function () { node.collapsed = !node.collapsed; recompute(); scheduleSave(); } });
+    items.push({ label: node.collapsed ? '展开子树' : '折叠子树', action: function () { var before = MM.cloneDoc(state.doc); node.collapsed = !node.collapsed; commitMutation(before); recompute(); } });
     if (home && home !== instanceId) {
       items.push({ sep: true });
       items.push({ label: '打开原始节点', action: function () { setFocus(home); } });
@@ -592,22 +597,31 @@
   // --------------------------- editing ops ---------------------------
   function updateUndoButtons() {
     var u = document.getElementById('undoBtn'), r = document.getElementById('redoBtn');
-    if (!u || !r || !state.history) return;
+    if (!u || !r) return;
+    if (state.crdtActive) {
+      u.disabled = state.readOnly || !state.yUndo || !state.yUndo.canUndo();
+      r.disabled = state.readOnly || !state.yUndo || !state.yUndo.canRedo();
+      return;
+    }
+    if (!state.history) return;
     u.disabled = state.readOnly || !state.history.canUndo();
     r.disabled = state.readOnly || !state.history.canRedo();
   }
   function scheduleSave(immediate) {
     if (state.readOnly) return;
+    if (state.crdtActive) return;
     if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; }
     if (immediate) { doSave(); return; }
     state.saveTimer = setTimeout(function () { state.saveTimer = null; doSave(); }, 800);
   }
   function flushPendingSave() {
     if (state.readOnly) return Promise.resolve();
+    if (state.crdtActive) return crdtFlush();
     if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; return doSave(); }
     return state.savePromise || Promise.resolve();
   }
   function doSave() {
+    if (state.crdtActive) return Promise.resolve();
     if (!state.doc || state.readOnly) return Promise.resolve();
     state.saveStatus = 'saving'; updateHUD();
     var p = fetch('/api/document', {
@@ -621,7 +635,11 @@
     p.then(function () { if (state.savePromise === p) state.savePromise = null; }, function () { if (state.savePromise === p) state.savePromise = null; });
     return p;
   }
-  function commitMutation(before) { if (state.readOnly) return; state.history.record(before); scheduleSave(); }
+  function commitMutation(before) {
+    if (state.readOnly) return;
+    if (state.crdtActive) { crdtSyncLocal(); updateHUD(); return; }
+    state.history.record(before); scheduleSave();
+  }
   function selectNewChild(parentIid, nodeId) {
     var pick = null;
     if (parentIid && state.instTree.instances[parentIid]) {
@@ -728,8 +746,18 @@
     state.clipboardData = MM.serializeSubtree(state.doc, nid);
     deleteSelected();
   }
-  function undo() { if (state.readOnly || !state.history) return; var prev = state.history.undo(state.doc); if (!prev) return; state.doc = prev; recompute(); scheduleSave(); }
-  function redo() { if (state.readOnly || !state.history) return; var next = state.history.redo(state.doc); if (!next) return; state.doc = next; recompute(); scheduleSave(); }
+  function undo() {
+    if (state.readOnly) return;
+    if (state.crdtActive) { if (state.yUndo && state.yUndo.canUndo()) state.yUndo.undo(); return; }
+    if (!state.history) return;
+    var prev = state.history.undo(state.doc); if (!prev) return; state.doc = prev; recompute(); scheduleSave();
+  }
+  function redo() {
+    if (state.readOnly) return;
+    if (state.crdtActive) { if (state.yUndo && state.yUndo.canRedo()) state.yUndo.redo(); return; }
+    if (!state.history) return;
+    var next = state.history.redo(state.doc); if (!next) return; state.doc = next; recompute(); scheduleSave();
+  }
   function positionEditor() {
     if (!state.editingInput) return;
     var layer = document.getElementById('editLayer');
@@ -1068,7 +1096,7 @@
     node.post = md;
     state.postDirty = true;
     var st = document.getElementById('postStatus'); if (st) st.textContent = '自动保存中…';
-    scheduleSave();
+    if (state.crdtActive) crdtSyncLocal(); else scheduleSave();
     setTimeout(function () { var s2 = document.getElementById('postStatus'); if (s2 && state.postNodeId) s2.textContent = '已自动保存'; }, 600);
   }
   function closePostEditor() {
@@ -1076,7 +1104,10 @@
     if (!page || page.hidden) return;
     if (state.postEditor && state.postEditor.destroy) { try { state.postEditor.destroy(); } catch (e) {} }
     state.postEditor = null;
-    if (state.postDirty && state.postBefore) { state.history.record(state.postBefore); scheduleSave(); }
+    if (state.postDirty && state.postBefore) {
+      if (state.crdtActive) crdtSyncLocal();
+      else { state.history.record(state.postBefore); scheduleSave(); }
+    }
     state.postDirty = false; state.postBefore = null; state.postNodeId = null;
     page.hidden = true;
     page.classList.remove('readonly');
@@ -1223,6 +1254,14 @@
     if (!state.readOnly) return Promise.resolve();
     state.readOnly = false; state.previewVersion = null; state.previewStale = false;
     setReadOnlyUI(); renderPreviewBanner();
+    if (state.crdtActive && state.ydoc) {
+      var p = window.MyCRDT.project(state.ydoc);
+      var d = (p && p.rootId && p.nodes[p.rootId]) ? normalizeDoc(p) : null;
+      if (d) state.doc = d;
+      state.saveStatus = 'saved';
+      recompute(); centerOnRoot(0.85); updateHUD();
+      return Promise.resolve();
+    }
     return fetch('/api/document', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
       var d = normalizeDoc(res && res.content);
       if (d) { state.doc = d; state.saveStatus = 'saved'; }
@@ -1549,7 +1588,7 @@
       state.doc = MM.generateTree({ count: n, depth: 7 });
       state.focusInstanceId = null; state.selectedIid = null; state.selectedNodeId = null;
       state.visitHistory = [];
-      recompute(); centerOnRoot(0.85); scheduleSave(true);
+      recompute(); centerOnRoot(0.85); if (state.crdtActive) crdtSyncLocal(); else scheduleSave(true);
     });
   });
   document.getElementById('refBtn').addEventListener('click', openRefModal);
@@ -1720,18 +1759,113 @@
     state.clientColor = colors[h % colors.length];
     state.clientName = '访客-' + (state.clientId.length > 8 ? state.clientId.slice(-4) : state.clientId);
   }
+  var CRDT_KEY = 'mymind.yjs.shared';
+  function hasCRDT() { return !!(window.MyCRDT && window.MyCRDT.Y && window.MyCRDT.createDoc); }
+  function yB64(update) { return window.MyCRDT.toBase64(update); }
+  function yFromB64(text) { return window.MyCRDT.fromBase64(text); }
+  function initCRDT(serverDoc) {
+    if (!hasCRDT()) return false;
+    var Y = window.MyCRDT.Y;
+    var ydoc = new Y.Doc();
+    var saved = null;
+    try { saved = localStorage.getItem(CRDT_KEY); } catch (e) {}
+    if (saved) { try { Y.applyUpdate(ydoc, yFromB64(saved), 'init'); } catch (e) {} }
+    var projected = window.MyCRDT.project(ydoc);
+    if (!projected || !projected.rootId || !projected.nodes[projected.rootId]) {
+      if (serverDoc) window.MyCRDT.hydrateDoc(ydoc, serverDoc);
+    }
+    state.ydoc = ydoc;
+    state.crdtActive = true;
+    state.yAckSeq = 0; state.yLastSent = 0; state.yWaiters = {};
+    try { state.yUndo = new Y.UndoManager([ydoc.getMap('meta'), ydoc.getMap('nodes')], { trackedOrigins: new Set(['local']) }); }
+    catch (e) { state.yUndo = null; }
+    ydoc.on('update', onYDocUpdate);
+    projected = window.MyCRDT.project(ydoc);
+    state.doc = (projected && projected.rootId && projected.nodes[projected.rootId]) ? normalizeDoc(projected) : null;
+    return true;
+  }
+  function persistYLocal() {
+    if (!state.ydoc || !hasCRDT()) return;
+    try {
+      localStorage.setItem(CRDT_KEY, yB64(window.MyCRDT.Y.encodeStateAsUpdate(state.ydoc)));
+    } catch (e) {}
+  }
+  function onYDocUpdate(update, origin) {
+    if (!state.crdtActive || !state.ydoc) return;
+    persistYLocal();
+    var projected = window.MyCRDT.project(state.ydoc);
+    var doc = (projected && projected.rootId && projected.nodes[projected.rootId]) ? normalizeDoc(projected) : null;
+    if (origin === 'remote') {
+      if (state.readOnly) { state.previewStale = true; renderPreviewBanner(); return; }
+      if (doc) {
+        state.doc = doc;
+        if (state.selectedNodeId && !state.doc.nodes[state.selectedNodeId]) { state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; }
+        state.saveStatus = 'saved';
+        recompute();
+        updateHUD();
+        updateUndoButtons();
+      }
+      return;
+    }
+    if (origin === state.yUndo) {
+      if (doc) { state.doc = doc; recompute(); updateHUD(); updateUndoButtons(); }
+      sendYUpdate(update);
+      return;
+    }
+    if (origin === 'local') {
+      sendYUpdate(update);
+      state.saveStatus = 'saving';
+      updateHUD();
+      updateUndoButtons();
+    }
+  }
+  function crdtSyncLocal() {
+    if (!state.crdtActive || !state.ydoc || state.readOnly || !hasCRDT()) return;
+    try { window.MyCRDT.syncDoc(state.ydoc, state.doc, 'local'); } catch (e) {}
+  }
+  function sendYUpdate(update, seq) {
+    if (!state.ws || state.ws.readyState !== 1) { state.saveStatus = 'offline'; updateHUD(); return; }
+    var n = seq == null ? ++state.yAckSeq : seq;
+    state.yLastSent = n;
+    try { state.ws.send(JSON.stringify({ type: 'yjs-update', update: yB64(update), seq: n })); } catch (e) { state.saveStatus = 'error'; updateHUD(); }
+  }
+  function sendYFullSync() {
+    if (!state.crdtActive || !state.ydoc || !state.ws || state.ws.readyState !== 1) return null;
+    var seq = ++state.yAckSeq;
+    state.yLastSent = seq;
+    try {
+      state.ws.send(JSON.stringify({ type: 'yjs-sync', update: yB64(window.MyCRDT.Y.encodeStateAsUpdate(state.ydoc)), seq: seq }));
+      state.saveStatus = 'saving'; updateHUD();
+      return seq;
+    } catch (e) { return null; }
+  }
+  function crdtFlush() {
+    if (!state.crdtActive) return Promise.resolve();
+    var seq = sendYFullSync();
+    if (seq == null) return Promise.resolve();
+    return new Promise(function (resolve) {
+      var timer = setTimeout(function () { delete state.yWaiters[seq]; resolve(); }, 1200);
+      state.yWaiters[seq] = function () { clearTimeout(timer); delete state.yWaiters[seq]; resolve(); };
+    });
+  }
+  function applyYRemote(update) {
+    if (!state.crdtActive || !state.ydoc) return;
+    try { window.MyCRDT.Y.applyUpdate(state.ydoc, update, 'remote'); } catch (e) {}
+  }
   function connectWS() {
     try {
       var proto = location.protocol === 'https:' ? 'wss' : 'ws';
       var ws = new WebSocket(proto + '://' + location.host + '/ws');
       state.ws = ws;
-      ws.onopen = function () { state.wsStatus = 'online'; sendJoin(); sendPresence(); updateHUD(); };
+    ws.onopen = function () { state.wsStatus = 'online'; sendJoin(); sendPresence(); updateHUD(); };
       ws.onmessage = function (ev) {
         var msg = null; try { msg = JSON.parse(ev.data); } catch (e) { return; }
         handleWsMessage(msg);
       };
       ws.onclose = function () {
-        state.wsStatus = 'offline'; state.ws = null; state.remoteUsers = []; renderPresence(); updateHUD();
+        state.wsStatus = 'offline'; state.ws = null; state.remoteUsers = []; state.yWaiters = {};
+        if (state.crdtActive) state.saveStatus = 'offline';
+        renderPresence(); updateHUD();
         setTimeout(connectWS, 2000);
       };
       ws.onerror = function () {};
@@ -1755,13 +1889,28 @@
       state.wsStatus = 'online';
       if (msg.connId) state.connId = msg.connId;
       if (typeof msg.revision === 'number') state.revision = msg.revision;
-      sendPresence(); updateHUD();
+      sendPresence();
+      if (state.crdtActive) sendYFullSync();
+      updateHUD();
     } else if (msg.type === 'presence') {
       state.remoteUsers = msg.users || []; renderPresence(); updateHUD();
     } else if (msg.type === 'version') {
       if (state.versionsOpen) loadVersions();
+    } else if (msg.type === 'yjs-state') {
+      if (msg.update) applyYRemote(yFromB64(msg.update));
+      if (typeof msg.revision === 'number') state.revision = msg.revision;
+      updateHUD();
+    } else if (msg.type === 'yjs-update') {
+      if (msg.connId && msg.connId === state.connId) return;
+      if (msg.update) applyYRemote(yFromB64(msg.update));
+    } else if (msg.type === 'yjs-ack') {
+      if (typeof msg.seq === 'number') {
+        if (state.yWaiters[msg.seq]) state.yWaiters[msg.seq]();
+        if (msg.seq >= state.yLastSent) { state.saveStatus = 'saved'; updateHUD(); }
+      }
     } else if (msg.type === 'doc') {
       if (typeof msg.revision === 'number') state.revision = msg.revision;
+      if (state.crdtActive) return;
       if (state.readOnly) { state.previewStale = true; renderPreviewBanner(); return; }
       if (msg.connId && msg.connId === state.connId) return; // this very connection saved it
       if (state.saveTimer || state.saveStatus === 'saving') {
@@ -1772,6 +1921,7 @@
     }
   }
   function reloadFromServer() {
+    if (state.crdtActive) return Promise.resolve();
     if (state.readOnly) return Promise.resolve();
     return fetch('/api/document', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
       var d = normalizeDoc(res && res.content);
@@ -1835,13 +1985,29 @@
       return r.json();
     }).then(function (res) {
       var d = normalizeDoc(res && res.content);
-      if (d) { state.doc = d; state.saveStatus = 'saved'; if (typeof res.revision === 'number') state.revision = res.revision; }
+      if (typeof res.revision === 'number') state.revision = res.revision;
+      if (initCRDT(d)) {
+        if (!state.doc) {
+          state.doc = d || MM.generateTree({ count: 80, depth: 5 });
+          if (!d) crdtSyncLocal();
+          state.saveStatus = d ? 'saved' : 'saving';
+        } else {
+          state.saveStatus = 'saved';
+        }
+        return;
+      }
+      if (d) { state.doc = d; state.saveStatus = 'saved'; }
       else {
         state.doc = MM.generateTree({ count: 80, depth: 5 });
         state.saveStatus = 'idle';
         scheduleSave(true);
       }
     }).catch(function () {
+      if (initCRDT(null)) {
+        if (!state.doc) { state.doc = MM.generateTree({ count: 80, depth: 5 }); crdtSyncLocal(); }
+        state.saveStatus = 'offline';
+        return;
+      }
       state.doc = MM.generateTree({ count: 80, depth: 5 });
       state.saveStatus = 'offline';
     });
@@ -1851,15 +2017,21 @@
     MM.setMeasurer(makeMeasurer());
     resize();
     window.addEventListener('resize', resize);
-    window.addEventListener('beforeunload', function () { if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; doSave(); } });
-    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; doSave(); } });
+    window.addEventListener('beforeunload', function () {
+      persistYLocal();
+      if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; doSave(); }
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') persistYLocal();
+      if (document.visibilityState === 'hidden' && state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; doSave(); }
+    });
     state.history = new MM.History(100);
     ensureClientIdentity();
     renderPresence();
-    connectWS();
     loadDocument().then(function () {
       recompute();
       centerOnRoot(0.85);
+      connectWS();
       requestAnimationFrame(loop);
       if (/[?&]demo=1\b/.test(window.location.search)) setTimeout(runDemo, 300);
       if (/[?&]etest=1\b/.test(window.location.search)) setTimeout(runEditTest, 300);

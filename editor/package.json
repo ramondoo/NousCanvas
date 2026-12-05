@@ -3,10 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild milkdown-entry.js --bundle --format=iife --global-name=MyMilkdown --minify --outdir=../spike/vendor --entry-names=milkdown --loader:.woff2=file --loader:.woff=file --loader:.ttf=file"
+    "build": "esbuild milkdown-entry.js --bundle --format=iife --global-name=MyMilkdown --minify --outdir=../spike/vendor --entry-names=milkdown --loader:.woff2=file --loader:.woff=file --loader:.ttf=file",
+    "build:crdt": "esbuild crdt-entry.js --bundle --format=iife --global-name=MyCRDT --minify --outfile=../spike/vendor/crdt.js",
+    "build:all": "npm run build && npm run build:crdt"
   },
   "dependencies": {
-    "@milkdown/crepe": "^7"
+    "@milkdown/crepe": "^7",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"

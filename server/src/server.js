@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
+import * as Y from 'yjs';
+import { createYDoc, projectYDoc, syncDocToY } from '../../shared/yjs-model.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..', '..');
@@ -59,6 +61,47 @@ function readDocument(docId) {
 }
 function readShared() { return readDocument('shared'); }
 
+// ---- CRDT state (single shared document for P3) ----
+let sharedY = null;
+let sharedYPersistTimer = null;
+function ensureSharedY() {
+  if (sharedY) return sharedY;
+  const doc = readDocument('shared');
+  sharedY = createYDoc(Y, doc.content || null);
+  return sharedY;
+}
+function b64(update) {
+  return Buffer.from(update).toString('base64');
+}
+function persistSharedY() {
+  if (sharedYPersistTimer) { clearTimeout(sharedYPersistTimer); sharedYPersistTimer = null; }
+  const content = projectYDoc(ensureSharedY());
+  const now = Date.now();
+  const prev = db.prepare('SELECT revision FROM documents WHERE id = ?').get('shared');
+  const revision = (prev ? prev.revision : 0) + 1;
+  db.prepare(
+    `INSERT INTO documents (id, schema_version, content, revision, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET schema_version=excluded.schema_version, content=excluded.content, revision=excluded.revision, updated_at=excluded.updated_at`
+  ).run('shared', 1, JSON.stringify(content), revision, now);
+  broadcastAll({ type: 'doc', revision, updatedAt: now, crdt: true });
+  return { revision, updatedAt: now, content };
+}
+function schedulePersistSharedY() {
+  if (sharedYPersistTimer) return;
+  sharedYPersistTimer = setTimeout(() => { sharedYPersistTimer = null; try { persistSharedY(); } catch (e) { app.log.error(e); } }, 120);
+}
+function readCurrentShared() {
+  ensureSharedY();
+  const content = projectYDoc(sharedY);
+  const row = db.prepare('SELECT revision, updated_at FROM documents WHERE id = ?').get('shared');
+  return {
+    schemaVersion: 1,
+    revision: row ? row.revision : 0,
+    updatedAt: row ? row.updated_at : 0,
+    content: content.rootId ? content : null
+  };
+}
+
 function stableStringify(value) {
   if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']';
   if (value && typeof value === 'object') {
@@ -107,6 +150,18 @@ function presencePayload() {
 }
 function broadcastPresence() { broadcastAll(presencePayload()); }
 
+function applyClientYUpdate(update, connId) {
+  const y = ensureSharedY();
+  const before = Y.encodeStateVector(y);
+  Y.applyUpdate(y, update, 'remote');
+  const diff = Y.encodeStateAsUpdate(y, before);
+  if (diff.length) {
+    schedulePersistSharedY();
+    broadcastAll({ type: 'yjs-update', update: b64(diff), connId });
+  }
+  return diff;
+}
+
 const wss = new WebSocketServer({ server: app.server, path: '/ws' });
 wss.on('connection', (socket) => {
   let cid = null;
@@ -126,6 +181,19 @@ wss.on('connection', (socket) => {
       const sel = msg.selection;
       users.get(cid).selection = (sel && sel.nodeId) ? { nodeId: String(sel.nodeId).slice(0, 120), text: String(sel.text || '').slice(0, 80) } : null;
       broadcastPresence();
+    } else if (msg.type === 'yjs-sync' || msg.type === 'yjs-update') {
+      let update;
+      try { update = Buffer.from(String(msg.update || ''), 'base64'); } catch { return; }
+      try {
+        if (update.length) applyClientYUpdate(update, connId);
+        const y = ensureSharedY();
+        if (msg.type === 'yjs-sync') {
+          wsSend(socket, { type: 'yjs-state', update: b64(Y.encodeStateAsUpdate(y)), revision: currentRevision() });
+        }
+        if (msg.seq != null) wsSend(socket, { type: 'yjs-ack', seq: msg.seq });
+      } catch (e) {
+        try { app.log.error(e); } catch {}
+      }
     }
   });
   socket.on('close', () => {
@@ -139,7 +207,7 @@ wss.on('connection', (socket) => {
 });
 
 app.get('/api/health', async () => ({ ok: true }));
-app.get('/api/document', async () => readShared());
+app.get('/api/document', async () => readCurrentShared());
 
 app.post('/api/upload', async (req, reply) => {
   const body = req.body;
@@ -180,6 +248,11 @@ app.put('/api/document', async (req, reply) => {
     `INSERT INTO documents (id, schema_version, content, revision, updated_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET schema_version=excluded.schema_version, content=excluded.content, revision=excluded.revision, updated_at=excluded.updated_at`
   ).run('shared', schemaVersion, json, revision, now);
+  ensureSharedY();
+  const yBefore = Y.encodeStateVector(sharedY);
+  syncDocToY(Y, sharedY, content, 'legacy');
+  const yDiff = Y.encodeStateAsUpdate(sharedY, yBefore);
+  if (yDiff.length) broadcastAll({ type: 'yjs-update', update: b64(yDiff) });
   const origin = String(req.headers['x-client-id'] || (body && body.clientId) || '');
   const originConn = String(req.headers['x-conn-id'] || '');
   broadcastAll({ type: 'doc', revision, updatedAt: now, clientId: origin, connId: originConn });
@@ -189,7 +262,10 @@ app.put('/api/document', async (req, reply) => {
 // ---- version history (P1: commit/list/detail; no restore/export) ----
 app.post('/api/documents/:docId/versions', async (req, reply) => {
   const docId = String(req.params.docId || '');
-  const doc = readDocument(docId);
+  const dbDoc = readDocument(docId);
+  const doc = docId === 'shared'
+    ? { ...dbDoc, content: readCurrentShared().content }
+    : dbDoc;
   if (!doc.content || typeof doc.content.rootId !== 'string' || !doc.content.nodes) {
     return reply.code(404).send({ error: 'document not found' });
   }
