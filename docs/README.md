@@ -11,7 +11,7 @@
 - [b1-backend.md](./b1-backend.md) — B1 后端持久化（Node + Fastify + SQLite 单文档、自动保存）
 - [b2-realtime.md](./b2-realtime.md) — B2 实时同步与在线状态（WebSocket、presence、远端更新）
 - [post-editor.md](./post-editor.md) — 节点帖子编辑器（Milkdown，右键「编辑帖子…」）
-- [versioning.md](./versioning.md) — 版本管理设计（提交/历史/预览/恢复/Diff；Merge 决策）
+- [versioning.md](./versioning.md) — 版本管理（V1 只读历史：提交/列表/预览；无恢复/导出，Diff 在 P2）
 - [roadmap.md](./roadmap.md) — 路线图 v2（多文档+账号+分享；不做分支合并；工程化后置）
 
 
@@ -22,4 +22,5 @@
 M0 技术验证 → M1 编辑器内核 → M2 层级·聚焦·路径导航 → M3 上云 → M4 导入导出 → M5 打磨
 
 ## 状态
-设计阶段，尚未开始编码。
+已实现：M0 布局/投影/聚焦/引用、M1 编辑、B1 持久化、B2 实时在线、帖子编辑器、**P1 版本 V1（只读历史）**。
+下一步：P2 版本 Diff；P0 数据库备份仍建议优先补齐。

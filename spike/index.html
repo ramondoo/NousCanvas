@@ -84,6 +84,11 @@
   .presence-empty { color: var(--muted); font-size: 12px; }
   .post-page { position: fixed; inset: 0; z-index: 90; background: rgba(15,23,42,.35); display: flex; align-items: flex-start; justify-content: center; overflow: auto; padding: 40px 16px; }
   .post-page[hidden] { display: none; }
+  .post-page.readonly .milkdown-top-bar,
+  .post-page.readonly .milkdown-toolbar,
+  .post-page.readonly .milkdown-block-handle,
+  .post-page.readonly .milkdown-slash-menu { display: none !important; }
+  .post-page.readonly .post-editor .ProseMirror { caret-color: transparent; }
   .post-card { width: 780px; max-width: 100%; background: #fff; border-radius: 14px; box-shadow: 0 24px 60px rgba(15,23,42,.3); padding: 14px 18px 18px; }
   .post-head { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 14px; }
   .post-title { flex: 1 1 auto; font-weight: 600; font-size: 15px; }
@@ -116,6 +121,36 @@
     background: #f59e0b; color: #fff; padding: 6px 12px; border-radius: 999px; font-size: 13px; box-shadow: 0 6px 20px rgba(15,23,42,.2); }
   #remoteBanner[hidden] { display: none; }
   #remoteBanner button { background: #fff; color: #b45309; border: none; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+
+  .versions { position: fixed; right: 12px; top: 96px; bottom: 120px; z-index: 36; width: 330px;
+    display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line);
+    border-radius: 12px; box-shadow: 0 8px 24px rgba(15,23,42,.14); }
+  .versions[hidden] { display: none; }
+  .versions-head { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+  .versions-title { flex: 1 1 auto; font-weight: 600; font-size: 13px; }
+  .versions-head button { padding: 1px 8px; font-size: 15px; line-height: 1.2; }
+  .versions-compose { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid #f1f5f9; }
+  .versions-compose input { flex: 1 1 auto; min-width: 0; }
+  .versions-compose button { flex: 0 0 auto; }
+  .versions-hint { padding: 6px 10px; color: var(--muted); font-size: 11px; border-bottom: 1px solid #f1f5f9; }
+  .versions-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px; }
+  .versions-empty { padding: 18px 10px; color: var(--muted); text-align: center; font-size: 12px; }
+  .versions-item { padding: 8px; border-radius: 8px; border-bottom: 1px solid #f1f5f9; }
+  .versions-item:last-child { border-bottom: none; }
+  .versions-item.current { background: #eff6ff; }
+  .versions-item .v-top { display: flex; align-items: baseline; gap: 6px; }
+  .versions-item .v-seq { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .versions-item .v-msg { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .versions-item .v-meta { color: var(--muted); font-size: 11px; margin-top: 3px; }
+  .versions-item .v-actions { display: flex; gap: 6px; margin-top: 6px; }
+  .versions-item .v-actions button { padding: 2px 8px; font-size: 12px; }
+  #previewBanner { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 85;
+    display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 24px);
+    background: #7c3aed; color: #fff; padding: 7px 12px; border-radius: 999px; font-size: 13px;
+    box-shadow: 0 6px 20px rgba(15,23,42,.22); }
+  #previewBanner[hidden] { display: none; }
+  #previewBanner span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #previewBanner button { background: #fff; color: #5b21b6; border: none; border-radius: 6px; padding: 3px 9px; cursor: pointer; }
 
   #demoCaption { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); z-index: 55;
     background: rgba(15,23,42,.86); color: #fff; padding: 8px 16px; border-radius: 999px;
@@ -167,6 +202,7 @@
     </div>
     <div class="grp">
       <button id="searchBtn" onclick="window.__mmOpenSearch && window.__mmOpenSearch()">搜索定位</button>
+      <button id="versionsBtn">版本</button>
       <button id="refBtn">加引用节点</button>
       <button id="focusBtn">聚焦选中</button>
       <button id="exitFocusBtn">退出聚焦</button>
@@ -176,6 +212,22 @@
   <canvas id="c"></canvas>
 </div>
   <div id="ctxmenu" class="ctxmenu" hidden></div>
+  <div id="versionsPanel" class="versions" hidden>
+    <div class="versions-head">
+      <span class="versions-title">版本历史</span>
+      <button id="versionsClose" title="关闭">×</button>
+    </div>
+    <div class="versions-compose">
+      <input id="versionMessage" class="modal-input" maxlength="200" placeholder="这次改了什么？" />
+      <button id="versionCommit">保存版本</button>
+    </div>
+    <div id="versionsHint" class="versions-hint">只读历史 · 不支持恢复/导出</div>
+    <div id="versionsList" class="versions-list"></div>
+  </div>
+  <div id="previewBanner" hidden>
+    <span id="previewText">只读预览</span>
+    <button id="previewExit">返回当前</button>
+  </div>
   <div id="refModal" class="modal" hidden>
     <div class="modal-panel">
       <div id="refTitle" class="modal-title">添加引用节点</div>
@@ -230,6 +282,6 @@
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=m1s14"></script>
-<script src="./app.js?v=m1s14"></script>
+<script src="./app.js?v=p1v1"></script>
 </body>
 </html>

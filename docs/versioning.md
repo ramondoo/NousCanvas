@@ -1,6 +1,8 @@
 # 版本管理设计（只读历史）
 
-> 状态：**设计稿（未实现）**
+> 状态：**P1 · V1 已实现**（只读历史；无恢复/回滚、无导出）
+> 实现：`server/src/server.js`（表/接口/WS）、`spike/app.js`（面板/预览/readOnly）、`spike/index.html`（UI）
+> 冒烟：`cd server && npm run test:versions`
 > 定位：类似 Git 的「提交 / 历史 / 只读回看 / Diff」；**不提供恢复/回滚**，不引入分支与合并。
 > 与实时协作（B2/B3）解耦：同步层负责实时，版本层负责历史。
 
@@ -102,19 +104,20 @@ CREATE INDEX idx_versions_seq ON versions(document_id, seq DESC);
 ```
 POST /api/documents/:docId/versions
   headers: 账号鉴权（上线后）；当前可用 X-Client-Id
-  body: { message }
-  200: { id, seq, hash, message, authorName, createdAt, revision, stats }
+  body: { message, authorName? }
+  200: { id, seq, parentId, hash, message, authorId, authorName, createdAt, revision, stats }
   400: message 为空 / 过长
+  404: 文档不存在
 
 GET /api/documents/:docId/versions?limit=50&before=<seq>
-  200: { versions: [ {id,seq,parentId,hash,message,authorName,createdAt,revision,stats} ] }
+  200: { versions: [ {id,seq,parentId,hash,message,authorId,authorName,createdAt,revision,stats} ] }
 
 GET /api/documents/:docId/versions/:id
   200: { id, seq, message, authorName, createdAt, revision, stats, doc: Document }
   404
 ```
 
-> 当前单文档阶段可保留兼容别名 `/api/versions*`（内部固定 `docId='shared'`）。
+> 当前单文档阶段前端固定使用 `docId='shared'`；暂未实现 `/api/versions*` 兼容别名。
 > **没有 restore 接口。**
 
 ## 7. 快照与保留策略
@@ -218,16 +221,16 @@ GET /api/documents/:docId/versions/:id
 ```js
 state.versions = [];          // 列表（不含快照体）
 state.versionsOpen = false;   // 面板
-state.previewVersion = null;  // { id, seq, doc } 只读预览
+state.previewVersion = null;  // { id, seq, message, createdAt } 只读预览
 state.diff = null;            // { base, target, changes, postDiffs }
 state.readOnly = false;       // 预览时为 true
 ```
 
 ### 15.2 UI
 - 工具栏「**版本**」按钮 → 版本历史面板。
-- 面板顶部：「保存版本」（弹输入框填说明）。
-- 列表项：`v12 · 说明 · 作者 · 时间 · +3/-1`，操作：**预览 / 对比**（**没有恢复**）。
-- 预览模式：横幅 `正在预览 v12（只读）｜返回当前`。
+- 面板顶部：说明输入框 + 「保存版本」。
+- 列表项：`v12 · 说明 · 作者 · 时间 · +3/-1`，操作：**预览 / 对比**（对比在 P2；**没有恢复**）。
+- 预览模式：横幅 `只读预览 v12 · 说明｜返回当前`。
 - 对比视图：选择“当前工作区 / 版本 A / 版本 B”，展示结构变更列表 + 帖子文本 diff + 统计。
 - 变更项可点击定位画布节点。
 
@@ -240,16 +243,16 @@ state.readOnly = false;       // 预览时为 true
 
 ### 16.1 模块
 ```
-server/src/versions/
-  store.js     // gzip、hash、stats、list/get/create
-  routes.js    // /api/documents/:docId/versions*
+server/src/server.js   // P1：versions 表 + 路由 + gzip/hash/stats + WS 广播
+server/test/version-smoke.mjs
 ```
 - 复用 `node:sqlite`；`documents` 读取沿用现有逻辑。
 - 提交用事务：`BEGIN IMMEDIATE` → 读取/写入 → `COMMIT`，异常 `ROLLBACK`。
 - `seq`：该文档 `MAX(seq)+1`（单进程串行）；唯一索引兜底。
-- `hash`：规范化 JSON（键排序）sha256 前 8/16 位。
+- `hash`：规范化 JSON（键排序）sha256 前 12 位。
 - `stats`：`{ nodes, posts, added, removed, changed }`（相对父版本）。
-- 广播：`{ type:'version', docId, seq, id, message, authorName, createdAt }`。
+- 广播：`{ type:'version', docId, seq, id, message, authorName, createdAt, revision, stats }`。
+- 测试数据隔离：`MYMIND_DATA_DIR` 可指定临时数据目录。
 
 ### 16.2 错误
 - `400`：message 为空/超长、非法 id
@@ -263,16 +266,26 @@ server/src/versions/
 
 ## 17. 里程碑
 
-### V1 · 提交 / 历史 / 只读预览
+### V1 · 提交 / 历史 / 只读预览（✅ 已实现）
 任务：
-- [ ] `versions` 表与迁移（doc 维度）
-- [ ] version store：gzip、hash、seq、stats、list/get/create
-- [ ] REST：`POST/GET /api/documents/:docId/versions`、`GET .../:id`
-- [ ] WS 广播 `version` 事件
-- [ ] 前端：工具栏「版本」、历史面板、提交弹框、预览横幅
-- [ ] `state.readOnly` 全链路保护（命令/拖拽/粘贴/帖子保存/自动保存）
-- [ ] 危险操作前提示「建议先保存版本」（不自动创建）
-- [ ] 文档与 API 说明
+- [x] `versions` 表与迁移（doc 维度）
+- [x] version store：gzip、hash、seq、stats、list/get/create
+- [x] REST：`POST/GET /api/documents/:docId/versions`、`GET .../:id`
+- [x] WS 广播 `version` 事件
+- [x] 前端：工具栏「版本」、历史面板、提交说明、预览横幅
+- [x] `state.readOnly` 全链路保护（命令/拖拽/粘贴/帖子保存/自动保存）
+- [x] 危险操作前提示「建议先保存版本」（不自动创建）
+- [x] 文档与 API 说明
+- [x] 只读预览支持查看旧帖子；右键可复制节点文本
+- [x] 冒烟：`server/test/version-smoke.mjs`（临时 DB，不影响真实数据）
+
+实现备注：
+- 工具栏按钮 → 右侧面板；说明输入框 + 「保存版本」；列表项「预览 / 对比（P2 占位）」。
+- 提交前先 flush 本地待保存改动，再让服务端抓当前状态；提交不改变工作区。
+- 预览期间屏蔽编辑命令/拖拽/粘贴/帖子/撤销，自动保存 no-op；收到 `doc` 广播只标“工作区已更新”。
+- 帖子可只读查看（隐藏工具栏、`contenteditable=false`）；右键“查看帖子… / 复制节点文本”便于取回旧内容。
+- 只读横幅「返回当前」重新拉取 `/api/document`。
+- **无 restore/export 路由与按钮。**
 
 验收：
 1. 保存版本 → 列表出现 `v1`，刷新/重启后仍在；
@@ -297,7 +310,7 @@ server/src/versions/
 ## 18. 测试计划
 
 - 单元：gzip 往返、hash 稳定性、seq/parent、stats；结构 diff 各类型；帖子 LCS。
-- 集成：提交→列表→详情；提交与自动保存并发（事务/seq 唯一）；重启后读取一致；**确认无 restore 路由**。
+- 集成：提交→列表→详情；提交与自动保存并发（事务/seq 唯一）；重启后读取一致；**确认无 restore 路由**（`npm run test:versions`）。
 - E2E：UI 提交/预览/退出/对比；只读保护（快捷命令无效、自动保存不触发）。
 - Fixtures：base、rename、move、delete-subtree、reorder、post-edit、ref-add。
 - 性能：2000 节点快照提交耗时、列表查询、gzip 大小。

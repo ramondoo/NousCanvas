@@ -1,7 +1,9 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'm1s14';
+  var APP_VERSION = 'p1v1';
+  var DOC_ID = 'shared';
+  var DOC_API = '/api/documents/' + DOC_ID;
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {
@@ -30,10 +32,12 @@
     refParentNodeId: null, refPendingTargetId: null,
     visitHistory: [],
     suppressVisitRecord: false,
-    saveStatus: 'idle', saveTimer: null,
+    saveStatus: 'idle', saveTimer: null, savePromise: null,
     clientId: null, clientName: '', clientColor: '#2563eb',
     ws: null, wsStatus: 'offline', connId: null, remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceNodeId: null,
     postNodeId: null, postEditor: null, postBefore: null, postDirty: false, milkdownPromise: null,
+    readOnly: false, previewVersion: null, previewStale: false,
+    versions: [], versionsOpen: false, versionsBusy: false,
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -165,9 +169,10 @@
     var selCount = (state.selectedIid ? 1 : 0) + Object.keys(state.multiSel || {}).length;
     var online = state.remoteUsers ? state.remoteUsers.length : 0;
     var saveMap = { idle: '未保存', saving: '保存中…', saved: '已保存', error: '保存失败', offline: '离线' };
-    var saveText = saveMap[state.saveStatus] || '';
+    var saveText = state.readOnly ? '' : (saveMap[state.saveStatus] || '');
+    var roText = state.readOnly ? ' · 只读预览' + (state.previewVersion ? ' v' + state.previewVersion.seq : '') : '';
     hudEl.textContent = state.mode + ' · 可见实例 ' + vis + '/' + inst + ' · 节点 ' + total +
-      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 在线 ' + online + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps · v' + APP_VERSION + (saveText ? ' · ' + saveText : '');
+      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 在线 ' + online + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps · v' + APP_VERSION + (saveText ? ' · ' + saveText : '') + roText;
     if (state.ws && state.ws.readyState === 1 && state.selectedNodeId !== state.lastPresenceNodeId) sendPresence();
   }
 
@@ -341,7 +346,7 @@
       if (additive) { toggleSel(hit); ptr.mode = null; return; }
       if (!isSelected(hit)) setSelOnly(hit);
       else { state.selectedIid = hit; state.selectedNodeId = state.view.nodeOf[hit]; }
-      ptr.mode = 'node';
+      ptr.mode = state.readOnly ? null : 'node';
       updateHUD();
       recordVisit(state.view.nodeOf[hit], hit);
     } else {
@@ -420,6 +425,7 @@
     return { ok: true, parentId: overNodeId, siblingOf: null, targetIid: overIid };
   }
   function doDrop(dragNodeId) {
+    if (state.readOnly) return;
     var d = state.dragDrop; if (!d || !d.ok) return;
     var parentIid = d.targetIid, newIndex = null;
     if (d.siblingOf) {
@@ -490,6 +496,17 @@
     var node = state.doc.nodes[nodeId];
     var home = findHomeInstance(nodeId);
     function choose() { setSelOnly(instanceId); }
+    if (state.readOnly) {
+      var ro = [{ header: true, label: node.text }];
+      ro.push({ label: '聚焦此节点', action: function () { setFocus(instanceId); } });
+      if (home && home !== instanceId) ro.push({ label: '打开原始节点', action: function () { setFocus(home); } });
+      if (node.post && String(node.post).trim()) ro.push({ label: '查看帖子…', action: function () { choose(); openPostEditor(nodeId); } });
+      ro.push({ label: '复制节点文本', action: function () { copyText(node.text); } });
+      if (state.focusInstanceId) ro.push({ label: '退出聚焦', action: function () { setFocus(null); } });
+      ro.push({ sep: true });
+      ro.push({ label: '返回当前文档', action: exitPreview });
+      return ro;
+    }
     var items = [{ header: true, label: node.text }];
     items.push({ label: '新增子节点', action: function () { choose(); addChildToSelected(); } });
     if (nodeId !== state.doc.rootId) {
@@ -526,6 +543,7 @@
     } else {
       var items = [{ header: true, label: '画布' }, { label: '适配视图', action: fitView }];
       if (state.focusInstanceId) items.push({ label: '退出聚焦', action: function () { setFocus(null); } });
+      if (state.readOnly) items.push({ label: '返回当前文档', action: exitPreview });
       showMenu(e.clientX, e.clientY, items);
     }
   });
@@ -545,6 +563,10 @@
       return;
     }
     var tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (state.readOnly) {
+      if (e.key === 'Escape' && tag !== 'INPUT' && tag !== 'TEXTAREA') { e.preventDefault(); exitPreview(); }
+      return;
+    }
     if (state.editingInput || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
     var meta = e.metaKey || e.ctrlKey;
     if (meta && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
@@ -557,7 +579,7 @@
     if (e.key === 'Enter') { e.preventDefault(); addSiblingToSelected(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
     if (e.key === 'F2') { e.preventDefault(); startRename(); return; }
-    if (e.key === 'Escape') { hideMenu(); closeRefModal(); return; }
+    if (e.key === 'Escape') { hideMenu(); closeRefModal(); closeVersionsPanel(); return; }
   });
   window.addEventListener('resize', hideMenu);
 
@@ -566,26 +588,35 @@
   function updateUndoButtons() {
     var u = document.getElementById('undoBtn'), r = document.getElementById('redoBtn');
     if (!u || !r || !state.history) return;
-    u.disabled = !state.history.canUndo();
-    r.disabled = !state.history.canRedo();
+    u.disabled = state.readOnly || !state.history.canUndo();
+    r.disabled = state.readOnly || !state.history.canRedo();
   }
   function scheduleSave(immediate) {
+    if (state.readOnly) return;
     if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; }
     if (immediate) { doSave(); return; }
     state.saveTimer = setTimeout(function () { state.saveTimer = null; doSave(); }, 800);
   }
+  function flushPendingSave() {
+    if (state.readOnly) return Promise.resolve();
+    if (state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; return doSave(); }
+    return state.savePromise || Promise.resolve();
+  }
   function doSave() {
-    if (!state.doc) return;
+    if (!state.doc || state.readOnly) return Promise.resolve();
     state.saveStatus = 'saving'; updateHUD();
-    fetch('/api/document', {
+    var p = fetch('/api/document', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'X-Client-Id': state.clientId || '', 'X-Conn-Id': state.connId || '' },
       body: JSON.stringify({ schemaVersion: 1, content: state.doc })
     }).then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
       .then(function (j) { if (j && typeof j.revision === 'number') state.revision = j.revision; state.saveStatus = 'saved'; updateHUD(); })
       .catch(function () { state.saveStatus = 'error'; updateHUD(); });
+    state.savePromise = p;
+    p.then(function () { if (state.savePromise === p) state.savePromise = null; }, function () { if (state.savePromise === p) state.savePromise = null; });
+    return p;
   }
-  function commitMutation(before) { state.history.record(before); scheduleSave(); }
+  function commitMutation(before) { if (state.readOnly) return; state.history.record(before); scheduleSave(); }
   function selectNewChild(parentIid, nodeId) {
     var pick = null;
     if (parentIid && state.instTree.instances[parentIid]) {
@@ -606,7 +637,7 @@
     return true;
   }
   function addChildToSelected() {
-    if (!state.history) return;
+    if (state.readOnly || !state.history) return;
     var parentIid = state.selectedIid || state.view.rootId;
     var parentNodeId = state.selectedIid ? state.selectedNodeId : (state.view.nodeOf[state.view.rootId] || state.doc.rootId);
     var before = MM.cloneDoc(state.doc);
@@ -617,7 +648,7 @@
     if (selectNewChild(parentIid, newId)) startRename();
   }
   function addSiblingToSelected() {
-    if (!state.history) return;
+    if (state.readOnly || !state.history) return;
     var nodeId = state.selectedNodeId;
     if (!nodeId || nodeId === state.doc.rootId) return;
     var selIid = state.selectedIid;
@@ -630,10 +661,13 @@
     if (selectNewChild(parentIid, newId)) startRename();
   }
   function deleteSelected() {
-    if (!state.history) return;
+    if (state.readOnly || !state.history) return;
     var ids = selectedNodeIds();
     var keys = Object.keys(ids);
     if (!keys.length) return;
+    var delCount = 0;
+    for (var d = 0; d < keys.length; d++) if (keys[d] !== state.doc.rootId) delCount++;
+    if (delCount >= 20 && !window.confirm('将删除 ' + delCount + ' 个节点，且不可恢复。建议先保存一个版本。继续？')) return;
     var before = MM.cloneDoc(state.doc), any = false;
     for (var i = 0; i < keys.length; i++) {
       if (keys[i] === state.doc.rootId) continue;
@@ -649,7 +683,23 @@
     if (!nid || !state.doc.nodes[nid]) return;
     state.clipboardData = MM.serializeSubtree(state.doc, nid);
   }
+  function fallbackCopyText(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+    document.body.appendChild(ta);
+    try { ta.select(); document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+  function copyText(text) {
+    text = String(text == null ? '' : text);
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(function () { fallbackCopyText(text); });
+    } else fallbackCopyText(text);
+  }
   function pasteIntoSelected() {
+    if (state.readOnly) return;
     var data = state.clipboardData;
     if (!data) return;
     var targetNodeId = state.selectedNodeId || state.doc.rootId;
@@ -667,13 +717,14 @@
     updateHUD();
   }
   function cutSelected() {
+    if (state.readOnly) return;
     var nid = state.selectedNodeId;
     if (!nid || nid === state.doc.rootId) return;
     state.clipboardData = MM.serializeSubtree(state.doc, nid);
     deleteSelected();
   }
-  function undo() { if (!state.history) return; var prev = state.history.undo(state.doc); if (!prev) return; state.doc = prev; recompute(); scheduleSave(); }
-  function redo() { if (!state.history) return; var next = state.history.redo(state.doc); if (!next) return; state.doc = next; recompute(); scheduleSave(); }
+  function undo() { if (state.readOnly || !state.history) return; var prev = state.history.undo(state.doc); if (!prev) return; state.doc = prev; recompute(); scheduleSave(); }
+  function redo() { if (state.readOnly || !state.history) return; var next = state.history.redo(state.doc); if (!next) return; state.doc = next; recompute(); scheduleSave(); }
   function positionEditor() {
     if (!state.editingInput) return;
     var layer = document.getElementById('editLayer');
@@ -687,7 +738,7 @@
     layer.scrollLeft = 0; layer.scrollTop = 0;
   }
   function startRename() {
-    if (state.editingInput || !state.selectedIid) return;
+    if (state.readOnly || state.editingInput || !state.selectedIid) return;
     var iid = state.selectedIid, p = state.layoutResult.pos[iid];
     if (!p) return;
     var nodeId = state.view.nodeOf[iid], node = state.doc.nodes[nodeId];
@@ -801,6 +852,7 @@
     return s.length > 48 ? '…' + s.slice(s.length - 47) : s;
   }
   function openRefModal() {
+    if (state.readOnly) return;
     if (state.editingInput) state.editingInput.blur();
     state.refParentNodeId = refParentNow();
     state.refPendingTargetId = null;
@@ -855,6 +907,7 @@
     }
   }
   function confirmRef() {
+    if (state.readOnly) return;
     var target = state.refPendingTargetId, parent = state.refParentNodeId;
     if (!target || !MM.canReference(state.doc, parent, target)) return;
     var before = MM.cloneDoc(state.doc);
@@ -963,8 +1016,9 @@
     state.postDirty = false;
     var node = state.doc.nodes[nodeId];
     document.getElementById('postTitle').textContent = node.text || '帖子';
-    document.getElementById('postStatus').textContent = '';
+    document.getElementById('postStatus').textContent = state.readOnly ? '只读预览' : '';
     document.getElementById('postFallback').value = node.post || '';
+    document.getElementById('postPage').classList.toggle('readonly', state.readOnly);
     document.getElementById('postPage').hidden = false;
     mountPost(node.post || '');
   }
@@ -981,18 +1035,30 @@
     try {
       window.MyMilkdown.mount(host, markdown, onPostChange, uploadPostImage).then(function (inst) {
         state.postEditor = inst;
-        setTimeout(function () { var pm = document.querySelector('#postEditor .ProseMirror'); if (pm) pm.focus(); }, 60);
+        applyPostReadOnly();
+        setTimeout(function () { var pm = document.querySelector('#postEditor .ProseMirror'); if (pm && !state.readOnly) pm.focus(); }, 60);
       }).catch(function () { showPostFallback(markdown); });
     } catch (e) { showPostFallback(markdown); }
+  }
+  function applyPostReadOnly() {
+    var page = document.getElementById('postPage');
+    if (!page) return;
+    page.classList.toggle('readonly', state.readOnly);
+    var pm = document.querySelector('#postEditor .ProseMirror');
+    if (pm) pm.setAttribute('contenteditable', state.readOnly ? 'false' : 'true');
+    var fb = document.getElementById('postFallback');
+    if (fb) fb.readOnly = state.readOnly;
   }
   function showPostFallback(markdown) {
     var host = document.getElementById('postEditor'), fb = document.getElementById('postFallback');
     host.hidden = true; fb.hidden = false; fb.value = markdown || '';
+    fb.readOnly = state.readOnly;
     fb.oninput = function () { onPostChange(fb.value); };
-    fb.focus();
+    if (!state.readOnly) fb.focus();
+    applyPostReadOnly();
   }
   function onPostChange(md) {
-    if (!state.postNodeId) return;
+    if (state.readOnly || !state.postNodeId) return;
     var node = state.doc.nodes[state.postNodeId]; if (!node) return;
     node.post = md;
     state.postDirty = true;
@@ -1008,10 +1074,173 @@
     if (state.postDirty && state.postBefore) { state.history.record(state.postBefore); scheduleSave(); }
     state.postDirty = false; state.postBefore = null; state.postNodeId = null;
     page.hidden = true;
+    page.classList.remove('readonly');
     recompute();
     updateHUD();
   }
 
+  // --------------------------- version history (P1) ---------------------------
+  function fmtVersionTime(ts) {
+    if (!ts) return '';
+    var d = new Date(ts), now = new Date();
+    function p(n) { return n < 10 ? '0' + n : '' + n; }
+    if (d.getFullYear() !== now.getFullYear()) return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function versionStatsText(v) {
+    var s = v.stats || {};
+    if (!v.parentId) return '基线 · 节点 ' + (s.nodes || 0) + ' · 帖子 ' + (s.posts || 0);
+    var parts = [];
+    if (s.added) parts.push('+' + s.added);
+    if (s.removed) parts.push('-' + s.removed);
+    if (s.changed) parts.push('~' + s.changed);
+    if (!parts.length) parts.push('无结构变化');
+    return '节点 ' + (s.nodes || 0) + ' · ' + parts.join(' / ');
+  }
+  function openVersionsPanel() {
+    state.versionsOpen = true;
+    var p = document.getElementById('versionsPanel');
+    if (p) p.hidden = false;
+    renderVersions();
+    loadVersions();
+    var inp = document.getElementById('versionMessage');
+    if (inp && !state.readOnly) { try { inp.focus(); } catch (e) {} }
+  }
+  function closeVersionsPanel() {
+    state.versionsOpen = false;
+    var p = document.getElementById('versionsPanel');
+    if (p) p.hidden = true;
+  }
+  function loadVersions() {
+    return fetch(DOC_API + '/versions?limit=50', { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.json();
+    }).then(function (res) {
+      state.versions = (res && res.versions) || [];
+      renderVersions();
+    }).catch(function () {});
+  }
+  function renderVersions() {
+    var box = document.getElementById('versionsList');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!state.versions.length) {
+      var e = document.createElement('div'); e.className = 'versions-empty';
+      e.textContent = '还没有版本。保存一个当前状态作为起点。';
+      box.appendChild(e); return;
+    }
+    for (var i = 0; i < state.versions.length; i++) {
+      (function (v) {
+        var row = document.createElement('div');
+        row.className = 'versions-item' + (state.previewVersion && state.previewVersion.id === v.id ? ' current' : '');
+        var top = document.createElement('div'); top.className = 'v-top';
+        var seq = document.createElement('span'); seq.className = 'v-seq'; seq.textContent = 'v' + v.seq;
+        var msg = document.createElement('span'); msg.className = 'v-msg'; msg.textContent = v.message; msg.title = v.message;
+        top.appendChild(seq); top.appendChild(msg);
+        var meta = document.createElement('div'); meta.className = 'v-meta';
+        meta.textContent = (v.authorName || '访客') + ' · ' + fmtVersionTime(v.createdAt) + ' · ' + versionStatsText(v);
+        var actions = document.createElement('div'); actions.className = 'v-actions';
+        var prev = document.createElement('button'); prev.textContent = '预览'; prev.title = '只读预览此版本';
+        prev.addEventListener('click', function () { previewVersion(v); });
+        var diff = document.createElement('button'); diff.textContent = '对比'; diff.disabled = true; diff.title = 'Diff 将在 P2 提供';
+        actions.appendChild(prev); actions.appendChild(diff);
+        row.appendChild(top); row.appendChild(meta); row.appendChild(actions);
+        box.appendChild(row);
+      })(state.versions[i]);
+    }
+  }
+  function commitVersion() {
+    if (state.readOnly || state.versionsBusy) return;
+    var inp = document.getElementById('versionMessage');
+    var msg = inp ? inp.value.trim() : '';
+    if (!msg) { if (inp) inp.focus(); return; }
+    var btn = document.getElementById('versionCommit');
+    var hint = document.getElementById('versionsHint');
+    state.versionsBusy = true; if (btn) btn.disabled = true;
+    if (hint) hint.textContent = '正在保存版本…';
+    flushPendingSave().then(function () {
+      return fetch(DOC_API + '/versions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Client-Id': state.clientId || '' },
+        body: JSON.stringify({ message: msg, authorName: state.clientName || '访客' })
+      });
+    }).then(function (r) {
+      if (!r.ok) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          throw new Error((j && j.error) || ('http ' + r.status));
+        });
+      }
+      return r.json();
+    }).then(function (v) {
+      if (inp) inp.value = '';
+      if (hint) hint.textContent = '已保存 v' + (v && v.seq ? v.seq : '') + ' · 只读历史';
+      return loadVersions();
+    }).catch(function (err) {
+      if (hint) hint.textContent = '保存失败：' + (err && err.message ? err.message : '未知错误');
+    }).then(function () {
+      state.versionsBusy = false;
+      if (btn) btn.disabled = state.readOnly;
+      setTimeout(function () { if (hint) hint.textContent = '只读历史 · 不支持恢复/导出'; }, 4000);
+    });
+  }
+  function previewVersion(v) {
+    if (!v || !v.id) return;
+    if (state.editingInput) state.editingInput.blur();
+    flushPendingSave().then(function () {
+      return fetch(DOC_API + '/versions/' + encodeURIComponent(v.id), { cache: 'no-store' });
+    }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.json();
+    }).then(function (res) {
+      var d = normalizeDoc(res && res.doc);
+      if (!d) throw new Error('版本快照无效');
+      state.previewVersion = { id: res.id, seq: res.seq, message: res.message, createdAt: res.createdAt };
+      state.previewStale = false;
+      state.readOnly = true;
+      state.doc = d;
+      state.focusInstanceId = null; state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {};
+      state.visitHistory = [];
+      state.saveStatus = 'saved';
+      recompute();
+      centerOnRoot(0.85);
+      closeVersionsPanel();
+      setReadOnlyUI();
+      renderPreviewBanner();
+      updateHUD();
+    }).catch(function (err) {
+      var hint = document.getElementById('versionsHint');
+      if (hint) hint.textContent = '预览失败：' + (err && err.message ? err.message : '未知错误');
+    });
+  }
+  function exitPreview() {
+    if (!state.readOnly) return;
+    state.readOnly = false; state.previewVersion = null; state.previewStale = false;
+    setReadOnlyUI(); renderPreviewBanner();
+    fetch('/api/document', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
+      var d = normalizeDoc(res && res.content);
+      if (d) { state.doc = d; state.saveStatus = 'saved'; }
+      if (typeof res.revision === 'number') state.revision = res.revision;
+      recompute(); centerOnRoot(0.85); updateHUD();
+    }).catch(function () {});
+  }
+  function renderPreviewBanner() {
+    var b = document.getElementById('previewBanner'); if (!b) return;
+    b.hidden = !state.readOnly;
+    var t = document.getElementById('previewText');
+    if (t && state.readOnly && state.previewVersion) {
+      t.textContent = '只读预览 v' + state.previewVersion.seq + ' · ' + state.previewVersion.message + (state.previewStale ? ' · 工作区已更新' : '');
+    }
+  }
+  function setReadOnlyUI() {
+    var ids = ['addChildBtn', 'addSiblingBtn', 'renameBtn', 'deleteBtn', 'undoBtn', 'redoBtn', 'refBtn', 'versionCommit', 'versionMessage'];
+    for (var i = 0; i < ids.length; i++) {
+      var el = document.getElementById(ids[i]);
+      if (el) el.disabled = state.readOnly;
+    }
+    var gens = document.querySelectorAll('button[data-gen]');
+    for (var j = 0; j < gens.length; j++) gens[j].disabled = state.readOnly;
+    updateUndoButtons();
+  }
   // toolbar wiring
   document.querySelectorAll('button[data-mode]').forEach(function (b) {
     b.addEventListener('click', function () {
@@ -1026,6 +1255,8 @@
   });
   document.querySelectorAll('button[data-gen]').forEach(function (b) {
     b.addEventListener('click', function () {
+      if (state.readOnly) return;
+      if (Object.keys(state.doc.nodes).length > 1 && !window.confirm('生成样例会覆盖当前文档，且不可恢复。建议先保存一个版本。继续？')) return;
       var n = parseInt(b.getAttribute('data-gen'), 10);
       state.doc = MM.generateTree({ count: n, depth: 7 });
       state.focusInstanceId = null; state.selectedIid = null; state.selectedNodeId = null;
@@ -1059,6 +1290,17 @@
   document.getElementById('remoteBannerReload').addEventListener('click', function () { reloadFromServer(); });
   document.getElementById('postClose').addEventListener('click', closePostEditor);
   document.getElementById('searchBtn').addEventListener('click', openSearchModal);
+  document.getElementById('versionsBtn').addEventListener('click', function () {
+    if (state.versionsOpen) closeVersionsPanel(); else openVersionsPanel();
+  });
+  document.getElementById('versionsClose').addEventListener('click', closeVersionsPanel);
+  document.getElementById('versionCommit').addEventListener('click', commitVersion);
+  document.getElementById('versionMessage').addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') { e.preventDefault(); commitVersion(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeVersionsPanel(); }
+  });
+  document.getElementById('previewExit').addEventListener('click', exitPreview);
   document.getElementById('searchClose').addEventListener('click', closeSearchModal);
   document.getElementById('searchInput').addEventListener('input', function (e) { renderSearchResults(e.target.value); });
   document.getElementById('searchModal').addEventListener('mousedown', function (e) { if (e.target === this) closeSearchModal(); });
@@ -1221,8 +1463,11 @@
       sendPresence(); updateHUD();
     } else if (msg.type === 'presence') {
       state.remoteUsers = msg.users || []; renderPresence(); updateHUD();
+    } else if (msg.type === 'version') {
+      if (state.versionsOpen) loadVersions();
     } else if (msg.type === 'doc') {
       if (typeof msg.revision === 'number') state.revision = msg.revision;
+      if (state.readOnly) { state.previewStale = true; renderPreviewBanner(); return; }
       if (msg.connId && msg.connId === state.connId) return; // this very connection saved it
       if (state.saveTimer || state.saveStatus === 'saving') {
         state.remoteDirty = true; renderRemoteBanner();
@@ -1232,6 +1477,7 @@
     }
   }
   function reloadFromServer() {
+    if (state.readOnly) return Promise.resolve();
     return fetch('/api/document', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
       var d = normalizeDoc(res && res.content);
       if (!d) return;

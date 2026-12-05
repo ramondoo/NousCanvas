@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
-    "test:ws": "node test/ws-smoke.mjs"
+    "test:ws": "node test/ws-smoke.mjs",
+    "test:versions": "node test/version-smoke.mjs"
   },
   "dependencies": {
     "@fastify/static": "^8.0.0",

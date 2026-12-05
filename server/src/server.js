@@ -5,11 +5,13 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..', '..');
 const webDir = path.join(rootDir, 'spike');
-const dataDir = path.join(rootDir, 'server', 'data');
+const dataDir = process.env.MYMIND_DATA_DIR ? path.resolve(process.env.MYMIND_DATA_DIR) : path.join(rootDir, 'server', 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 const uploadsDir = path.join(dataDir, 'uploads');
 fs.mkdirSync(uploadsDir, { recursive: true });
@@ -25,18 +27,70 @@ db.exec(`CREATE TABLE IF NOT EXISTS documents (
 const cols = db.prepare('PRAGMA table_info(documents)').all();
 if (!cols.some((c) => c.name === 'revision')) db.exec('ALTER TABLE documents ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
 
+db.exec(`CREATE TABLE IF NOT EXISTS versions (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  parent_id TEXT,
+  hash TEXT NOT NULL,
+  message TEXT NOT NULL,
+  author_id TEXT,
+  author_name TEXT,
+  created_at INTEGER NOT NULL,
+  revision INTEGER NOT NULL,
+  doc_json BLOB NOT NULL,
+  stats_json TEXT
+);`);
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS uq_versions_doc_seq ON versions(document_id, seq)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_versions_seq ON versions(document_id, seq DESC)');
+
 function currentRevision() {
   const row = db.prepare('SELECT revision FROM documents WHERE id = ?').get('shared');
   return row ? row.revision : 0;
 }
-function readShared() {
-  const row = db.prepare('SELECT schema_version, content, revision, updated_at FROM documents WHERE id = ?').get('shared');
+function readDocument(docId) {
+  const row = db.prepare('SELECT schema_version, content, revision, updated_at FROM documents WHERE id = ?').get(docId);
   if (!row) return { schemaVersion: 1, revision: 0, updatedAt: 0, content: null };
   try {
     return { schemaVersion: row.schema_version, revision: row.revision, updatedAt: row.updated_at, content: JSON.parse(row.content) };
   } catch {
     return { schemaVersion: 1, revision: row.revision, updatedAt: row.updated_at, content: null };
   }
+}
+function readShared() { return readDocument('shared'); }
+
+function stableStringify(value) {
+  if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map((k) => JSON.stringify(k) + ':' + stableStringify(value[k])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+function sha256(s) { return crypto.createHash('sha256').update(s).digest('hex'); }
+function computeStats(doc, parent) {
+  const nodes = (doc && doc.nodes) || {};
+  const ids = Object.keys(nodes);
+  let posts = 0;
+  for (const id of ids) { const n = nodes[id]; if (n && typeof n.post === 'string' && n.post.trim()) posts++; }
+  let added = 0, removed = 0, changed = 0;
+  if (parent && parent.nodes) {
+    const p = parent.nodes;
+    added = ids.filter((id) => !p[id]).length;
+    removed = Object.keys(p).filter((id) => !nodes[id]).length;
+    for (const id of ids) {
+      const a = nodes[id], b = p[id];
+      if (!b) continue;
+      if (a.text !== b.text || (a.post || '') !== (b.post || '') || a.parentId !== b.parentId ||
+        JSON.stringify(a.children || []) !== JSON.stringify(b.children || []) ||
+        JSON.stringify(a.refs || []) !== JSON.stringify(b.refs || [])) changed++;
+    }
+  }
+  return { nodes: ids.length, posts, added, removed, changed };
+}
+function rowMeta(row) {
+  let stats = {};
+  try { stats = JSON.parse(row.stats_json || '{}'); } catch {}
+  return { id: row.id, seq: row.seq, parentId: row.parent_id, hash: row.hash, message: row.message, authorId: row.author_id, authorName: row.author_name, createdAt: row.created_at, revision: row.revision, stats };
 }
 
 const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
@@ -130,6 +184,69 @@ app.put('/api/document', async (req, reply) => {
   const originConn = String(req.headers['x-conn-id'] || '');
   broadcastAll({ type: 'doc', revision, updatedAt: now, clientId: origin, connId: originConn });
   return { ok: true, revision, updatedAt: now };
+});
+
+// ---- version history (P1: commit/list/detail; no restore/export) ----
+app.post('/api/documents/:docId/versions', async (req, reply) => {
+  const docId = String(req.params.docId || '');
+  const doc = readDocument(docId);
+  if (!doc.content || typeof doc.content.rootId !== 'string' || !doc.content.nodes) {
+    return reply.code(404).send({ error: 'document not found' });
+  }
+  const body = req.body || {};
+  const message = String(body.message || '').trim();
+  if (!message || message.length > 200) return reply.code(400).send({ error: 'message required (<=200 chars)' });
+  const authorId = String(req.headers['x-client-id'] || '').slice(0, 64);
+  const authorName = String(body.authorName || '访客').slice(0, 40);
+  const now = Date.now();
+  let out;
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const prev = db.prepare('SELECT id, seq, doc_json FROM versions WHERE document_id = ? ORDER BY seq DESC LIMIT 1').get(docId);
+    const seq = (prev ? prev.seq : 0) + 1;
+    const parentId = prev ? prev.id : null;
+    let parentDoc = null;
+    if (prev) {
+      try { parentDoc = JSON.parse(zlib.gunzipSync(prev.doc_json).toString('utf8')); } catch {}
+    }
+    const content = doc.content;
+    const hash = sha256(stableStringify(content)).slice(0, 12);
+    const id = 'v_' + seq + '_' + hash.slice(0, 8);
+    const stats = computeStats(content, parentDoc);
+    const gz = zlib.gzipSync(Buffer.from(JSON.stringify(content)));
+    db.prepare(
+      `INSERT INTO versions (id, document_id, seq, parent_id, hash, message, author_id, author_name, created_at, revision, doc_json, stats_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, docId, seq, parentId, hash, message, authorId, authorName, now, doc.revision, gz, JSON.stringify(stats));
+    db.exec('COMMIT');
+    out = { id, seq, parentId, hash, message, authorId, authorName, createdAt: now, revision: doc.revision, stats };
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    req.log.error(e);
+    return reply.code(500).send({ error: 'commit failed' });
+  }
+  broadcastAll({ type: 'version', docId, ...out });
+  return out;
+});
+
+app.get('/api/documents/:docId/versions', async (req) => {
+  const docId = String(req.params.docId || '');
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  const before = Number(req.query.before) || 0;
+  const rows = before
+    ? db.prepare('SELECT id, seq, parent_id, hash, message, author_id, author_name, created_at, revision, stats_json FROM versions WHERE document_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?').all(docId, before, limit)
+    : db.prepare('SELECT id, seq, parent_id, hash, message, author_id, author_name, created_at, revision, stats_json FROM versions WHERE document_id = ? ORDER BY seq DESC LIMIT ?').all(docId, limit);
+  return { versions: rows.map(rowMeta) };
+});
+
+app.get('/api/documents/:docId/versions/:id', async (req, reply) => {
+  const docId = String(req.params.docId || '');
+  const id = String(req.params.id || '');
+  const row = db.prepare('SELECT * FROM versions WHERE document_id = ? AND id = ?').get(docId, id);
+  if (!row) return reply.code(404).send({ error: 'version not found' });
+  let doc = null;
+  try { doc = JSON.parse(zlib.gunzipSync(row.doc_json).toString('utf8')); } catch {}
+  return { ...rowMeta(row), doc };
 });
 
 await app.register(fastifyStatic, { root: webDir, prefix: '/' });
