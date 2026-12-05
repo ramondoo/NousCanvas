@@ -40,6 +40,7 @@ node test/ws-smoke.mjs
 - **强制两个页面同一用户**：地址带相同 `?cid=`，例如
   `http://localhost:8787/?cid=alice`（两个页面都用这个）→ 同一 clientId、同一用户。
   不带 `cid` 时保持“每标签独立”。
+- 同一 clientId 的多个页面用**每连接的 `connId`** 区分来源：一个页面保存时，另一个同用户页面仍会重新拉取（不会因为是“自己人”而漏刷）。
 
 ## 限制（B3 处理）
 - 仍是 **last-write-wins**：并发编辑会覆盖；`revision` 目前只用于提示/广播，不做合并。

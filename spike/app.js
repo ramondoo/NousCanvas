@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'm1s7';
+  var APP_VERSION = 'm1s8';
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {
@@ -32,7 +32,7 @@
     suppressVisitRecord: false,
     saveStatus: 'idle', saveTimer: null,
     clientId: null, clientName: '', clientColor: '#2563eb',
-    ws: null, wsStatus: 'offline', remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceNodeId: null,
+    ws: null, wsStatus: 'offline', connId: null, remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceNodeId: null,
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -563,7 +563,7 @@
     state.saveStatus = 'saving'; updateHUD();
     fetch('/api/document', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'X-Client-Id': state.clientId || '' },
+      headers: { 'Content-Type': 'application/json', 'X-Client-Id': state.clientId || '', 'X-Conn-Id': state.connId || '' },
       body: JSON.stringify({ schemaVersion: 1, content: state.doc })
     }).then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
       .then(function (j) { if (j && typeof j.revision === 'number') state.revision = j.revision; state.saveStatus = 'saved'; updateHUD(); })
@@ -1112,13 +1112,14 @@
     if (!msg || !msg.type) return;
     if (msg.type === 'welcome') {
       state.wsStatus = 'online';
+      if (msg.connId) state.connId = msg.connId;
       if (typeof msg.revision === 'number') state.revision = msg.revision;
       sendPresence(); updateHUD();
     } else if (msg.type === 'presence') {
       state.remoteUsers = msg.users || []; renderPresence(); updateHUD();
     } else if (msg.type === 'doc') {
       if (typeof msg.revision === 'number') state.revision = msg.revision;
-      if (msg.clientId && msg.clientId === state.clientId) return;
+      if (msg.connId && msg.connId === state.connId) return; // this very connection saved it
       if (state.saveTimer || state.saveStatus === 'saving') {
         state.remoteDirty = true; renderRemoteBanner();
       } else {

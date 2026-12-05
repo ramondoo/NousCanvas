@@ -54,6 +54,7 @@ function broadcastPresence() { broadcastAll(presencePayload()); }
 const wss = new WebSocketServer({ server: app.server, path: '/ws' });
 wss.on('connection', (socket) => {
   let cid = null;
+  const connId = 'k' + Math.random().toString(36).slice(2, 10);
   socket.on('message', (raw) => {
     let msg; try { msg = JSON.parse(String(raw)); } catch { return; }
     if (msg.type === 'join') {
@@ -63,7 +64,7 @@ wss.on('connection', (socket) => {
       const existing = users.get(cid);
       if (existing) { existing.sockets.add(socket); existing.name = name; existing.color = color; }
       else users.set(cid, { clientId: cid, name, color, selection: null, sockets: new Set([socket]) });
-      wsSend(socket, { type: 'welcome', clientId: cid, revision: currentRevision() });
+      wsSend(socket, { type: 'welcome', clientId: cid, connId, revision: currentRevision() });
       broadcastPresence();
     } else if (msg.type === 'presence' && cid && users.has(cid)) {
       const sel = msg.selection;
@@ -100,7 +101,8 @@ app.put('/api/document', async (req, reply) => {
      ON CONFLICT(id) DO UPDATE SET schema_version=excluded.schema_version, content=excluded.content, revision=excluded.revision, updated_at=excluded.updated_at`
   ).run('shared', schemaVersion, json, revision, now);
   const origin = String(req.headers['x-client-id'] || (body && body.clientId) || '');
-  broadcastAll({ type: 'doc', revision, updatedAt: now, clientId: origin });
+  const originConn = String(req.headers['x-conn-id'] || '');
+  broadcastAll({ type: 'doc', revision, updatedAt: now, clientId: origin, connId: originConn });
   return { ok: true, revision, updatedAt: now };
 });
 
