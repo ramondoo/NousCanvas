@@ -99,6 +99,13 @@ try {
   let shared = null;
   for (const d of (dDocs.body.documents || [])) if (d.id === 'shared') shared = d;
 
+  // Only the owner can delete; deletion removes the document and its access.
+  const delByMember = await req('b', '/api/documents/' + doc2.id, { method: 'DELETE' });
+  const delByOwner = await req('a', '/api/documents/' + doc2.id, { method: 'DELETE' });
+  const afterDelete = await req('a', '/api/documents');
+  const deletedContent = await req('a', '/api/documents/' + doc2.id + '/content');
+  const stillListed = (afterDelete.body.documents || []).some((d) => d.id === doc2.id);
+
   out = {
     unauth: unauth.status,
     mismatch: mismatch.status,
@@ -117,14 +124,19 @@ try {
     upload: up.status,
     imgB: imgB.status, imgC: imgC.status, imgNoAuth: imgNoAuth.status,
     version: ver.status, versionList: verList.status,
-    sharedClaimed: !!(shared && shared.role === 'owner')
+    sharedClaimed: !!(shared && shared.role === 'owner'),
+    deleteByMember: delByMember.status,
+    deleteByOwner: delByOwner.status,
+    deletedContent: deletedContent.status,
+    stillListed
   };
   ok = unauth.status === 401 && mismatch.status === 400 && ra.reg.status === 200 && out.verificationRequired &&
     unverifiedLogin === 403 && created.status === 200 &&
     inviteB.body.status === 'invited' && rb.login.status === 200 && bDocs.body.documents.length === 1 && bContent.status === 200 &&
     cDenied.status === 403 && cInviteByB.status === 403 && inviteC.body.status === 'added' && cAllowed.status === 200 &&
     up.status === 200 && imgB.status === 200 && imgC.status === 200 && imgNoAuth.status === 401 &&
-    ver.status === 200 && verList.status === 200 && out.sharedClaimed;
+    ver.status === 200 && verList.status === 200 && out.sharedClaimed &&
+    delByMember.status === 403 && delByOwner.status === 200 && deletedContent.status === 403 && !stillListed;
 } catch (e) {
   console.error('FAIL', e && e.message ? e.message : e);
   if (logs) console.error(logs.slice(-1500));

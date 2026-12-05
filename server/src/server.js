@@ -336,6 +336,44 @@ function listDocuments(userId) {
   }));
 }
 
+function deleteDocumentData(docId) {
+  const timer = ydocTimers.get(docId);
+  if (timer) { clearTimeout(timer); ydocTimers.delete(docId); }
+  const y = ydocs.get(docId);
+  if (y) { ydocs.delete(docId); try { y.destroy(); } catch {} }
+
+  const uploads = db.prepare('SELECT id FROM uploads WHERE document_id = ?').all(docId);
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM versions WHERE document_id = ?').run(docId);
+    db.prepare('DELETE FROM document_invites WHERE document_id = ?').run(docId);
+    db.prepare('DELETE FROM document_members WHERE document_id = ?').run(docId);
+    db.prepare('DELETE FROM uploads WHERE document_id = ?').run(docId);
+    db.prepare('DELETE FROM documents WHERE id = ?').run(docId);
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw e;
+  }
+  for (const upload of uploads) {
+    try { fs.unlinkSync(path.join(uploadsDir, upload.id)); } catch {}
+  }
+
+  // Tell clients in the room and close their sockets. Closing avoids a deleted
+  // document being resurrected by a late Yjs update from an old tab.
+  const room = rooms.get(docId);
+  if (room) {
+    for (const user of room.values()) {
+      for (const socket of user.sockets) {
+        try { wsSend(socket, { type: 'doc-deleted', docId }); } catch {}
+        try { socket.close(); } catch {}
+      }
+    }
+    rooms.delete(docId);
+  }
+  return { uploads: uploads.length };
+}
+
 // ---- CRDT state (one Y.Doc per document) ----
 const ydocs = new Map();
 const ydocTimers = new Map();
@@ -710,6 +748,14 @@ app.patch('/api/documents/:docId', async (req, reply) => {
   if (!title) return reply.code(400).send({ error: 'title required' });
   db.prepare('UPDATE documents SET title = ? WHERE id = ?').run(title, docId);
   return { ok: true, id: docId, title };
+});
+
+app.delete('/api/documents/:docId', async (req, reply) => {
+  const docId = String(req.params.docId || '');
+  const access = requireDoc(req, reply, docId, true);
+  if (!access) return;
+  deleteDocumentData(docId);
+  return { ok: true, id: docId, documents: listDocuments(access.user.id) };
 });
 
 app.get('/api/documents/:docId/content', async (req, reply) => {

@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v12';
+  var APP_VERSION = 'p4v13';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -43,7 +43,7 @@
     versions: [], versionsOpen: false, versionsBusy: false,
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
     crdtActive: false, ydoc: null, yUndo: null, yAckSeq: 0, yLastSent: 0, yWaiters: {},
-    user: null, docId: null, docTitle: '', role: null, documents: [], docsOpen: false, members: [], invites: [], authMode: 'login', authBusy: false, lastAuthEmail: '',
+    user: null, docId: null, docTitle: '', role: null, documents: [], docsOpen: false, deletingDoc: null, wsReconnectTimer: null, members: [], invites: [], authMode: 'login', authBusy: false, lastAuthEmail: '',
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -1987,8 +1987,80 @@
       openDocument(pick.id);
     }).catch(function () { showAuth(true); });
   }
+  function clearReconnectTimer() {
+    if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
+  }
+  function clearActiveDocument() {
+    clearReconnectTimer();
+    if (state.ws) {
+      var old = state.ws;
+      state.ws = null;
+      old.onopen = null; old.onmessage = null; old.onclose = null; old.onerror = null;
+      try { old.close(); } catch (e) {}
+    }
+    if (state.ydoc) { try { state.ydoc.destroy(); } catch (e) {} }
+    if (state.yUndo) { try { state.yUndo.destroy(); } catch (e) {} }
+    state.docId = null; state.docTitle = ''; state.role = null;
+    state.connId = null; state.wsStatus = 'offline'; state.remoteUsers = [];
+    state.crdtActive = false; state.ydoc = null; state.yUndo = null; state.yWaiters = {}; state.yAckSeq = 0; state.yLastSent = 0;
+    state.doc = null; state.layoutResult = null;
+    state.previewVersion = null; state.previewStale = false; state.readOnly = false;
+    state.versions = []; state.versionsOpen = false; state.diff = null; state.diffSnapshots = {};
+    state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.focusInstanceId = null; state.visitHistory = [];
+    state.saveStatus = 'idle'; state.revision = 0; state.remoteDirty = false;
+    state.history = new MM.History(100);
+    var vp = document.getElementById('versionsPanel'); if (vp) vp.hidden = true;
+    var dp = document.getElementById('diffPage'); if (dp) dp.hidden = true;
+    var pp = document.getElementById('postPage'); if (pp && !pp.hidden) { try { closePostEditor(); } catch (e) {} }
+    try {
+      var url = new URL(location.href); url.searchParams.delete('doc'); history.replaceState(null, '', url.toString());
+    } catch (e) {}
+    updateDocChrome(); setReadOnlyUI(); renderPreviewBanner(); renderPresence(); renderVisit();
+    var hud = document.getElementById('hud'); if (hud) hud.textContent = '准备中…';
+  }
+  function deleteDocument(doc) {
+    if (!doc || doc.role !== 'owner' || !doc.id) return;
+    if (state.deletingDoc === doc.id) return;
+    var name = doc.title || '未命名';
+    if (!window.confirm('确定删除「' + name + '」？此操作不可恢复，会同时删除版本、成员和附件。')) return;
+    state.deletingDoc = doc.id;
+    fetch('/api/documents/' + encodeURIComponent(doc.id), { method: 'DELETE' }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || '删除失败');
+      state.deletingDoc = null;
+      state.documents = (res.j && res.j.documents) || state.documents.filter(function (d) { return d.id !== doc.id; });
+      if (state.docId === doc.id) {
+        clearActiveDocument();
+        if (state.documents.length) openDocument(state.documents[0].id);
+        else openNewDocModal();
+      } else if (state.docsOpen) {
+        renderDocsList();
+      }
+    }).catch(function (e) {
+      state.deletingDoc = null;
+      if (state.docsOpen) renderDocsList();
+      window.alert('删除失败：' + (e && e.message ? e.message : '未知错误'));
+    });
+  }
+  function handleDocDeleted(docId) {
+    if (!docId) return;
+    state.documents = state.documents.filter(function (d) { return d.id !== docId; });
+    if (state.deletingDoc === docId) {
+      if (state.docsOpen) renderDocsList();
+      return;
+    }
+    if (state.docId === docId) {
+      clearActiveDocument();
+      if (state.documents.length) openDocument(state.documents[0].id);
+      else openNewDocModal();
+    } else if (state.docsOpen) {
+      renderDocsList();
+    }
+  }
   function openDocument(id) {
     if (!id) return;
+    clearReconnectTimer();
     if (state.ws) {
       var old = state.ws;
       state.ws = null;
@@ -2098,6 +2170,13 @@
         var row = diffEl('div', 'doc-row' + (state.docId === d.id ? ' current' : ''));
         row.appendChild(diffEl('span', 'd-title', d.title || '未命名'));
         row.appendChild(diffEl('span', 'd-meta', (d.role === 'owner' ? '拥有者' : '成员') + ' · ' + fmtVersionTime(d.updatedAt)));
+        if (d.role === 'owner') {
+          var del = diffEl('button', 'd-del', '删除');
+          del.type = 'button';
+          del.title = '删除文档';
+          del.addEventListener('click', function (e) { e.stopPropagation(); deleteDocument(d); });
+          row.appendChild(del);
+        }
         row.addEventListener('click', function () { openDocument(d.id); });
         box.appendChild(row);
       })(state.documents[i]);
@@ -2294,6 +2373,7 @@
     try { window.MyCRDT.Y.applyUpdate(state.ydoc, update, 'remote'); } catch (e) {}
   }
   function connectWS() {
+    clearReconnectTimer();
     try {
       var proto = location.protocol === 'https:' ? 'wss' : 'ws';
       var ws = new WebSocket(proto + '://' + location.host + '/ws');
@@ -2307,7 +2387,8 @@
         state.wsStatus = 'offline'; state.ws = null; state.remoteUsers = []; state.yWaiters = {};
         if (state.crdtActive) state.saveStatus = 'offline';
         renderPresence(); updateHUD();
-        setTimeout(connectWS, 2000);
+        clearReconnectTimer();
+        state.wsReconnectTimer = setTimeout(function () { state.wsReconnectTimer = null; connectWS(); }, 2000);
       };
       ws.onerror = function () {};
     } catch (e) { state.wsStatus = 'offline'; setTimeout(connectWS, 3000); }
@@ -2335,6 +2416,8 @@
       updateHUD();
     } else if (msg.type === 'presence') {
       state.remoteUsers = msg.users || []; renderPresence(); updateHUD();
+    } else if (msg.type === 'doc-deleted') {
+      handleDocDeleted(msg.docId);
     } else if (msg.type === 'version') {
       if (state.versionsOpen) loadVersions();
     } else if (msg.type === 'yjs-state') {
