@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v21';
+  var APP_VERSION = 'p4v22';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -1344,6 +1344,8 @@
     var canDelete = false;
     for (var k in ids) if (k !== state.doc.rootId) canDelete = true;
     var items = [];
+    items.push({ label: '搜索定位 (⌘F)', action: openSearchModal });
+    items.push({ sep: true });
     items.push({ label: '加引用节点 (Shift+Tab)', action: openRefModal });
     items.push({ sep: true });
     items.push({ label: '加子节点 (Tab)', action: addChildToSelected });
@@ -1691,7 +1693,6 @@
   document.getElementById('visitClear').addEventListener('click', function () { state.visitHistory.length = 0; renderVisit(); });
   document.getElementById('remoteBannerReload').addEventListener('click', function () { reloadFromServer(); });
   document.getElementById('postClose').addEventListener('click', closePostEditor);
-  document.getElementById('searchBtn').addEventListener('click', openSearchModal);
   document.getElementById('versionsClose').addEventListener('click', closeVersionsPanel);
   document.getElementById('versionCommit').addEventListener('click', commitVersion);
   document.getElementById('versionMessage').addEventListener('keydown', function (e) {
