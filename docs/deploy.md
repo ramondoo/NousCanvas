@@ -86,11 +86,19 @@ WebSocket 用于实时协作，必须保留 `Upgrade` / `Connection` 头。
 
 ## 4. 数据持久化
 
-Compose 使用命名卷：
+数据直接绑定宿主机目录：
 
 ```text
-mymind-data -> /app/data
+./server/data -> /app/data
 ```
+
+Linux 主机如果容器无法写入，请执行：
+
+```bash
+sudo chown -R 1000:1000 server/data
+```
+
+Docker Desktop（macOS/Windows）通常不需要额外处理。
 
 里面包含：
 
@@ -102,10 +110,8 @@ mymind-data -> /app/data
 备份示例：
 
 ```bash
-docker run --rm \
-  -v mymind_mymind-data:/data \
-  -v "$PWD/backups:/backup" \
-  alpine tar czf /backup/mymind-$(date +%F).tar.gz -C /data .
+mkdir -p backups
+tar czf "backups/mymind-$(date +%F).tar.gz" -C server/data .
 ```
 
 ## 5. 直接使用 Dockerfile
@@ -118,7 +124,7 @@ docker run -d \
   -p 127.0.0.1:8787:8787 \
   -e MYMIND_COOKIE_SECURE=0 \
   --env-file server/.env \
-  -v mymind-data:/app/data \
+  -v "$PWD/server/data:/app/data" \
   mymind
 ```
 
