@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v9';
+  var APP_VERSION = 'p4v11';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -196,7 +196,7 @@
     var w = canvas.clientWidth, h = canvas.clientHeight;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    if (!state.layoutResult) return;
+    if (!state.layoutResult || !state.doc) return;
     if (state.editingInput) positionEditor();
     var cam = state.camera, L = state.layoutResult, V = state.view;
     ctx.setTransform(dpr * cam.scale, 0, 0, dpr * cam.scale, dpr * cam.tx, dpr * cam.ty);
@@ -218,6 +218,7 @@
     for (var iid in L.pos) {
       var p = L.pos[iid];
       var node = state.doc.nodes[V.nodeOf[iid]];
+      if (!node) continue;
       var isRef = V.kindOf[iid] === 'ref';
       var isSel = isSelected(iid);
       var isFocus = state.focusInstanceId === iid;
@@ -570,6 +571,14 @@
     }
     if (!document.getElementById('diffPage').hidden) {
       if (e.key === 'Escape') { e.preventDefault(); closeDiffPage(); }
+      return;
+    }
+    if (!document.getElementById('newDocModal').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeNewDocModal(); }
+      return;
+    }
+    if (!document.getElementById('shareModal').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeShareModal(); }
       return;
     }
     if (!document.getElementById('docsModal').hidden) {
@@ -1309,8 +1318,10 @@
   }
   function openFileMenu(btn) {
     var items = [
-      { label: '新建', action: function () { openDocsModal(true); } },
-      { label: '我的文档', action: function () { openDocsModal(false); } }
+      { label: '新建', action: openNewDocModal },
+      { label: '我的文档', action: openDocsModal },
+      { sep: true },
+      { label: '分享当前文档', disabled: !state.docId, action: openShareModal }
     ];
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
@@ -1961,7 +1972,7 @@
       showAuth(false);
       updateDocChrome();
       if (!state.documents.length) {
-        openDocsModal();
+        openNewDocModal();
         return;
       }
       var wanted = '';
@@ -1996,7 +2007,7 @@
     state.connId = null; state.wsStatus = 'offline'; state.remoteUsers = [];
     state.crdtActive = false; state.ydoc = null; state.yUndo = null; state.yWaiters = {}; state.yAckSeq = 0; state.yLastSent = 0;
     state.history = new MM.History(100);
-    state.doc = null; state.previewVersion = null; state.previewStale = false; state.readOnly = false;
+    state.doc = null; state.layoutResult = null; state.previewVersion = null; state.previewStale = false; state.readOnly = false;
     state.versions = []; state.versionsOpen = false; state.diff = null; state.diffSnapshots = {}; state.diffRun++;
     state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.focusInstanceId = null; state.visitHistory = [];
     state.saveStatus = 'idle'; state.revision = 0; state.remoteDirty = false;
@@ -2004,6 +2015,8 @@
     var vp = document.getElementById('versionsPanel'); if (vp) vp.hidden = true;
     var dp = document.getElementById('diffPage'); if (dp) dp.hidden = true;
     var dm = document.getElementById('docsModal'); if (dm) dm.hidden = true;
+    var nm = document.getElementById('newDocModal'); if (nm) nm.hidden = true;
+    var sm = document.getElementById('shareModal'); if (sm) sm.hidden = true;
     updateDocChrome();
     try {
       var url = new URL(location.href); url.searchParams.set('doc', id); history.replaceState(null, '', url.toString());
@@ -2020,23 +2033,45 @@
     if (m) m.hidden = true;
     state.docsOpen = false;
   }
-  function openDocsModal(focusNew) {
+  function openDocsModal() {
     if (!state.user) return;
     state.docsOpen = true;
     var m = document.getElementById('docsModal');
     if (m) m.hidden = false;
     renderDocsList();
-    loadDocuments().then(function () {
-      renderDocsList();
-      return loadMembers();
-    }).then(function () {
-      if (!focusNew) return;
-      var inp = document.getElementById('newDocTitle');
-      if (inp) {
-        inp.focus();
-        if (inp.scrollIntoView) inp.scrollIntoView({ block: 'nearest' });
-      }
-    });
+    loadDocuments().then(function () { renderDocsList(); });
+  }
+  function closeNewDocModal() {
+    var m = document.getElementById('newDocModal');
+    if (m) m.hidden = true;
+  }
+  function openNewDocModal() {
+    if (!state.user) return;
+    closeDocsModal();
+    closeShareModal();
+    var m = document.getElementById('newDocModal');
+    if (m) m.hidden = false;
+    var input = document.getElementById('newDocTitle');
+    var status = document.getElementById('newDocStatus');
+    if (input) input.value = '';
+    if (status) { status.textContent = ''; status.className = 'newdoc-status'; }
+    if (input) setTimeout(function () { input.focus(); }, 0);
+  }
+  function closeShareModal() {
+    var m = document.getElementById('shareModal');
+    if (m) m.hidden = true;
+  }
+  function openShareModal() {
+    if (!state.user || !state.docId) return;
+    closeDocsModal();
+    closeNewDocModal();
+    var m = document.getElementById('shareModal');
+    if (m) m.hidden = false;
+    var st = document.getElementById('shareTitle');
+    if (st) st.textContent = state.docTitle || '';
+    var status = document.getElementById('inviteStatus');
+    if (status) status.textContent = '正在加载成员…';
+    loadMembers();
   }
   function loadDocuments() {
     return fetch('/api/documents', { cache: 'no-store' }).then(function (r) {
@@ -2052,7 +2087,7 @@
     if (!box) return;
     box.innerHTML = '';
     if (!state.documents.length) {
-      box.appendChild(diffEl('div', 'docs-empty', '还没有文档，创建一个吧。'));
+      box.appendChild(diffEl('div', 'docs-empty', '还没有文档，请使用「文件 → 新建」创建。'));
     }
     for (var i = 0; i < state.documents.length; i++) {
       (function (d) {
@@ -2063,8 +2098,6 @@
         box.appendChild(row);
       })(state.documents[i]);
     }
-    var share = document.getElementById('shareTitle');
-    if (share) share.textContent = state.docTitle || '';
   }
   function loadMembers() {
     if (!state.docId) return Promise.resolve();
@@ -2127,6 +2160,11 @@
   function createDocFromUI() {
     var input = document.getElementById('newDocTitle');
     var title = input ? input.value.trim() : '';
+    var button = document.getElementById('newDocCreate');
+    var status = document.getElementById('newDocStatus');
+    if (button && button.disabled) return;
+    if (button) { button.disabled = true; button.textContent = '创建中…'; }
+    if (status) { status.textContent = ''; status.className = 'newdoc-status'; }
     fetch('/api/documents', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title || '新文档' })
     }).then(function (r) {
@@ -2134,13 +2172,18 @@
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || '创建失败');
       if (input) input.value = '';
+      closeNewDocModal();
       return loadDocuments().then(function () {
         var doc = res.j.document;
         if (doc) openDocument(doc.id);
       });
     }).catch(function (e) {
-      var status = document.getElementById('inviteStatus');
-      if (status) status.textContent = '创建失败：' + (e && e.message ? e.message : '未知错误');
+      if (status) {
+        status.textContent = '创建失败：' + (e && e.message ? e.message : '未知错误');
+        status.className = 'newdoc-status error';
+      }
+    }).then(function () {
+      if (button) { button.disabled = false; button.textContent = '创建文档'; }
     });
   }
   function crdtKey() { return 'mymind.yjs.' + (state.docId || 'shared'); }
@@ -2439,10 +2482,17 @@
       b.addEventListener('click', function () { setAuthMode(b.getAttribute('data-auth')); });
     });
     document.getElementById('fileBtn').addEventListener('click', function () { openFileMenu(this); });
-    document.getElementById('navDocTitle').addEventListener('click', function () { openDocsModal(false); });
+    document.getElementById('navDocTitle').addEventListener('click', openDocsModal);
     document.getElementById('docsClose').addEventListener('click', closeDocsModal);
     document.getElementById('docsModal').addEventListener('mousedown', function (e) { if (e.target === this) closeDocsModal(); });
-    document.getElementById('createDoc').addEventListener('click', createDocFromUI);
+    document.getElementById('newDocCancel').addEventListener('click', closeNewDocModal);
+    document.getElementById('newDocCreate').addEventListener('click', createDocFromUI);
+    document.getElementById('newDocTitle').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); createDocFromUI(); }
+    });
+    document.getElementById('newDocModal').addEventListener('mousedown', function (e) { if (e.target === this) closeNewDocModal(); });
+    document.getElementById('shareClose').addEventListener('click', closeShareModal);
+    document.getElementById('shareModal').addEventListener('mousedown', function (e) { if (e.target === this) closeShareModal(); });
     document.getElementById('inviteBtn').addEventListener('click', inviteMember);
     document.getElementById('inviteEmail').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); inviteMember(); }

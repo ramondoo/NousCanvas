@@ -65,8 +65,6 @@
   .doc-row.current { background: #eff6ff; }
   .doc-row .d-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
   .doc-row .d-meta { color: var(--muted); font-size: 11px; white-space: nowrap; }
-  .docs-actions { display: flex; gap: 6px; margin-top: 10px; }
-  .docs-actions input { flex: 1 1 auto; min-width: 0; }
   .docs-share { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
   .docs-share-title { font-weight: 600; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
   .members-list { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 8px; }
@@ -81,6 +79,12 @@
   #inviteBox input { flex: 1 1 auto; min-width: 0; }
   #inviteStatus { min-height: 18px; color: var(--muted); font-size: 11px; margin-top: 4px; }
   .docs-empty { padding: 12px; color: var(--muted); text-align: center; font-size: 12px; }
+  .docs-hint { margin-top: 8px; color: var(--muted); font-size: 11px; }
+  .newdoc-panel { width: 440px; }
+  .newdoc-label { display: block; color: var(--muted); font-size: 12px; margin: 10px 0 4px; }
+  .newdoc-status { min-height: 18px; color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .newdoc-status.error { color: #b91c1c; }
+  .modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .grp { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
   #topbar button { flex: 0 0 auto; white-space: nowrap; }
   .lbl { color: var(--muted); }
@@ -439,9 +443,26 @@
         <button id="docsClose" title="关闭">×</button>
       </div>
       <div id="docsList" class="docs-list"></div>
-      <div class="docs-actions">
-        <input id="newDocTitle" class="modal-input" placeholder="新文档标题" maxlength="120" />
-        <button id="createDoc">新建文档</button>
+      <div class="docs-hint">点击文档打开；新建文档请使用「文件 → 新建」。</div>
+    </div>
+  </div>
+  <div id="newDocModal" class="modal" hidden>
+    <div class="modal-panel newdoc-panel">
+      <div class="modal-title">新建文档</div>
+      <label class="newdoc-label" for="newDocTitle">文档标题</label>
+      <input id="newDocTitle" class="modal-input" placeholder="例如：产品规划" maxlength="120" />
+      <div class="modal-actions">
+        <button id="newDocCancel">取消</button>
+        <button id="newDocCreate" class="primary">创建文档</button>
+      </div>
+      <div id="newDocStatus" class="newdoc-status"></div>
+    </div>
+  </div>
+  <div id="shareModal" class="modal" hidden>
+    <div class="modal-panel docs-panel">
+      <div class="docs-head">
+        <div class="modal-title">分享当前文档</div>
+        <button id="shareClose" title="关闭">×</button>
       </div>
       <div class="docs-share">
         <div class="docs-share-title">当前文档：<span id="shareTitle"></span></div>
@@ -458,6 +479,6 @@
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v9"></script>
+<script src="./app.js?v=p4v11"></script>
 </body>
 </html>
