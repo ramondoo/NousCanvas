@@ -14,6 +14,8 @@ import nodemailer from 'nodemailer';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..', '..');
+// Load local server config from server/.env. Keep this file out of git.
+try { process.loadEnvFile(path.join(__dirname, '..', '.env')); } catch {}
 const webDir = path.join(rootDir, 'spike');
 const dataDir = process.env.MYMIND_DATA_DIR ? path.resolve(process.env.MYMIND_DATA_DIR) : path.join(rootDir, 'server', 'data');
 fs.mkdirSync(dataDir, { recursive: true });
@@ -388,9 +390,8 @@ function deleteDocumentData(docId) {
 
 // ---- optional AI provider + local fallback ----
 const AI_DISABLED = process.env.AI_DISABLED === '1' || process.env.MYMIND_AI_DISABLED === '1';
-const DEFAULT_DEEPSEEK_KEY = 'sk-REDACTED';
 const aiBaseUrl = (process.env.AI_BASE_URL || process.env.OPENAI_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
-const aiApiKey = AI_DISABLED ? '' : (process.env.AI_API_KEY || process.env.DEEPSEEK_API_KEY || DEFAULT_DEEPSEEK_KEY);
+const aiApiKey = AI_DISABLED ? '' : (process.env.AI_API_KEY || process.env.DEEPSEEK_API_KEY || '');
 const aiModel = process.env.AI_MODEL || 'deepseek-flash';
 const aiTlsInsecure = process.env.AI_TLS_INSECURE === '1' || process.env.AI_TLS_INSECURE === 'true' ||
   (process.env.NODE_ENV !== 'production' && process.env.AI_TLS_INSECURE !== '0');
