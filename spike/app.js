@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'm1s10';
+  var APP_VERSION = 'm1s11';
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {
@@ -351,8 +351,11 @@
   });
   document.addEventListener('keydown', function (e) {
     if (e.isComposing || e.keyCode === 229) return;
-    var tag = (document.activeElement && document.activeElement.tagName) || '';
-    if (e.code === 'Space' && !state.editingInput && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'BUTTON') {
+    if (!document.getElementById('postPage').hidden) return; // don't hijack keys inside post editor
+    var ae = document.activeElement;
+    var tag = (ae && ae.tagName) || '';
+    var editable = !!(ae && (ae.isContentEditable || (ae.closest && ae.closest('.post-editor'))));
+    if (e.code === 'Space' && !state.editingInput && !editable && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'BUTTON') {
       state.spaceDown = true; e.preventDefault();
     }
   });
@@ -960,8 +963,10 @@
     var host = document.getElementById('postEditor');
     host.innerHTML = '';
     try {
-      window.MyMilkdown.mount(host, markdown, onPostChange).then(function (inst) { state.postEditor = inst; })
-        .catch(function () { showPostFallback(markdown); });
+      window.MyMilkdown.mount(host, markdown, onPostChange).then(function (inst) {
+        state.postEditor = inst;
+        setTimeout(function () { var pm = document.querySelector('#postEditor .ProseMirror'); if (pm) pm.focus(); }, 60);
+      }).catch(function () { showPostFallback(markdown); });
     } catch (e) { showPostFallback(markdown); }
   }
   function showPostFallback(markdown) {
