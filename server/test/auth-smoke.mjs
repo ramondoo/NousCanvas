@@ -76,6 +76,7 @@ try {
     }
   };
   const aiSummary = await req('a', '/api/ai/summary', { method: 'POST', body: JSON.stringify({ title: '测试文档', content: sampleDoc }) });
+  const aiReport = await req('a', '/api/ai/report', { method: 'POST', body: JSON.stringify({ title: '测试文档', content: sampleDoc, instruction: '生成报告' }) });
   const aiMindmap = await req('a', '/api/ai/mindmap', { method: 'POST', body: JSON.stringify({ text: '产品规划\n- 用户\n  - 登录\n- 功能' }) });
   const aiUnauth = await req('x', '/api/ai/summary', { method: 'POST', body: JSON.stringify({ title: 'x', content: sampleDoc }) });
   const created = await req('a', '/api/documents', { method: 'POST', body: JSON.stringify({ title: 'A second' }) });
@@ -129,6 +130,8 @@ try {
     feedbackUnauth: feedbackUnauth.status,
     aiSummary: aiSummary.status,
     aiSummaryHasText: !!(aiSummary.body && aiSummary.body.summary),
+    aiReport: aiReport.status,
+    aiReportHasMarkdown: !!(aiReport.body && /^#/m.test(aiReport.body.report || '')),
     aiMindmap: aiMindmap.status,
     aiMindmapNodes: aiMindmap.body && aiMindmap.body.content ? Object.keys(aiMindmap.body.content.nodes || {}).length : -1,
     aiUnauth: aiUnauth.status,
@@ -153,6 +156,7 @@ try {
     unverifiedLogin === 403 && created.status === 200 &&
     feedback.status === 200 && feedbackUnauth.status === 401 &&
     aiSummary.status === 200 && out.aiSummaryHasText && aiMindmap.status === 200 && out.aiMindmapNodes >= 3 && aiUnauth.status === 401 &&
+    aiReport.status === 200 && out.aiReportHasMarkdown &&
     inviteB.body.status === 'invited' && rb.login.status === 200 && bDocs.body.documents.length === 1 && bContent.status === 200 &&
     cDenied.status === 403 && cInviteByB.status === 403 && inviteC.body.status === 'added' && cAllowed.status === 200 &&
     up.status === 200 && imgB.status === 200 && imgC.status === 200 && imgNoAuth.status === 401 &&

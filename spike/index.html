@@ -227,6 +227,29 @@
   .versions-item .v-meta { color: var(--muted); font-size: 11px; margin-top: 3px; }
   .versions-item .v-actions { display: flex; gap: 6px; margin-top: 6px; }
   .versions-item .v-actions button { padding: 2px 8px; font-size: 12px; }
+  .ai-side { position: fixed; right: 12px; top: 96px; bottom: 120px; z-index: 36; width: 390px;
+    display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line);
+    border-radius: 12px; box-shadow: 0 8px 24px rgba(15,23,42,.14); }
+  .ai-side[hidden] { display: none; }
+  .ai-side-head { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+  .ai-side-title { flex: 1 1 auto; font-weight: 600; font-size: 13px; }
+  .ai-side-head button { padding: 1px 8px; font-size: 15px; line-height: 1.2; }
+  .ai-side-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .ai-side-hint { color: var(--muted); font-size: 11px; line-height: 1.55; }
+  .ai-side-input { width: 100%; min-height: 100px; resize: vertical; box-sizing: border-box; border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; font: inherit; line-height: 1.55; outline: none; }
+  .ai-side-input:focus { border-color: var(--accent); }
+  .ai-side-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ai-side-actions button { flex: 1 1 auto; }
+  .ai-side-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .ai-side-status { min-height: 18px; color: var(--muted); font-size: 11px; }
+  .ai-side-status.error { color: #b91c1c; }
+  .ai-side-output-head { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; font-weight: 600; margin-top: 2px; }
+  .ai-side-output-head span { flex: 1 1 auto; }
+  .ai-side-output-head button { padding: 1px 7px; font-size: 11px; }
+  .ai-side-output { flex: 1 1 auto; min-height: 80px; max-height: 32vh; overflow: auto; margin: 0; padding: 9px 10px;
+    background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap;
+    font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); }
   #previewBanner { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 85;
     display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 24px);
     background: #7c3aed; color: #fff; padding: 7px 12px; border-radius: 999px; font-size: 13px;
@@ -315,7 +338,7 @@
 <header id="topbar">
     <button id="fileBtn" title="文件：新建、我的文档、分享当前文档">文件</button>
     <button id="editBtn" title="编辑菜单：⌘F 搜索 / Shift+Tab 加引用 / Tab 加子节点 / Enter 加同级 / F2 重命名 / Delete 删除">编辑</button>
-    <button id="aiBtn" title="AI：总结当前文档、文字生成思维图">AI</button>
+    <button id="aiBtn" title="AI：生成报告 / 修改当前文档">AI</button>
     <button id="historyBtn" title="历史：保存版本 / 查看版本历史">历史</button>
     <button id="displayBtn" title="显示：布局、层级、适配视图">显示</button>
     <button id="helpBtn" title="帮助：演示 / 样例、反馈问题">帮助</button>
@@ -331,6 +354,26 @@
   <canvas id="c"></canvas>
 </div>
   <div id="ctxmenu" class="ctxmenu" hidden></div>
+  <div id="aiPanel" class="ai-side" hidden>
+    <div class="ai-side-head">
+      <span class="ai-side-title">AI 助手</span>
+      <button id="aiPanelClose" title="关闭">×</button>
+    </div>
+    <div class="ai-side-body">
+      <div class="ai-side-hint">输入总结重点或修改要求。生成报告不会改动文档；修改会直接应用到当前思维图，可用撤销恢复。</div>
+      <textarea id="aiPanelInput" class="ai-side-input" maxlength="12000" placeholder="例如：总结当前文档并生成报告；或把功能节点整理成三组并补充帖子…"></textarea>
+      <div class="ai-side-actions">
+        <button id="aiPanelReport">生成报告</button>
+        <button id="aiPanelApply" class="primary">修改当前文档</button>
+      </div>
+      <div id="aiPanelStatus" class="ai-side-status">快捷键：⌘Enter 修改当前文档</div>
+      <div class="ai-side-output-head">
+        <span>Markdown 报告</span>
+        <button id="aiPanelCopy" disabled>复制</button>
+      </div>
+      <pre id="aiPanelOutput" class="ai-side-output">生成的 Markdown 报告会显示在这里。</pre>
+    </div>
+  </div>
   <div id="versionsPanel" class="versions" hidden>
     <div class="versions-head">
       <span class="versions-title">版本历史</span>
@@ -529,6 +572,6 @@
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v27"></script>
+<script src="./app.js?v=p4v28"></script>
 </body>
 </html>

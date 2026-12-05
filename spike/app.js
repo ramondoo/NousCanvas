@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v27';
+  var APP_VERSION = 'p4v28';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -40,7 +40,7 @@
     ws: null, wsStatus: 'offline', connId: null, remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceNodeId: null,
     postNodeId: null, postEditor: null, postBefore: null, postDirty: false, milkdownPromise: null,
     readOnly: false, previewVersion: null, previewStale: false,
-    versions: [], versionsOpen: false, versionsBusy: false,
+    versions: [], versionsOpen: false, versionsBusy: false, aiOpen: false,
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
     crdtActive: false, ydoc: null, yUndo: null, yAckSeq: 0, yLastSent: 0, yWaiters: {},
     user: null, docId: null, docTitle: '', role: null, documents: [], docsOpen: false, deletingDoc: null, wsReconnectTimer: null, members: [], invites: [], authMode: 'login', authBusy: false, lastAuthEmail: '',
@@ -585,6 +585,7 @@
       if (e.key === 'Escape') { e.preventDefault(); closeAIMindmap(); }
       return;
     }
+    if (state.aiOpen && e.key === 'Escape') { e.preventDefault(); closeAIPanel(); return; }
     if (!document.getElementById('newDocModal').hidden) {
       if (e.key === 'Escape') { e.preventDefault(); closeNewDocModal(); }
       return;
@@ -1169,6 +1170,7 @@
   }
   function openVersionsPanel() {
     if (!state.doc) return;
+    closeAIPanel();
     state.versionsOpen = true;
     var p = document.getElementById('versionsPanel');
     if (p) p.hidden = false;
@@ -1703,7 +1705,7 @@
   // toolbar wiring
   document.getElementById('displayBtn').addEventListener('click', function () { openDisplayMenu(this); });
   document.getElementById('editBtn').addEventListener('click', function () { openEditMenu(this); });
-  document.getElementById('aiBtn').addEventListener('click', function () { openAIMenu(this); });
+  document.getElementById('aiBtn').addEventListener('click', openAIPanel);
   document.getElementById('helpBtn').addEventListener('click', function () { openHelpMenu(this); });
   document.getElementById('historyBtn').addEventListener('click', function () {
     if (state.versionsOpen) closeVersionsPanel(); else openVersionsPanel();
@@ -1751,6 +1753,22 @@
   document.getElementById('aiMindmapCancel').addEventListener('click', closeAIMindmap);
   document.getElementById('aiMindmapGenerate').addEventListener('click', submitAIMindmap);
   document.getElementById('aiMindmapModal').addEventListener('mousedown', function (e) { if (e.target === this) closeAIMindmap(); });
+  document.getElementById('aiPanelClose').addEventListener('click', closeAIPanel);
+  document.getElementById('aiPanelReport').addEventListener('click', runAIReport);
+  document.getElementById('aiPanelApply').addEventListener('click', applyAIPanelEdit);
+  document.getElementById('aiPanelCopy').addEventListener('click', function () {
+    copyText(document.getElementById('aiPanelOutput').textContent);
+  });
+  var aiPanelInput = document.getElementById('aiPanelInput');
+  aiPanelInput.addEventListener('compositionstart', function () { aiPanelInput._composing = true; });
+  aiPanelInput.addEventListener('compositionend', function () {
+    setTimeout(function () { aiPanelInput._composing = false; }, 0);
+  });
+  aiPanelInput.addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229 || aiPanelInput._composing) return;
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); applyAIPanelEdit(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeAIPanel(); }
+  });
   var aiMindmapText = document.getElementById('aiMindmapText');
   aiMindmapText.addEventListener('compositionstart', function () { aiMindmapText._composing = true; });
   aiMindmapText.addEventListener('compositionend', function () {
@@ -2056,6 +2074,7 @@
   }
   function clearActiveDocument() {
     clearReconnectTimer();
+    closeAIPanel();
     if (state.ws) {
       var old = state.ws;
       state.ws = null;
@@ -2129,6 +2148,7 @@
   function openDocument(id) {
     if (!id) return;
     clearReconnectTimer();
+    closeAIPanel();
     if (state.ws) {
       var old = state.ws;
       state.ws = null;
@@ -2389,6 +2409,109 @@
       }
     }).then(function () {
       if (button) { button.disabled = false; button.textContent = '创建文档'; }
+    });
+  }
+  function updateAIPanelButtons() {
+    var report = document.getElementById('aiPanelReport');
+    var apply = document.getElementById('aiPanelApply');
+    if (report) report.disabled = !state.doc;
+    if (apply) apply.disabled = !state.doc || state.readOnly;
+  }
+  function openAIPanel() {
+    if (!state.user) return;
+    if (state.aiOpen) { closeAIPanel(); return; }
+    closeVersionsPanel();
+    state.aiOpen = true;
+    var p = document.getElementById('aiPanel');
+    if (p) p.hidden = false;
+    updateAIPanelButtons();
+    var status = document.getElementById('aiPanelStatus');
+    if (status && !status.textContent) status.textContent = '快捷键：⌘Enter 修改当前文档';
+    var input = document.getElementById('aiPanelInput');
+    if (input) setTimeout(function () { input.focus(); }, 0);
+  }
+  function closeAIPanel() {
+    state.aiOpen = false;
+    var p = document.getElementById('aiPanel');
+    if (p) {
+      p.hidden = true;
+      if (p.contains(document.activeElement)) document.activeElement.blur();
+    }
+  }
+  function aiPanelSetStatus(text, isError) {
+    var status = document.getElementById('aiPanelStatus');
+    if (!status) return;
+    status.textContent = text || '';
+    status.className = 'ai-side-status' + (isError ? ' error' : '');
+  }
+  function runAIReport() {
+    if (!state.doc) return;
+    var input = document.getElementById('aiPanelInput');
+    var output = document.getElementById('aiPanelOutput');
+    var copy = document.getElementById('aiPanelCopy');
+    var reportBtn = document.getElementById('aiPanelReport');
+    var applyBtn = document.getElementById('aiPanelApply');
+    var instruction = input ? input.value.trim() : '';
+    if (output) output.textContent = '正在生成 Markdown 报告…';
+    if (copy) copy.disabled = true;
+    if (reportBtn) reportBtn.disabled = true;
+    if (applyBtn) applyBtn.disabled = true;
+    aiPanelSetStatus('AI 正在整理报告…');
+    fetch('/api/ai/report', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: state.docTitle || '', content: state.doc, instruction: instruction })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || '生成报告失败');
+      var report = res.j && res.j.report ? String(res.j.report) : '';
+      if (!report) throw new Error('报告为空');
+      if (output) output.textContent = report;
+      if (copy) copy.disabled = false;
+      aiPanelSetStatus(res.j.source === 'ai' ? 'AI 已生成 Markdown 报告' : '已生成本地 Markdown 报告');
+    }).catch(function (e) {
+      if (output) output.textContent = '生成报告失败：' + (e && e.message ? e.message : '未知错误');
+      aiPanelSetStatus('生成报告失败', true);
+    }).then(function () { updateAIPanelButtons(); });
+  }
+  function applyAIPanelEdit() {
+    if (!state.doc || state.readOnly) return;
+    var input = document.getElementById('aiPanelInput');
+    var instruction = input ? input.value.trim() : '';
+    if (instruction.length < 2) {
+      aiPanelSetStatus('请先输入修改要求', true);
+      if (input) input.focus();
+      return;
+    }
+    var reportBtn = document.getElementById('aiPanelReport');
+    var applyBtn = document.getElementById('aiPanelApply');
+    if (applyBtn && applyBtn.disabled) return;
+    if (reportBtn) reportBtn.disabled = true;
+    if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = '修改中…'; }
+    aiPanelSetStatus('AI 正在修改当前思维图…');
+    var before = MM.cloneDoc(state.doc);
+    fetch('/api/ai/edit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: state.doc, instruction: instruction, title: state.docTitle || '' })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || 'AI 修改失败');
+      var next = normalizeDoc(res.j && res.j.content);
+      if (!next) throw new Error('AI 返回的思维图无效');
+      state.doc = next;
+      var root = next.nodes[next.rootId];
+      state.docTitle = root ? String(root.text || '').trim() : state.docTitle;
+      state.focusInstanceId = null;
+      state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.visitHistory = [];
+      commitMutation(before);
+      recompute(); centerOnRoot(0.85); updateDocChrome();
+      aiPanelSetStatus('修改已应用，可用撤销恢复');
+    }).catch(function (e) {
+      aiPanelSetStatus('修改失败：' + (e && e.message ? e.message : '未知错误'), true);
+    }).then(function () {
+      if (applyBtn) applyBtn.textContent = '修改当前文档';
+      updateAIPanelButtons();
     });
   }
   function openAISummary() {

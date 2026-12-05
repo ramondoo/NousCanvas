@@ -501,6 +501,42 @@ function localDocSummary(content, title) {
   return lines.join('\n');
 }
 
+function localDocReport(content, title, instruction) {
+  const nodes = content.nodes;
+  const root = nodes[content.rootId];
+  const rootText = String((root && root.text) || title || '当前文档').trim() || '当前文档';
+  let count = 0, posts = 0, maxDepth = 0;
+  const seen = new Set();
+  function walk(id, depth) {
+    if (!id || seen.has(id) || depth > 20) return;
+    const n = nodes[id];
+    if (!n) return;
+    seen.add(id); count++; maxDepth = Math.max(maxDepth, depth);
+    if (String(n.post || '').trim()) posts++;
+    for (const childId of (n.children || [])) walk(childId, depth + 1);
+  }
+  walk(content.rootId, 0);
+  const branches = ((root && root.children) || []).map((id) => nodes[id]).filter(Boolean);
+  const lines = ['# ' + rootText, '', '> 共 ' + count + ' 个节点、' + posts + ' 条帖子，最大层级 ' + (maxDepth + 1) + ' 层。'];
+  if (instruction) lines.push('', '## 本次关注', '', String(instruction).slice(0, 1000));
+  lines.push('', '## 概览', '');
+  lines.push(branches.length ? '文档以「' + rootText + '」为中心，展开为 ' + branches.length + ' 个主要分支。' : '当前只有中心主题，尚未展开分支。');
+  lines.push('', '## 主要分支', '');
+  if (!branches.length) lines.push('- 暂无');
+  branches.slice(0, 12).forEach((n) => {
+    const kids = (n.children || []).length;
+    lines.push('- **' + (n.text || '未命名') + '**' + (kids ? '（' + kids + ' 个子节点）' : ''));
+  });
+  if (branches.length > 12) lines.push('- …还有 ' + (branches.length - 12) + ' 个分支');
+  const withPosts = Object.values(nodes).filter((n) => n && String(n.post || '').trim()).slice(0, 6);
+  lines.push('', '## 帖子内容', '');
+  if (!withPosts.length) lines.push('- 暂无帖子内容');
+  withPosts.forEach((n) => lines.push('- **' + (n.text || '节点') + '**：' + String(n.post || '').trim().replace(/\s+/g, ' ').slice(0, 160)));
+  lines.push('', '## 建议', '');
+  lines.push(branches.length ? '- 可继续补充各分支的帖子内容，沉淀细节。' : '- 建议先补充中心主题下的主要分支。');
+  return lines.join('\n');
+}
+
 function outlineForAI(content) {
   const nodes = content.nodes;
   const lines = [];
@@ -1052,6 +1088,26 @@ app.post('/api/ai/summary', async (req, reply) => {
   );
   const summary = (ai && ai.trim()) ? ai.trim() : localDocSummary(content, title);
   return { summary, source: ai && ai.trim() ? 'ai' : 'local' };
+});
+
+app.post('/api/ai/report', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = req.body || {};
+  const content = body.content;
+  if (!validDocContent(content)) return reply.code(400).send({ error: 'invalid document' });
+  const title = String(body.title || '').slice(0, 120);
+  const instruction = String(body.instruction || '').trim().slice(0, 4000);
+  const outline = outlineForAI(content);
+  const ai = await askAI(
+    '你是 MyMind 的中文思维导图报告助手。根据文档大纲和用户关注点，输出一份结构清晰的 Markdown 报告。' +
+    '使用标题、列表、引用等 Markdown；只基于文档内容，不编造；不要输出代码块包裹整份报告。',
+    '标题：' + (title || '未命名') + '\n用户关注点：' + (instruction || '无，按默认结构总结') +
+      '\n\n文档大纲：\n' + outline,
+    1600
+  );
+  const report = (ai && ai.trim()) ? ai.trim() : localDocReport(content, title, instruction);
+  return { report, source: ai && ai.trim() ? 'ai' : 'local' };
 });
 
 app.post('/api/ai/mindmap', async (req, reply) => {
