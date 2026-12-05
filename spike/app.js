@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v7';
+  var APP_VERSION = 'p4v9';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -1307,6 +1307,14 @@
     state.visitHistory = [];
     recompute(); centerOnRoot(0.85); if (state.crdtActive) crdtSyncLocal(); else scheduleSave(true);
   }
+  function openFileMenu(btn) {
+    var items = [
+      { label: '新建', action: function () { openDocsModal(true); } },
+      { label: '我的文档', action: function () { openDocsModal(false); } }
+    ];
+    var r = btn.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 4, items);
+  }
   function openEditMenu(btn) {
     if (state.readOnly || !state.doc) return;
     var hasSel = !!state.selectedNodeId;
@@ -1803,8 +1811,12 @@
     state.clientName = '访客-' + (state.clientId.length > 8 ? state.clientId.slice(-4) : state.clientId);
   }
   function updateDocChrome() {
-    var b = document.getElementById('docBtn');
-    if (b) b.textContent = state.docTitle || '文档';
+    var b = document.getElementById('fileBtn');
+    if (b) b.title = state.docTitle ? ('文件 · ' + state.docTitle) : '文件';
+    var nd = document.getElementById('navDocTitle');
+    if (nd) nd.textContent = state.docTitle || '';
+    var ns = document.getElementById('navDocSep');
+    if (ns) ns.hidden = !state.docTitle;
     var u = document.getElementById('userName');
     if (u) u.textContent = state.user ? state.user.username : '';
     var st = document.getElementById('shareTitle');
@@ -1962,7 +1974,20 @@
   }
   function openDocument(id) {
     if (!id) return;
-    if (state.ws) { var old = state.ws; state.ws = null; try { old.onclose = null; old.close(); } catch (e) {} }
+    if (state.ws) {
+      var old = state.ws;
+      state.ws = null;
+      old.onopen = null; old.onmessage = null; old.onclose = null; old.onerror = null;
+      try { old.close(); } catch (e) {}
+    }
+    // Flush and detach the previous document's CRDT before changing docId.
+    // Otherwise late updates from the old Y.Doc can be projected/saved into the
+    // newly selected document and leak old content into it.
+    if (state.ydoc) {
+      try { persistYLocal(state.ydoc); } catch (e) {}
+      try { state.ydoc.destroy(); } catch (e) {}
+    }
+    if (state.yUndo) { try { state.yUndo.destroy(); } catch (e) {} }
     state.docId = id;
     var info = null;
     for (var i = 0; i < state.documents.length; i++) if (state.documents[i].id === id) info = state.documents[i];
@@ -1995,13 +2020,23 @@
     if (m) m.hidden = true;
     state.docsOpen = false;
   }
-  function openDocsModal() {
+  function openDocsModal(focusNew) {
     if (!state.user) return;
     state.docsOpen = true;
     var m = document.getElementById('docsModal');
     if (m) m.hidden = false;
     renderDocsList();
-    loadDocuments().then(function () { renderDocsList(); return loadMembers(); });
+    loadDocuments().then(function () {
+      renderDocsList();
+      return loadMembers();
+    }).then(function () {
+      if (!focusNew) return;
+      var inp = document.getElementById('newDocTitle');
+      if (inp) {
+        inp.focus();
+        if (inp.scrollIntoView) inp.scrollIntoView({ block: 'nearest' });
+      }
+    });
   }
   function loadDocuments() {
     return fetch('/api/documents', { cache: 'no-store' }).then(function (r) {
@@ -2116,8 +2151,9 @@
     if (!hasCRDT()) return false;
     var Y = window.MyCRDT.Y;
     var ydoc = new Y.Doc();
+    var key = crdtKey();
     var saved = null;
-    try { saved = localStorage.getItem(crdtKey()); } catch (e) {}
+    try { saved = localStorage.getItem(key); } catch (e) {}
     if (saved) { try { Y.applyUpdate(ydoc, yFromB64(saved), 'init'); } catch (e) {} }
     var projected = window.MyCRDT.project(ydoc);
     if (!projected || !projected.rootId || !projected.nodes[projected.rootId]) {
@@ -2130,21 +2166,22 @@
     state.yAckSeq = 0; state.yLastSent = 0; state.yWaiters = {};
     try { state.yUndo = new Y.UndoManager([ydoc.getMap('meta'), ydoc.getMap('nodes')], { trackedOrigins: new Set(['local']) }); }
     catch (e) { state.yUndo = null; }
-    ydoc.on('update', onYDocUpdate);
+    ydoc.on('update', function (update, origin) { onYDocUpdate(update, origin, ydoc); });
     projected = window.MyCRDT.project(ydoc);
     if (projected && projected.rootId && projected.nodes[projected.rootId]) state.doc = normalizeDoc(projected);
     return true;
   }
-  function persistYLocal() {
-    if (!state.ydoc || !hasCRDT()) return;
+  function persistYLocal(ydoc) {
+    var active = ydoc || state.ydoc;
+    if (!active || active !== state.ydoc || !hasCRDT()) return;
     try {
-      localStorage.setItem(crdtKey(), yB64(window.MyCRDT.Y.encodeStateAsUpdate(state.ydoc)));
+      localStorage.setItem(crdtKey(), yB64(window.MyCRDT.Y.encodeStateAsUpdate(active)));
     } catch (e) {}
   }
-  function onYDocUpdate(update, origin) {
-    if (!state.crdtActive || !state.ydoc) return;
-    persistYLocal();
-    var projected = window.MyCRDT.project(state.ydoc);
+  function onYDocUpdate(update, origin, ydoc) {
+    if (!state.crdtActive || !state.ydoc || state.ydoc !== ydoc) return;
+    persistYLocal(ydoc);
+    var projected = window.MyCRDT.project(ydoc);
     var doc = (projected && projected.rootId && projected.nodes[projected.rootId]) ? normalizeDoc(projected) : null;
     if (origin === 'remote') {
       if (state.readOnly) { state.previewStale = true; renderPreviewBanner(); return; }
@@ -2185,7 +2222,13 @@
     var seq = ++state.yAckSeq;
     state.yLastSent = seq;
     try {
-      state.ws.send(JSON.stringify({ type: 'yjs-sync', update: yB64(window.MyCRDT.Y.encodeStateAsUpdate(state.ydoc)), seq: seq }));
+      var projected = window.MyCRDT.project(state.ydoc);
+      var hasDoc = !!(projected && projected.rootId && projected.nodes[projected.rootId]);
+      // An empty Y.Doc still encodes to a 2-byte update. Send an actually empty
+      // payload so the server can distinguish "no local CRDT state" and hydrate
+      // the document from SQLite.
+      var update = hasDoc ? yB64(window.MyCRDT.Y.encodeStateAsUpdate(state.ydoc)) : '';
+      state.ws.send(JSON.stringify({ type: 'yjs-sync', update: update, seq: seq }));
       state.saveStatus = 'saving'; updateHUD();
       return seq;
     } catch (e) { return null; }
@@ -2395,8 +2438,8 @@
     document.querySelectorAll('[data-auth]').forEach(function (b) {
       b.addEventListener('click', function () { setAuthMode(b.getAttribute('data-auth')); });
     });
-    document.getElementById('docBtn').addEventListener('click', openDocsModal);
-    document.getElementById('docsBtn').addEventListener('click', openDocsModal);
+    document.getElementById('fileBtn').addEventListener('click', function () { openFileMenu(this); });
+    document.getElementById('navDocTitle').addEventListener('click', function () { openDocsModal(false); });
     document.getElementById('docsClose').addEventListener('click', closeDocsModal);
     document.getElementById('docsModal').addEventListener('mousedown', function (e) { if (e.target === this) closeDocsModal(); });
     document.getElementById('createDoc').addEventListener('click', createDocFromUI);

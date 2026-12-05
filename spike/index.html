@@ -11,8 +11,15 @@
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
     font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; }
   #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
-  #topbar { height: 34px; display: flex; align-items: center; gap: 12px; padding: 0 12px;
+  #topbar { min-height: 38px; display: flex; align-items: center; gap: 10px; padding: 4px 12px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto;
+    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
+  #navbar { min-height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
     background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+  .nav-doc-title { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-weight: 600; color: var(--ink); cursor: pointer; }
+  .nav-doc-title:hover { color: var(--accent); }
+  .nav-sep { color: var(--muted); }
   #crumb { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; min-width: 0; }
   #crumb .seg { color: var(--accent); cursor: pointer; padding: 2px 4px; border-radius: 4px; }
   #crumb .seg:hover { background: #eff6ff; }
@@ -20,8 +27,7 @@
   #crumb .cur { color: var(--ink); font-weight: 600; cursor: default; }
   #crumb .empty { color: var(--muted); }
   #hud { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 1 auto; min-width: 0; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
-  .doc-btn { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; flex: 0 1 auto; min-width: 0; }
-  #userBox { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; flex: 0 0 auto; }
+  #userBox { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; flex: 0 0 auto; margin-left: auto; }
   @media (max-width: 900px) { #hud { display: none; } }
   #userBox .uname { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #userBox button { padding: 2px 8px; font-size: 12px; }
@@ -75,9 +81,8 @@
   #inviteBox input { flex: 1 1 auto; min-width: 0; }
   #inviteStatus { min-height: 18px; color: var(--muted); font-size: 11px; margin-top: 4px; }
   .docs-empty { padding: 12px; color: var(--muted); text-align: center; font-size: 12px; }
-  #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 8px 12px;
-    background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
-  .grp { display: flex; align-items: center; gap: 6px; }
+  .grp { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+  #topbar button { flex: 0 0 auto; white-space: nowrap; }
   .lbl { color: var(--muted); }
   button, select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line);
     border-radius: 6px; padding: 4px 10px; cursor: pointer; }
@@ -288,16 +293,7 @@
 <body>
 <div id="app">
   <header id="topbar">
-    <button id="docBtn" class="doc-btn" title="切换/管理文档">我的思维导图</button>
-    <div id="crumb" class="crumb"></div>
-    <div id="userBox">
-      <span id="userName" class="uname"></span>
-      <button id="docsBtn">文档</button>
-      <button id="logoutBtn">退出</button>
-    </div>
-    <div id="hud" class="hud">准备中…</div>
-  </header>
-  <div id="toolbar">
+    <button id="fileBtn">文件</button>
     <div class="grp">
       <button id="displayBtn">显示</button>
       <button id="editBtn">编辑</button>
@@ -308,6 +304,16 @@
       <button id="versionsBtn">版本</button>
       <button id="refBtn">加引用节点</button>
     </div>
+    <div id="userBox">
+      <span id="userName" class="uname"></span>
+      <button id="logoutBtn">退出</button>
+    </div>
+  </header>
+  <div id="navbar">
+    <span id="navDocTitle" class="nav-doc-title" title="我的文档"></span>
+    <span id="navDocSep" class="nav-sep">›</span>
+    <div id="crumb" class="crumb"></div>
+    <div id="hud" class="hud">准备中…</div>
   </div>
   <canvas id="c"></canvas>
 </div>
@@ -452,6 +458,6 @@
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v7"></script>
+<script src="./app.js?v=p4v9"></script>
 </body>
 </html>

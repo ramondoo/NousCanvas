@@ -330,13 +330,28 @@ function ensureYDoc(docId) {
   return y;
 }
 function b64(update) { return Buffer.from(update).toString('base64'); }
+function updateHasYState(update) {
+  if (!update || !update.length) return false;
+  try {
+    const decoded = Y.decodeUpdate(update);
+    if (decoded.structs && decoded.structs.length) return true;
+    return !!(decoded.ds && decoded.ds.clients && decoded.ds.clients.size);
+  } catch {
+    return update.length > 0;
+  }
+}
 function persistYDoc(docId) {
   const timer = ydocTimers.get(docId);
   if (timer) { clearTimeout(timer); ydocTimers.delete(docId); }
   const content = projectYDoc(ensureYDoc(docId));
   const now = Date.now();
   const prev = db.prepare('SELECT revision FROM documents WHERE id = ?').get(docId);
-  if (!prev) return { revision: 0, updatedAt: now, content };
+  // Never overwrite a valid document with an empty projection. This can happen
+  // if a client sends a content-less Y.Doc before the server has hydrated the
+  // document from SQLite.
+  if (!prev || !content.rootId || !content.nodes[content.rootId]) {
+    return { revision: prev ? prev.revision : 0, updatedAt: now, content };
+  }
   const revision = (prev.revision || 0) + 1;
   db.prepare('UPDATE documents SET schema_version = 1, content = ?, revision = ?, updated_at = ? WHERE id = ?')
     .run(JSON.stringify(content), revision, now, docId);
@@ -492,9 +507,11 @@ wss.on('connection', (socket, req) => {
       try { update = Buffer.from(String(msg.update || ''), 'base64'); } catch { return; }
       try {
         // First sync with no local CRDT state: hydrate the server from SQLite.
-        if (!ydocs.has(currentDoc) && update.length === 0) {
+        // Note: an empty Y.Doc encodes to a non-empty 2-byte update, so inspect
+        // the decoded update rather than only checking update.length.
+        if (!ydocs.has(currentDoc) && !updateHasYState(update)) {
           const row = readDocument(currentDoc);
-          if (row.content) ydocs.set(currentDoc, createYDoc(Y, row.content));
+          if (row.content && row.content.rootId) ydocs.set(currentDoc, createYDoc(Y, row.content));
         }
         if (update.length) applyClientYUpdate(currentDoc, update, connId);
         const y = ensureYDoc(currentDoc);

@@ -64,6 +64,22 @@ cookie = loginCookie ? loginCookie.split(';')[0] : '';
 const loginBody = await login.json();
 docId = loginBody.documents[0].id;
 
+// Regression: an empty Y.Doc encodes as a 2-byte update. The server must still
+// recognize it as content-less and hydrate the starter document from SQLite,
+// rather than persisting an empty document.
+const starterProbe = await connect('crdt-starter');
+const yProbe = new Y.Doc();
+send(starterProbe.ws, { type: 'yjs-sync', update: fullUpdate(yProbe), seq: 1 });
+await waitMsg(starterProbe.messages, (m) => m.type === 'yjs-state');
+await waitMsg(starterProbe.messages, (m) => m.type === 'yjs-ack' && m.seq === 1);
+await wait(200);
+const starterContent = await getContent();
+if (!starterContent.content || Object.keys(starterContent.content.nodes || {}).length !== 1) {
+  throw new Error('starter document was not hydrated from SQLite');
+}
+starterProbe.ws.close();
+await wait(100);
+
 // Reset the auto-created starter document through the legacy full-doc endpoint,
 // so the Y.Doc starts from the compact fixture (instead of root-only starter).
 const reset = await fetch(BASE + '/api/documents/' + encodeURIComponent(docId) + '/content', {
