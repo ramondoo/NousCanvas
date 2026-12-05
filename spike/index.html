@@ -16,10 +16,6 @@
     flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
   #navbar { min-height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
     background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
-  .nav-doc-title { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-weight: 600; color: var(--ink); cursor: pointer; }
-  .nav-doc-title:hover { color: var(--accent); }
-  .nav-sep { color: var(--muted); }
   #crumb { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; min-width: 0; }
   #crumb .seg { color: var(--accent); cursor: pointer; padding: 2px 4px; border-radius: 4px; }
   #crumb .seg:hover { background: #eff6ff; }
@@ -316,8 +312,6 @@
     </div>
   </header>
   <div id="navbar">
-    <span id="navDocTitle" class="nav-doc-title" title="我的文档"></span>
-    <span id="navDocSep" class="nav-sep">›</span>
     <div id="crumb" class="crumb"></div>
     <div id="hud" class="hud">准备中…</div>
   </div>
@@ -481,6 +475,6 @@
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v15"></script>
+<script src="./app.js?v=p4v16"></script>
 </body>
 </html>

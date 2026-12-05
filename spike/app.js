@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v15';
+  var APP_VERSION = 'p4v16';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -151,11 +151,7 @@
     crumbEl.innerHTML = '';
     function seg(label, cls, onClick) { var s = document.createElement('span'); s.className = cls; s.textContent = label; if (onClick) s.addEventListener('click', onClick); crumbEl.appendChild(s); }
     function sep() { var s = document.createElement('span'); s.className = 'sep'; s.textContent = '›'; crumbEl.appendChild(s); }
-    if (!state.focusInstanceId) {
-      seg('全部', 'cur');
-      return;
-    }
-    seg('全部', 'seg', function () { setFocus(null); }); sep();
+    if (!state.focusInstanceId) return;
     var path = MM.computeBreadcrumb(state.doc, state.instTree, state.focusInstanceId);
     for (var i = 0; i < path.length; i++) {
       (function (node, last) {
@@ -1783,7 +1779,7 @@
     step(1200, '访问历史：点条目快速回退', function () {
       if (state.visitHistory.length > 1) gotoVisit(state.visitHistory[state.visitHistory.length - 1]);
     });
-    step(1200, '通过顶部导航返回全部', function () { setFocus(null); });
+    step(1200, '退出分支聚焦，返回完整视图', function () { setFocus(null); });
     step(1200, '', function () { demoSetCaption(''); });
   }
 
@@ -1828,10 +1824,6 @@
   function updateDocChrome() {
     var b = document.getElementById('fileBtn');
     if (b) b.title = state.docTitle ? ('文件 · ' + state.docTitle) : '文件';
-    var nd = document.getElementById('navDocTitle');
-    if (nd) nd.textContent = state.docTitle || '';
-    var ns = document.getElementById('navDocSep');
-    if (ns) ns.hidden = !state.docTitle;
     var u = document.getElementById('userName');
     if (u) u.textContent = state.user ? state.user.username : '';
     var st = document.getElementById('shareTitle');
@@ -2575,7 +2567,6 @@
       b.addEventListener('click', function () { setAuthMode(b.getAttribute('data-auth')); });
     });
     document.getElementById('fileBtn').addEventListener('click', function () { openFileMenu(this); });
-    document.getElementById('navDocTitle').addEventListener('click', openDocsModal);
     document.getElementById('docsClose').addEventListener('click', closeDocsModal);
     document.getElementById('docsModal').addEventListener('mousedown', function (e) { if (e.target === this) closeDocsModal(); });
     document.getElementById('newDocCancel').addEventListener('click', closeNewDocModal);
