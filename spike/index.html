@@ -152,6 +152,70 @@
   #previewBanner span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #previewBanner button { background: #fff; color: #5b21b6; border: none; border-radius: 6px; padding: 3px 9px; cursor: pointer; }
 
+  .diff-page { position: fixed; inset: 0; z-index: 88; background: rgba(15,23,42,.3);
+    display: flex; align-items: flex-start; justify-content: center; padding: 28px 16px; overflow: auto; }
+  .diff-page[hidden] { display: none; }
+  .diff-card { width: 1080px; max-width: 100%; height: calc(100vh - 56px); background: #fff;
+    border-radius: 14px; box-shadow: 0 24px 60px rgba(15,23,42,.3); display: flex; flex-direction: column; overflow: hidden; }
+  .diff-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .diff-title { font-weight: 600; font-size: 15px; flex: 0 0 auto; }
+  .diff-controls { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }
+  .diff-controls select { max-width: 230px; }
+  .diff-arrow { color: var(--muted); }
+  .diff-summary { display: flex; align-items: center; gap: 7px; padding: 8px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; font-size: 12px; }
+  .diff-stat { border-radius: 999px; padding: 2px 9px; background: #f1f5f9; color: var(--muted); white-space: nowrap; }
+  .diff-stat.add { background: #dcfce7; color: #166534; }
+  .diff-stat.removed { background: #fee2e2; color: #991b1b; }
+  .diff-stat.text { background: #dbeafe; color: #1d4ed8; }
+  .diff-stat.post { background: #ede9fe; color: #6d28d9; }
+  .diff-stat.moved { background: #ffedd5; color: #9a3412; }
+  .diff-stat.reordered { background: #f1f5f9; color: #475569; }
+  .diff-stat.refs { background: #fce7f3; color: #9d174d; }
+  .diff-body { flex: 1 1 auto; min-height: 0; display: flex; }
+  .diff-list { width: 44%; min-width: 280px; overflow: auto; border-right: 1px solid var(--line); padding: 6px; }
+  .diff-item { padding: 8px 10px; border-radius: 8px; border-bottom: 1px solid #f1f5f9; cursor: pointer; }
+  .diff-item:hover { background: #f8fafc; }
+  .diff-item.active { background: #eff6ff; outline: 1px solid #bfdbfe; }
+  .diff-item .d-top { display: flex; align-items: center; gap: 6px; }
+  .diff-item .d-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .diff-item .d-meta { color: var(--muted); font-size: 11px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diff-badges { display: flex; gap: 3px; flex-wrap: wrap; margin-top: 4px; }
+  .diff-badge { font-size: 10px; border-radius: 999px; padding: 1px 6px; background: #f1f5f9; color: var(--muted); white-space: nowrap; }
+  .diff-badge.add { background: #dcfce7; color: #166534; }
+  .diff-badge.removed { background: #fee2e2; color: #991b1b; }
+  .diff-badge.text { background: #dbeafe; color: #1d4ed8; }
+  .diff-badge.post { background: #ede9fe; color: #6d28d9; }
+  .diff-badge.moved { background: #ffedd5; color: #9a3412; }
+  .diff-badge.reordered { background: #f1f5f9; color: #475569; }
+  .diff-badge.refs { background: #fce7f3; color: #9d174d; }
+  .diff-detail { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 14px 18px; }
+  .diff-empty { padding: 28px 12px; color: var(--muted); text-align: center; }
+  .diff-detail h3 { margin: 0 0 4px; font-size: 15px; }
+  .diff-detail .path { color: var(--muted); font-size: 11px; margin-bottom: 10px; }
+  .diff-section-label { color: var(--muted); font-size: 11px; font-weight: 600; margin: 14px 0 4px; }
+  .diff-pre { margin: 0; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+    white-space: pre-wrap; word-break: break-word; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .diff-text { font-size: 13px; line-height: 1.6; margin: 4px 0; }
+  .diff-text.del { color: #b91c1c; text-decoration: line-through; opacity: .8; }
+  .diff-text.add { color: #166534; }
+  .diff-lines { border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 42vh; background: #fff; }
+  .diff-line { display: flex; min-height: 20px; font: 12px/20px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+  .diff-line .ln { flex: 0 0 34px; text-align: right; padding-right: 8px; color: #94a3b8; background: #f8fafc; border-right: 1px solid #f1f5f9; user-select: none; }
+  .diff-line .sign { flex: 0 0 16px; text-align: center; color: #94a3b8; user-select: none; }
+  .diff-line .txt { flex: 1 1 auto; padding-right: 8px; }
+  .diff-line.add { background: #f0fdf4; }
+  .diff-line.del { background: #fef2f2; }
+  .diff-line.add .sign { color: #16a34a; }
+  .diff-line.del .sign { color: #dc2626; }
+  .diff-actions { display: flex; gap: 8px; margin: 12px 0; }
+  .diff-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  @media (max-width: 760px) {
+    .diff-body { flex-direction: column; }
+    .diff-list { width: auto; max-height: 40%; border-right: none; border-bottom: 1px solid var(--line); }
+    .diff-card { height: calc(100vh - 24px); }
+    .diff-page { padding: 12px 8px; }
+  }
+
   #demoCaption { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); z-index: 55;
     background: rgba(15,23,42,.86); color: #fff; padding: 8px 16px; border-radius: 999px;
     font-size: 15px; box-shadow: 0 6px 20px rgba(15,23,42,.25); pointer-events: none; }
@@ -228,6 +292,24 @@
     <span id="previewText">只读预览</span>
     <button id="previewExit">返回当前</button>
   </div>
+  <div id="diffPage" class="diff-page" hidden>
+    <div class="diff-card">
+      <div class="diff-head">
+        <div class="diff-title">版本对比</div>
+        <div class="diff-controls">
+          <select id="diffBase" title="基准"></select>
+          <span class="diff-arrow">→</span>
+          <select id="diffTarget" title="目标"></select>
+          <button id="diffClose">关闭</button>
+        </div>
+      </div>
+      <div id="diffSummary" class="diff-summary"></div>
+      <div class="diff-body">
+        <div id="diffList" class="diff-list"></div>
+        <div id="diffDetail" class="diff-detail"></div>
+      </div>
+    </div>
+  </div>
   <div id="refModal" class="modal" hidden>
     <div class="modal-panel">
       <div id="refTitle" class="modal-title">添加引用节点</div>
@@ -281,7 +363,7 @@
   <div id="demoCaption" hidden></div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./core.js?v=m1s14"></script>
-<script src="./app.js?v=p1v1"></script>
+<script src="./core.js?v=p2v1"></script>
+<script src="./app.js?v=p2v1"></script>
 </body>
 </html>

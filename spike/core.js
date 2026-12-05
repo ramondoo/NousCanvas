@@ -410,6 +410,172 @@ var MM = (function () {
     return mode === 'balanced' ? layoutBalanced(doc, view) : layoutRight(doc, view);
   }
 
+  // ------------------------------- Diff ---------------------------------
+  // Line-level LCS diff for post Markdown. Returns equal/insert/delete ops.
+  function diffPostLines(baseText, targetText) {
+    function splitLines(s) { s = String(s == null ? '' : s); return s === '' ? [] : s.split('\n'); }
+    var a = splitLines(baseText), b = splitLines(targetText), ops = [];
+    var start = 0;
+    while (start < a.length && start < b.length && a[start] === b[start]) {
+      ops.push({ type: 'equal', text: a[start] }); start++;
+    }
+    var endA = a.length, endB = b.length, suffix = [];
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+      suffix.unshift({ type: 'equal', text: a[endA - 1] }); endA--; endB--;
+    }
+    var n = endA - start, m = endB - start, i, j;
+    function push(type, text) { ops.push({ type: type, text: text }); }
+    if (n * m > 400000) {
+      // Coarse fallback for pathological posts: replace the middle block.
+      for (i = 0; i < n; i++) push('delete', a[start + i]);
+      for (j = 0; j < m; j++) push('insert', b[start + j]);
+    } else if (n || m) {
+      var dp = [];
+      for (i = 0; i <= n; i++) dp[i] = new Int32Array(m + 1);
+      for (i = n - 1; i >= 0; i--) {
+        for (j = m - 1; j >= 0; j--) {
+          dp[i][j] = a[start + i] === b[start + j]
+            ? dp[i + 1][j + 1] + 1
+            : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
+      }
+      i = 0; j = 0;
+      while (i < n && j < m) {
+        if (a[start + i] === b[start + j]) { push('equal', a[start + i]); i++; j++; }
+        else if (dp[i + 1][j] >= dp[i][j + 1]) { push('delete', a[start + i]); i++; }
+        else { push('insert', b[start + j]); j++; }
+      }
+      while (i < n) { push('delete', a[start + i]); i++; }
+      while (j < m) { push('insert', b[start + j]); j++; }
+    }
+    ops = ops.concat(suffix);
+    var bi = 1, ti = 1, added = 0, removed = 0;
+    for (i = 0; i < ops.length; i++) {
+      var op = ops[i];
+      if (op.type === 'equal') { op.baseLine = bi++; op.targetLine = ti++; }
+      else if (op.type === 'delete') { op.baseLine = bi++; op.targetLine = null; removed++; }
+      else { op.baseLine = null; op.targetLine = ti++; added++; }
+    }
+    return { ops: ops, addedLines: added, removedLines: removed, baseLines: a.length, targetLines: b.length };
+  }
+
+  // Set of ids that stay in order (LCS) between two child id arrays.
+  function lcsIdSet(a, b) {
+    var n = a.length, m = b.length, dp = [], i, j;
+    for (i = 0; i <= n; i++) dp[i] = new Int32Array(m + 1);
+    for (i = n - 1; i >= 0; i--) {
+      for (j = m - 1; j >= 0; j--) {
+        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    var stable = {};
+    i = 0; j = 0;
+    while (i < n && j < m) {
+      if (a[i] === b[j]) { stable[a[i]] = true; i++; j++; }
+      else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+      else j++;
+    }
+    return stable;
+  }
+
+  function refsDiff(baseRefs, targetRefs) {
+    var a = baseRefs || [], b = targetRefs || [], inA = {}, inB = {}, i;
+    for (i = 0; i < a.length; i++) inA[a[i]] = true;
+    for (i = 0; i < b.length; i++) inB[b[i]] = true;
+    var added = [], removed = [];
+    for (i = 0; i < b.length; i++) if (!inA[b[i]]) added.push(b[i]);
+    for (i = 0; i < a.length; i++) if (!inB[a[i]]) removed.push(a[i]);
+    return { added: added, removed: removed, changed: added.length > 0 || removed.length > 0 };
+  }
+
+  // Structural diff between two documents. One entry per changed node.
+  function diffDocuments(baseDoc, targetDoc) {
+    var bd = baseDoc || { rootId: null, nodes: {} };
+    var td = targetDoc || { rootId: null, nodes: {} };
+    var bn = bd.nodes || {}, tn = td.nodes || {};
+    var entries = [], byId = {}, order = [], seen = {}, id, i;
+    for (id in tn) { if (!seen[id]) { seen[id] = true; order.push(id); } }
+    for (id in bn) { if (!seen[id]) { seen[id] = true; order.push(id); } }
+    var orderMap = {};
+    for (i = 0; i < order.length; i++) orderMap[order[i]] = i;
+    var stats = { added: 0, removed: 0, text: 0, post: 0, moved: 0, reordered: 0, refs: 0, total: 0 };
+    function addKind(e, kind) {
+      if (e.kinds.indexOf(kind) < 0) { e.kinds.push(kind); stats[kind]++; }
+    }
+    function ensure(nodeId) {
+      if (byId[nodeId]) return byId[nodeId];
+      var b = bn[nodeId], t = tn[nodeId];
+      var e = {
+        nodeId: nodeId,
+        kinds: [],
+        text: t ? t.text : (b ? b.text : ''),
+        baseText: b ? b.text : null,
+        targetText: t ? t.text : null,
+        baseParentId: b ? b.parentId : null,
+        targetParentId: t ? t.parentId : null,
+        basePost: b ? String(b.post || '') : '',
+        targetPost: t ? String(t.post || '') : '',
+        postDiff: null,
+        refsAdded: [],
+        refsRemoved: [],
+        side: t ? 'target' : 'base'
+      };
+      byId[nodeId] = e; entries.push(e);
+      return e;
+    }
+    for (i = 0; i < order.length; i++) {
+      id = order[i];
+      var b = bn[id], t = tn[id];
+      if (!b) {
+        var ea = ensure(id);
+        addKind(ea, 'added');
+        if (ea.targetPost) ea.postDiff = diffPostLines('', ea.targetPost);
+        continue;
+      }
+      if (!t) {
+        var er = ensure(id);
+        addKind(er, 'removed');
+        if (er.basePost) er.postDiff = diffPostLines(er.basePost, '');
+        continue;
+      }
+      if (String(b.text == null ? '' : b.text) !== String(t.text == null ? '' : t.text)) addKind(ensure(id), 'text');
+      if (String(b.post || '') !== String(t.post || '')) {
+        var ep = ensure(id);
+        addKind(ep, 'post');
+        ep.postDiff = diffPostLines(b.post || '', t.post || '');
+      }
+      if (b.parentId !== t.parentId) addKind(ensure(id), 'moved');
+      var rd = refsDiff(b.refs, t.refs);
+      if (rd.changed) {
+        var ef = ensure(id);
+        addKind(ef, 'refs');
+        ef.refsAdded = rd.added;
+        ef.refsRemoved = rd.removed;
+      }
+    }
+    // Children order within the same parent: mark nodes not in the LCS as reordered.
+    for (var pid in bn) {
+      if (!tn[pid]) continue;
+      var bc = bn[pid].children || [], tc = tn[pid].children || [];
+      var bCommon = [], tCommon = [], x;
+      for (x = 0; x < bc.length; x++) {
+        var cid = bc[x];
+        if (bn[cid] && tn[cid] && bn[cid].parentId === pid && tn[cid].parentId === pid) bCommon.push(cid);
+      }
+      for (x = 0; x < tc.length; x++) {
+        var tid = tc[x];
+        if (bn[tid] && tn[tid] && bn[tid].parentId === pid && tn[tid].parentId === pid) tCommon.push(tid);
+      }
+      var stable = lcsIdSet(bCommon, tCommon);
+      for (x = 0; x < bCommon.length; x++) {
+        if (!stable[bCommon[x]]) addKind(ensure(bCommon[x]), 'reordered');
+      }
+    }
+    entries.sort(function (a, b2) { return orderMap[a.nodeId] - orderMap[b2.nodeId]; });
+    stats.total = entries.length;
+    return { stats: stats, entries: entries };
+  }
+
   // ------------------------------ Geometry ------------------------------
   function hitTest(layoutResult, wx, wy) {
     var pos = layoutResult.pos;
@@ -443,6 +609,7 @@ var MM = (function () {
     addChild: addChild, addSibling: addSibling, setText: setText, deleteNode: deleteNode,
     canMove: canMove, moveNode: moveNode, pasteSubtree: pasteSubtree,
     serializeSubtree: serializeSubtree, insertSerialized: insertSerialized,
+    diffDocuments: diffDocuments, diffPostLines: diffPostLines, refsDiff: refsDiff,
     layout: layout, layoutRight: layoutRight, layoutBalanced: layoutBalanced,
     hitTest: hitTest, findOverlaps: findOverlaps, H_GAP: H_GAP, V_GAP: V_GAP
   };

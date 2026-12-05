@@ -18,7 +18,8 @@
 - 后端：Node + Fastify + SQLite 单文档、UUID、自动保存
 - 协作 B2：WebSocket 广播、在线状态、远端选中、更新刷新
 - 版本 P1：`versions`（doc 维度）+ 提交/列表/详情 + 只读预览 + `readOnly` 保护 + 冒烟测试
-- 质量：内核 82 项单测、WS 冒烟、版本冒烟、浏览器验证
+- 版本 P2：结构 diff + 帖子行级 diff + 对比弹层 + 定位到画布
+- 质量：内核 110 项单测、WS 冒烟、版本冒烟、浏览器验证
 - 限制：last-write-wins、无账号/权限、单文档、版本只读（无恢复/导出）、P0 备份未做
 
 ## 2. 阶段路线
@@ -56,9 +57,12 @@
 - 冒烟：`cd server && npm run test:versions`（临时 DB）。
 - 备注：P0 备份仍未做；版本历史不能替代数据库备份。
 
-### P2 版本 Diff（4–6 天）
-- 结构 diff（新增/删除/文本/帖子/移动/排序/refs）+ 帖子行级 diff + 统计与定位。
-- 验收：5 类变更全部识别，点击定位画布。
+### P2 版本 Diff（4–6 天）✅ 已实现
+- 结构 diff（新增/删除/文本/帖子/移动/排序/refs）；一个节点一条 entry，可同时多类型。
+- 帖子行级 LCS diff（带行号，公共前后缀优化，长文退化保护）。
+- 对比 UI：全屏弹层；当前 vs 版本、版本 vs 版本；统计、详情、定位到画布。
+- 定位：目标版本会先进入只读预览再选中节点；删除节点定位到基准侧。
+- 核心自测：`spike/run-tests.sh`（110 项）。
 
 ### P3 CRDT（1.5–3 周）
 - Yjs 映射：nodes `Y.Map`、children `Y.Array`、`post` `Y.Text`；`y-websocket` + `y-indexeddb`。
@@ -79,7 +83,7 @@
 - 迁移 `packages/core / apps/web / apps/server`（React+TS+pnpm）；Postgres；CI/CD；监控。
 
 ## 4. 质量与测试
-- 单元：core 82 项 + 版本（gzip/hash/seq/stats/diff）+ 协作（收敛/离线）。
+- 单元：core 110 项 + 版本（gzip/hash/seq/stats/diff）+ 协作（收敛/离线）。
 - 集成：API（文档/版本/上传）、WS 冒烟、事务并发；**确认无 restore 路由**（`npm run test:versions`）。
 - E2E：编辑/帖子/版本预览/Diff/多人广播/只读保护。
 - 性能：300 节点编辑流畅、2000 节点查看；提交快照耗时与体积监控。
@@ -95,5 +99,6 @@
 | 工程化推迟导致技术债 | core 与 UI 解耦；定期重构热点 |
 
 ## 6. 下一步
-1. 开始实现 **P1 版本 V1**（只读历史：提交/列表/预览；无恢复、无导出；提交抓服务端当前状态）。
-2. 再 P2 Diff；随后 P3 CRDT、P4 多文档+账号+分享。
+1. **P1 / P2 已完成**（只读历史 + Diff）。
+2. 建议先补 **P0 数据库备份/恢复演练**，再进入 P3 CRDT。
+3. P3 CRDT（Yjs）→ P4 多文档 + 账号 + 分享。

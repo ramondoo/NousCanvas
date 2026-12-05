@@ -1,8 +1,8 @@
 # 版本管理设计（只读历史）
 
-> 状态：**P1 · V1 已实现**（只读历史；无恢复/回滚、无导出）
-> 实现：`server/src/server.js`（表/接口/WS）、`spike/app.js`（面板/预览/readOnly）、`spike/index.html`（UI）
-> 冒烟：`cd server && npm run test:versions`
+> 状态：**P1 · V1 已实现**（只读历史；无恢复/回滚、无导出）；**P2 Diff 已实现**
+> 实现：`server/src/server.js`（表/接口/WS）、`spike/core.js`（结构/帖子 diff）、`spike/app.js`（面板/预览/对比）、`spike/index.html`（UI）
+> 冒烟：`cd server && npm run test:versions`；核心自测：`spike/run-tests.sh`
 > 定位：类似 Git 的「提交 / 历史 / 只读回看 / Diff」；**不提供恢复/回滚**，不引入分支与合并。
 > 与实时协作（B2/B3）解耦：同步层负责实时，版本层负责历史。
 
@@ -131,7 +131,7 @@ GET /api/documents/:docId/versions/:id
 
 ## 8. Diff 设计
 
-### 8.1 结构 Diff（节点级）
+### 8.1 结构 Diff（节点级）（✅ 已实现于 `spike/core.js`）
 输入：`baseDoc`、`targetDoc`（任意两个快照，或“当前工作区 vs 快照”）。按 `nodeId` 取并集比较：
 
 | 变更类型 | 判定 |
@@ -146,16 +146,19 @@ GET /api/documents/:docId/versions/:id
 
 - 排序变化：对每个父节点的 children 做 LCS，输出插入/删除/移动摘要。
 - `collapsed` 忽略（视图状态）。
+- 实现：一个节点只产出一条 entry，`kinds` 可同时包含 text/post/moved/reordered/refs；added/removed 节点 side 指向存在的快照。
+- 统计：`added/removed/text/post/moved/reordered/refs + total`；`changed` 不重复计数同一节点的多个类型。
 
-### 8.2 帖子文本 Diff
-- 对 `post` 做**行级** diff（LCS），输出 `equal/insert/delete` 段。
-- UI：左右对照或内联高亮；长文可折叠未变更段。
+### 8.2 帖子文本 Diff（✅ 已实现）
+- 对 `post` 做**行级** diff（LCS），输出 `equal/insert/delete` 段，带 base/target 行号。
+- 先剥离公共前缀/后缀；极端长文（中间块 > 400k 单元）退化为整块替换，避免卡死。
+- UI：逐行高亮，新增绿色 +，删除红色 -，等宽字体。
 
-### 8.3 输出与 UI
-- 默认“当前工作区 vs 选中版本”；支持“版本 A vs 版本 B”。
-- 变更列表可点击 → 定位画布节点。
-- 顶部统计：`+新增 / -删除 / ~修改 / 移动`。
-- Diff 前端计算（拉两份快照）；后续可加服务端 diff 接口。
+### 8.3 输出与 UI（✅ P2）
+- 默认“当前工作区 vs 选中版本”；支持“版本 A vs 版本 B”（基准下拉可选当前或版本）。
+- 变更列表可点击 → 右侧详情 + 帖子行级 diff；详情“定位到画布”。
+- 顶部统计：`+新增 / -删除 / ~文本 / ▤帖子 / ↕移动 / ↔排序 / ↗引用`。
+- Diff 前端计算（拉两份快照）；版本快照缓存；无服务端 diff 接口。
 
 ## 9. 只读预览（Preview）
 
@@ -229,8 +232,9 @@ state.readOnly = false;       // 预览时为 true
 ### 15.2 UI
 - 工具栏「**版本**」按钮 → 版本历史面板。
 - 面板顶部：说明输入框 + 「保存版本」。
-- 列表项：`v12 · 说明 · 作者 · 时间 · +3/-1`，操作：**预览 / 对比**（对比在 P2；**没有恢复**）。
+- 列表项：`v12 · 说明 · 作者 · 时间 · +3/-1`，操作：**预览 / 对比**（**没有恢复**）。
 - 预览模式：横幅 `只读预览 v12 · 说明｜返回当前`。
+- 对比：全屏弹层，基准/目标下拉；左侧变更列表，右侧文本/帖子 diff 与“定位到画布”。
 - 对比视图：选择“当前工作区 / 版本 A / 版本 B”，展示结构变更列表 + 帖子文本 diff + 统计。
 - 变更项可点击定位画布节点。
 
@@ -294,12 +298,20 @@ server/test/version-smoke.mjs
 4. 提交不改变工作区，其他用户只看到历史列表更新；
 5. **不存在恢复/回滚接口与按钮**。
 
-### V2 · Diff
+### V2 · Diff（✅ 已实现）
 任务：
-- [ ] 结构 diff（added/removed/text/post/moved/reordered/refs）
-- [ ] 帖子行级 diff（LCS）
-- [ ] 对比 UI：当前 vs 版本、版本 vs 版本；统计与定位
-- [ ] 单测 fixtures
+- [x] 结构 diff（added/removed/text/post/moved/reordered/refs）
+- [x] 帖子行级 diff（LCS）
+- [x] 对比 UI：当前 vs 版本、版本 vs 版本；统计与定位
+- [x] 单测 fixtures（核心自测 110 项）
+
+实现备注：
+- `MM.diffDocuments(base, target)`：按 nodeId 取并集；一个节点一条 entry，`kinds` 可多选。
+- children 顺序用 LCS 检测；refs 用集合差；collapsed 忽略。
+- `MM.diffPostLines`：公共前后缀 + LCS，带行号；极端长文退化。
+- UI：全屏对比弹层；基准/目标下拉；左侧列表、右侧详情；帖子逐行高亮；定位到画布（目标版本会进只读预览后定位）。
+- 快照在前端按需拉取并缓存；无服务端 diff 接口。
+
 验收：5 类变更全部识别且统计正确；点击可定位画布。
 
 ### 后续阶段（不属于版本管理）

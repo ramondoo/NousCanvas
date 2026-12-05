@@ -181,6 +181,59 @@
   ok(!MM.canReference(sr, 'A1', 'A'), 'canReference A1<-A false (ancestor)');
   ok(!MM.canReference(sr, 'R', 'R'), 'canReference self false');
 
+  // ---- P2 diff: post lines + structure ----
+  var pd0 = MM.diffPostLines('a\nb\nc', 'a\nx\nc');
+  eq(pd0.baseLines, 3, 'post diff baseLines');
+  eq(pd0.targetLines, 3, 'post diff targetLines');
+  eq(pd0.addedLines, 1, 'post diff added lines');
+  eq(pd0.removedLines, 1, 'post diff removed lines');
+  eq(pd0.ops.filter(function (o) { return o.type === 'equal'; }).length, 2, 'post diff equal lines');
+  eq(MM.diffPostLines('', '').ops.length, 0, 'post diff empty');
+  eq(MM.diffPostLines('', 'x\ny').addedLines, 2, 'post diff all insert');
+
+  var db = base();
+  db.nodes.A.post = 'a\nb';
+  var dt = MM.cloneDoc(db);
+  dt.nodes.A.text = 'A2';
+  dt.nodes.A.post = 'a\nx\nb';
+  var dC = MM.addChild(dt, 'R', 'C');
+  MM.deleteNode(dt, 'B1');
+  ok(MM.moveNode(dt, 'A2', 'B'), 'diff fixture move A2 under B');
+  ok(MM.addReference(dt, 'B', 'A'), 'diff fixture add ref B->A');
+  var dd = MM.diffDocuments(db, dt);
+  eq(dd.stats.text, 1, 'structure diff text=1');
+  eq(dd.stats.post, 1, 'structure diff post=1');
+  eq(dd.stats.added, 1, 'structure diff added=1');
+  eq(dd.stats.removed, 1, 'structure diff removed=1');
+  eq(dd.stats.moved, 1, 'structure diff moved=1');
+  eq(dd.stats.refs, 1, 'structure diff refs=1');
+  eq(dd.stats.reordered, 0, 'structure diff reordered=0 for this fixture');
+  eq(dd.stats.total, 5, 'structure diff total entries=5');
+  function diffEntry(res, id) { for (var q = 0; q < res.entries.length; q++) if (res.entries[q].nodeId === id) return res.entries[q]; return null; }
+  var eA = diffEntry(dd, 'A');
+  ok(eA && eA.kinds.indexOf('text') >= 0 && eA.kinds.indexOf('post') >= 0, 'A has text+post changes');
+  ok(eA && eA.postDiff && eA.postDiff.addedLines === 1 && eA.postDiff.removedLines === 0, 'A post diff lines');
+  var eMov = diffEntry(dd, 'A2');
+  ok(eMov && eMov.kinds.indexOf('moved') >= 0, 'A2 moved entry');
+  var eAdd = diffEntry(dd, dC);
+  ok(eAdd && eAdd.kinds.indexOf('added') >= 0, 'C added entry');
+  var eRem = diffEntry(dd, 'B1');
+  ok(eRem && eRem.kinds.indexOf('removed') >= 0 && eRem.side === 'base', 'B1 removed entry (base side)');
+  var eRef = diffEntry(dd, 'B');
+  ok(eRef && eRef.kinds.indexOf('refs') >= 0 && eRef.refsAdded.join(',') === 'A', 'B refs_changed entry');
+
+  var rb = base();
+  var rt = MM.cloneDoc(rb);
+  rt.nodes.R.children = ['B', 'A'];
+  var rr = MM.diffDocuments(rb, rt);
+  eq(rr.stats.reordered, 1, 'reorder detects one crossed child');
+  eq(rr.entries.length, 1, 'reorder one entry');
+  ok(rr.entries[0].kinds.indexOf('reordered') >= 0, 'reorder kind present');
+
+  var same = MM.diffDocuments(base(), base());
+  eq(same.stats.total, 0, 'identical docs no changes');
+  eq(same.entries.length, 0, 'identical docs empty entries');
+
   // ---- performance ----
 
 

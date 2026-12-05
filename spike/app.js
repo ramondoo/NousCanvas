@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p1v1';
+  var APP_VERSION = 'p2v1';
   var DOC_ID = 'shared';
   var DOC_API = '/api/documents/' + DOC_ID;
   function showError(msg) {
@@ -38,6 +38,7 @@
     postNodeId: null, postEditor: null, postBefore: null, postDirty: false, milkdownPromise: null,
     readOnly: false, previewVersion: null, previewStale: false,
     versions: [], versionsOpen: false, versionsBusy: false,
+    diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -560,6 +561,10 @@
     }
     if (!document.getElementById('postPage').hidden) {
       if (e.key === 'Escape') { e.preventDefault(); closePostEditor(); }
+      return;
+    }
+    if (!document.getElementById('diffPage').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeDiffPage(); }
       return;
     }
     var tag = (document.activeElement && document.activeElement.tagName) || '';
@@ -1142,7 +1147,8 @@
         var actions = document.createElement('div'); actions.className = 'v-actions';
         var prev = document.createElement('button'); prev.textContent = '预览'; prev.title = '只读预览此版本';
         prev.addEventListener('click', function () { previewVersion(v); });
-        var diff = document.createElement('button'); diff.textContent = '对比'; diff.disabled = true; diff.title = 'Diff 将在 P2 提供';
+        var diff = document.createElement('button'); diff.textContent = '对比'; diff.title = '与当前工作区或另一个版本对比';
+        diff.addEventListener('click', function () { openDiff(v.id); });
         actions.appendChild(prev); actions.appendChild(diff);
         row.appendChild(top); row.appendChild(meta); row.appendChild(actions);
         box.appendChild(row);
@@ -1183,7 +1189,7 @@
       setTimeout(function () { if (hint) hint.textContent = '只读历史 · 不支持恢复/导出'; }, 4000);
     });
   }
-  function previewVersion(v) {
+  function previewVersion(v, locateNodeId) {
     if (!v || !v.id) return;
     if (state.editingInput) state.editingInput.blur();
     flushPendingSave().then(function () {
@@ -1207,16 +1213,17 @@
       setReadOnlyUI();
       renderPreviewBanner();
       updateHUD();
+      if (locateNodeId) locateNodeInCurrent(locateNodeId);
     }).catch(function (err) {
       var hint = document.getElementById('versionsHint');
       if (hint) hint.textContent = '预览失败：' + (err && err.message ? err.message : '未知错误');
     });
   }
   function exitPreview() {
-    if (!state.readOnly) return;
+    if (!state.readOnly) return Promise.resolve();
     state.readOnly = false; state.previewVersion = null; state.previewStale = false;
     setReadOnlyUI(); renderPreviewBanner();
-    fetch('/api/document', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
+    return fetch('/api/document', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
       var d = normalizeDoc(res && res.content);
       if (d) { state.doc = d; state.saveStatus = 'saved'; }
       if (typeof res.revision === 'number') state.revision = res.revision;
@@ -1240,6 +1247,281 @@
     var gens = document.querySelectorAll('button[data-gen]');
     for (var j = 0; j < gens.length; j++) gens[j].disabled = state.readOnly;
     updateUndoButtons();
+  }
+  // --------------------------- version diff (P2) ---------------------------
+  var DIFF_CURRENT = 'current';
+  function findVersionById(id) {
+    for (var i = 0; i < state.versions.length; i++) if (state.versions[i].id === id) return state.versions[i];
+    return null;
+  }
+  function versionLabel(v) { return 'v' + v.seq + ' · ' + v.message; }
+  function diffEl(tag, cls, text) {
+    var el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+  function openDiff(versionId) {
+    if (!state.versions.length) return;
+    closeVersionsPanel();
+    state.diffBase = DIFF_CURRENT;
+    state.diffTarget = versionId || state.versions[0].id;
+    state.diffSelectedNode = null;
+    var page = document.getElementById('diffPage');
+    if (!page) return;
+    page.hidden = false;
+    populateDiffSelects();
+    runDiff();
+  }
+  function closeDiffPage() {
+    state.diffRun++;
+    var page = document.getElementById('diffPage');
+    if (page) page.hidden = true;
+  }
+  function populateDiffSelects() {
+    var base = document.getElementById('diffBase'), target = document.getElementById('diffTarget');
+    if (!base || !target) return;
+    base.innerHTML = ''; target.innerHTML = '';
+    var opt = diffEl('option', '', '当前工作区');
+    opt.value = DIFF_CURRENT; base.appendChild(opt);
+    for (var i = 0; i < state.versions.length; i++) {
+      var v = state.versions[i];
+      var ob = diffEl('option', '', versionLabel(v)); ob.value = v.id; base.appendChild(ob);
+      var ot = diffEl('option', '', versionLabel(v)); ot.value = v.id; target.appendChild(ot);
+    }
+    base.value = state.diffBase;
+    if (base.value !== state.diffBase) { state.diffBase = DIFF_CURRENT; base.value = DIFF_CURRENT; }
+    target.value = state.diffTarget;
+    if (target.value !== state.diffTarget) {
+      state.diffTarget = state.versions[0].id;
+      target.value = state.diffTarget;
+    }
+  }
+  function diffSnapshot(id) {
+    if (id === DIFF_CURRENT) {
+      if (!state.readOnly && state.doc) return Promise.resolve(state.doc);
+      return fetch('/api/document', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
+        var d = normalizeDoc(res && res.content);
+        if (!d) throw new Error('当前文档无效');
+        return d;
+      });
+    }
+    if (state.diffSnapshots[id]) return Promise.resolve(state.diffSnapshots[id]);
+    return fetch(DOC_API + '/versions/' + encodeURIComponent(id), { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.json();
+    }).then(function (res) {
+      var d = normalizeDoc(res && res.doc);
+      if (!d) throw new Error('版本快照无效');
+      state.diffSnapshots[id] = d;
+      return d;
+    });
+  }
+  function runDiff() {
+    var baseSel = document.getElementById('diffBase'), targetSel = document.getElementById('diffTarget');
+    if (!baseSel || !targetSel) return;
+    state.diffBase = baseSel.value;
+    state.diffTarget = targetSel.value;
+    var baseV = state.diffBase === DIFF_CURRENT ? null : findVersionById(state.diffBase);
+    var targetV = findVersionById(state.diffTarget);
+    if (!targetV) return;
+    state.diffSelectedNode = null;
+    var summary = document.getElementById('diffSummary'), list = document.getElementById('diffList'), detail = document.getElementById('diffDetail');
+    if (summary) summary.textContent = '加载中…';
+    if (list) list.innerHTML = '';
+    if (detail) detail.innerHTML = '';
+    var token = ++state.diffRun;
+    Promise.all([diffSnapshot(state.diffBase), diffSnapshot(state.diffTarget)]).then(function (docs) {
+      if (token !== state.diffRun) return;
+      var result = MM.diffDocuments(docs[0], docs[1]);
+      state.diff = {
+        baseId: state.diffBase, targetId: state.diffTarget,
+        baseKind: state.diffBase === DIFF_CURRENT ? 'current' : 'version',
+        targetKind: 'version',
+        baseVersion: baseV, targetVersion: targetV,
+        baseDoc: docs[0], targetDoc: docs[1], result: result
+      };
+      renderDiffSummary();
+      renderDiffList();
+      renderDiffDetail(null);
+    }).catch(function (err) {
+      if (token !== state.diffRun) return;
+      if (summary) summary.textContent = '对比失败：' + (err && err.message ? err.message : '未知错误');
+    });
+  }
+  function renderDiffSummary() {
+    var box = document.getElementById('diffSummary');
+    if (!box || !state.diff) return;
+    box.innerHTML = '';
+    var res = state.diff.result, s = res.stats;
+    if (!res.entries.length) {
+      box.appendChild(diffEl('span', 'diff-empty', '两个快照没有结构 / 文本差异'));
+      return;
+    }
+    box.appendChild(diffEl('span', '', '共 ' + s.total + ' 个节点有变化'));
+    function badge(label, cls) { box.appendChild(diffEl('span', 'diff-stat ' + cls, label)); }
+    if (s.added) badge('+' + s.added + ' 新增', 'add');
+    if (s.removed) badge('-' + s.removed + ' 删除', 'removed');
+    if (s.text) badge('~' + s.text + ' 文本', 'text');
+    if (s.post) badge('▤' + s.post + ' 帖子', 'post');
+    if (s.moved) badge('↕' + s.moved + ' 移动', 'moved');
+    if (s.reordered) badge('↔' + s.reordered + ' 排序', 'reordered');
+    if (s.refs) badge('↗' + s.refs + ' 引用', 'refs');
+  }
+  function diffKindLabel(kind) {
+    var m = { added: '+ 新增', removed: '- 删除', text: '~ 文本', post: '▤ 帖子', moved: '↕ 移动', reordered: '↔ 排序', refs: '↗ 引用' };
+    return m[kind] || kind;
+  }
+  function diffNodePath(doc, nodeId) {
+    if (!doc || !doc.nodes || !nodeId) return '';
+    var parts = [], cur = doc.nodes[nodeId], guard = 0;
+    while (cur && guard++ < 1000) {
+      parts.unshift(cur.text == null ? '' : String(cur.text));
+      cur = cur.parentId ? doc.nodes[cur.parentId] : null;
+    }
+    var s = parts.join(' › ');
+    return s.length > 90 ? '…' + s.slice(-89) : s;
+  }
+  function diffEntrySideDoc(entry) {
+    if (!state.diff) return null;
+    return entry.side === 'base' ? state.diff.baseDoc : state.diff.targetDoc;
+  }
+  function renderDiffList() {
+    var list = document.getElementById('diffList');
+    if (!list) return;
+    list.innerHTML = '';
+    if (!state.diff) return;
+    var entries = state.diff.result.entries;
+    if (!entries.length) {
+      list.appendChild(diffEl('div', 'diff-empty', '没有变更'));
+      return;
+    }
+    for (var i = 0; i < entries.length; i++) {
+      (function (entry) {
+        var row = diffEl('div', 'diff-item' + (state.diffSelectedNode === entry.nodeId ? ' active' : ''));
+        var top = diffEl('div', 'd-top');
+        top.appendChild(diffEl('span', 'd-text', entry.text || '（空节点）'));
+        row.appendChild(top);
+        row.appendChild(diffEl('div', 'd-meta', diffNodePath(diffEntrySideDoc(entry), entry.nodeId)));
+        var badges = diffEl('div', 'diff-badges');
+        for (var k = 0; k < entry.kinds.length; k++) {
+          var kind = entry.kinds[k];
+          badges.appendChild(diffEl('span', 'diff-badge ' + kind, diffKindLabel(kind)));
+        }
+        row.appendChild(badges);
+        row.addEventListener('click', function () {
+          state.diffSelectedNode = entry.nodeId;
+          renderDiffList();
+          renderDiffDetail(entry);
+        });
+        list.appendChild(row);
+      })(entries[i]);
+    }
+  }
+  function renderDiffDetail(entry) {
+    var box = document.getElementById('diffDetail');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!entry || !state.diff) {
+      box.appendChild(diffEl('div', 'diff-empty', '选择左侧变更查看详情；帖子变更会显示行级 diff。'));
+      return;
+    }
+    var sideDoc = diffEntrySideDoc(entry);
+    box.appendChild(diffEl('h3', '', entry.text || '（空节点）'));
+    box.appendChild(diffEl('div', 'path', diffNodePath(sideDoc, entry.nodeId)));
+    var actions = diffEl('div', 'diff-actions');
+    if (sideDoc && sideDoc.nodes && sideDoc.nodes[entry.nodeId]) {
+      var locateBtn = diffEl('button', 'primary', '定位到画布');
+      locateBtn.title = entry.side === 'base' ? '定位到基准版本的该节点' : '定位到目标版本的该节点';
+      locateBtn.addEventListener('click', function () { locateDiff(entry); });
+      actions.appendChild(locateBtn);
+    }
+    box.appendChild(actions);
+    function section(label) {
+      box.appendChild(diffEl('div', 'diff-section-label', label));
+      return box;
+    }
+    if (entry.kinds.indexOf('text') >= 0) {
+      section('文本变化（旧 → 新）');
+      box.appendChild(diffEl('pre', 'diff-pre diff-text del', entry.baseText == null ? '' : entry.baseText));
+      box.appendChild(diffEl('pre', 'diff-pre diff-text add', entry.targetText == null ? '' : entry.targetText));
+    } else if (entry.kinds.indexOf('added') >= 0) {
+      section('新增节点文本');
+      box.appendChild(diffEl('pre', 'diff-pre diff-text add', entry.targetText == null ? '' : entry.targetText));
+    } else if (entry.kinds.indexOf('removed') >= 0) {
+      section('删除节点文本');
+      box.appendChild(diffEl('pre', 'diff-pre diff-text del', entry.baseText == null ? '' : entry.baseText));
+    }
+    if (entry.kinds.indexOf('moved') >= 0) {
+      section('移动（父节点变化）');
+      box.appendChild(diffEl('div', 'diff-text del', '旧：' + (diffNodePath(state.diff.baseDoc, entry.baseParentId) || '（根）')));
+      box.appendChild(diffEl('div', 'diff-text add', '新：' + (diffNodePath(state.diff.targetDoc, entry.targetParentId) || '（根）')));
+    }
+    if (entry.kinds.indexOf('reordered') >= 0) {
+      section('排序');
+      box.appendChild(diffEl('div', 'diff-text', '同一父节点下的 children 顺序发生变化（已用 LCS 标出被移动的节点）。'));
+    }
+    if (entry.kinds.indexOf('refs') >= 0) {
+      section('引用变化');
+      for (var ra = 0; ra < entry.refsAdded.length; ra++) {
+        var ta = state.diff.targetDoc.nodes[entry.refsAdded[ra]];
+        box.appendChild(diffEl('div', 'diff-text add', '+ ' + (ta ? ta.text : entry.refsAdded[ra])));
+      }
+      for (var rr = 0; rr < entry.refsRemoved.length; rr++) {
+        var tr = state.diff.baseDoc.nodes[entry.refsRemoved[rr]];
+        box.appendChild(diffEl('div', 'diff-text del', '- ' + (tr ? tr.text : entry.refsRemoved[rr])));
+      }
+    }
+    if (entry.postDiff) {
+      section('帖子 diff · +' + entry.postDiff.addedLines + ' / -' + entry.postDiff.removedLines);
+      renderPostDiffSection(box, entry.postDiff);
+    }
+  }
+  function renderPostDiffSection(host, pd) {
+    var wrap = diffEl('div', 'diff-lines');
+    for (var i = 0; i < pd.ops.length; i++) {
+      var op = pd.ops[i];
+      var row = diffEl('div', 'diff-line ' + (op.type === 'insert' ? 'add' : (op.type === 'delete' ? 'del' : 'equal')));
+      var ln = op.type === 'insert' ? op.targetLine : op.baseLine;
+      row.appendChild(diffEl('span', 'ln', ln == null ? '' : String(ln)));
+      row.appendChild(diffEl('span', 'sign', op.type === 'insert' ? '+' : (op.type === 'delete' ? '-' : ' ')));
+      row.appendChild(diffEl('span', 'txt', op.text === '' ? ' ' : op.text));
+      wrap.appendChild(row);
+    }
+    if (!pd.ops.length) wrap.appendChild(diffEl('div', 'diff-empty', '（空帖子）'));
+    host.appendChild(wrap);
+  }
+  function locateDiff(entry) {
+    if (!state.diff) return;
+    var side = entry.side === 'base' ? 'base' : 'target';
+    var kind = side === 'base' ? state.diff.baseKind : state.diff.targetKind;
+    var version = side === 'base' ? state.diff.baseVersion : state.diff.targetVersion;
+    var nodeId = entry.nodeId;
+    closeDiffPage();
+    if (kind === 'current') {
+      if (state.readOnly) exitPreview().then(function () { locateNodeInCurrent(nodeId); });
+      else locateNodeInCurrent(nodeId);
+    } else if (version) {
+      previewVersion(version, nodeId);
+    }
+  }
+  function locateNodeInCurrent(nodeId) {
+    if (!state.doc || !state.doc.nodes[nodeId] || !state.layoutResult || !state.view) return false;
+    var pick = null, iid;
+    for (iid in state.layoutResult.pos) {
+      if (state.view.nodeOf[iid] === nodeId) { pick = iid; break; }
+    }
+    if (!pick) {
+      var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
+      if (home) { setFocus(home); pick = home; }
+    }
+    if (!pick) return false;
+    state.selectedIid = pick; state.selectedNodeId = nodeId; state.multiSel = {};
+    centerOnInstance(pick, 0.85);
+    recordVisit(nodeId, pick);
+    updateHUD();
+    renderVisit();
+    return true;
   }
   // toolbar wiring
   document.querySelectorAll('button[data-mode]').forEach(function (b) {
@@ -1301,6 +1583,13 @@
     else if (e.key === 'Escape') { e.preventDefault(); closeVersionsPanel(); }
   });
   document.getElementById('previewExit').addEventListener('click', exitPreview);
+  document.getElementById('diffClose').addEventListener('click', closeDiffPage);
+  document.getElementById('diffBase').addEventListener('change', function (e) {
+    state.diffBase = e.target.value; runDiff();
+  });
+  document.getElementById('diffTarget').addEventListener('change', function (e) {
+    state.diffTarget = e.target.value; runDiff();
+  });
   document.getElementById('searchClose').addEventListener('click', closeSearchModal);
   document.getElementById('searchInput').addEventListener('input', function (e) { renderSearchResults(e.target.value); });
   document.getElementById('searchModal').addEventListener('mousedown', function (e) { if (e.target === this) closeSearchModal(); });
