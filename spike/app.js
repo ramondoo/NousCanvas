@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v23';
+  var APP_VERSION = 'p4v24';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -575,6 +575,14 @@
     }
     if (!document.getElementById('feedbackModal').hidden) {
       if (e.key === 'Escape') { e.preventDefault(); closeFeedbackModal(); }
+      return;
+    }
+    if (!document.getElementById('aiSummaryModal').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeAISummary(); }
+      return;
+    }
+    if (!document.getElementById('aiMindmapModal').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeAIMindmap(); }
       return;
     }
     if (!document.getElementById('newDocModal').hidden) {
@@ -1375,6 +1383,14 @@
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
   }
+  function openAIMenu(btn) {
+    var items = [
+      { label: 'AI 总结当前文档', disabled: !state.doc, action: openAISummary },
+      { label: '文字生成思维图', action: openAIMindmap }
+    ];
+    var r = btn.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 4, items);
+  }
   function setLayoutMode(mode) {
     state.mode = mode === 'balanced' ? 'balanced' : 'right';
     recompute(); fitView();
@@ -1687,6 +1703,7 @@
   // toolbar wiring
   document.getElementById('displayBtn').addEventListener('click', function () { openDisplayMenu(this); });
   document.getElementById('editBtn').addEventListener('click', function () { openEditMenu(this); });
+  document.getElementById('aiBtn').addEventListener('click', function () { openAIMenu(this); });
   document.getElementById('helpBtn').addEventListener('click', function () { openHelpMenu(this); });
   document.getElementById('historyBtn').addEventListener('click', function () {
     if (state.versionsOpen) closeVersionsPanel(); else openVersionsPanel();
@@ -1723,6 +1740,26 @@
     if (e.isComposing || e.keyCode === 229 || feedbackText._composing) return;
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); submitFeedback(); }
     else if (e.key === 'Escape') { e.preventDefault(); closeFeedbackModal(); }
+  });
+  document.getElementById('aiSummaryClose').addEventListener('click', closeAISummary);
+  document.getElementById('aiSummaryCloseBtn').addEventListener('click', closeAISummary);
+  document.getElementById('aiSummaryModal').addEventListener('mousedown', function (e) { if (e.target === this) closeAISummary(); });
+  document.getElementById('aiSummaryCopy').addEventListener('click', function () {
+    copyText(document.getElementById('aiSummaryText').textContent);
+  });
+  document.getElementById('aiMindmapClose').addEventListener('click', closeAIMindmap);
+  document.getElementById('aiMindmapCancel').addEventListener('click', closeAIMindmap);
+  document.getElementById('aiMindmapGenerate').addEventListener('click', submitAIMindmap);
+  document.getElementById('aiMindmapModal').addEventListener('mousedown', function (e) { if (e.target === this) closeAIMindmap(); });
+  var aiMindmapText = document.getElementById('aiMindmapText');
+  aiMindmapText.addEventListener('compositionstart', function () { aiMindmapText._composing = true; });
+  aiMindmapText.addEventListener('compositionend', function () {
+    setTimeout(function () { aiMindmapText._composing = false; }, 0);
+  });
+  aiMindmapText.addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229 || aiMindmapText._composing) return;
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); submitAIMindmap(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeAIMindmap(); }
   });
   document.getElementById('previewExit').addEventListener('click', exitPreview);
   document.getElementById('diffClose').addEventListener('click', closeDiffPage);
@@ -2352,6 +2389,104 @@
       }
     }).then(function () {
       if (button) { button.disabled = false; button.textContent = '创建文档'; }
+    });
+  }
+  function openAISummary() {
+    if (!state.doc || !state.user) return;
+    var m = document.getElementById('aiSummaryModal');
+    var text = document.getElementById('aiSummaryText');
+    var source = document.getElementById('aiSummarySource');
+    var copy = document.getElementById('aiSummaryCopy');
+    if (m) m.hidden = false;
+    if (text) text.textContent = '正在总结…';
+    if (source) source.textContent = '';
+    if (copy) copy.disabled = true;
+    fetch('/api/ai/summary', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: state.docTitle || '', content: state.doc })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || '总结失败');
+      if (text) text.textContent = res.j.summary || '没有生成总结';
+      if (source) source.textContent = res.j.source === 'ai' ? 'AI 生成' : '本地整理';
+      if (copy) copy.disabled = false;
+    }).catch(function (e) {
+      if (text) text.textContent = '总结失败：' + (e && e.message ? e.message : '未知错误');
+      if (source) source.textContent = '';
+    });
+  }
+  function closeAISummary() {
+    var m = document.getElementById('aiSummaryModal');
+    if (m) {
+      m.hidden = true;
+      if (m.contains(document.activeElement)) document.activeElement.blur();
+    }
+  }
+  function openAIMindmap() {
+    if (!state.user) return;
+    closeAISummary(); closeDocsModal(); closeNewDocModal(); closeShareModal(); closeRefModal(); closeFeedbackModal();
+    var m = document.getElementById('aiMindmapModal');
+    if (m) m.hidden = false;
+    var text = document.getElementById('aiMindmapText');
+    var status = document.getElementById('aiMindmapStatus');
+    var btn = document.getElementById('aiMindmapGenerate');
+    if (text) text.value = '';
+    if (status) { status.textContent = '快捷键：⌘Enter 生成'; status.className = 'ai-status'; }
+    if (btn) { btn.disabled = false; btn.textContent = '生成思维图'; }
+    if (text) setTimeout(function () { text.focus(); }, 0);
+  }
+  function closeAIMindmap() {
+    var m = document.getElementById('aiMindmapModal');
+    if (m) {
+      m.hidden = true;
+      if (m.contains(document.activeElement)) document.activeElement.blur();
+    }
+  }
+  function submitAIMindmap() {
+    if (!state.user) return;
+    var textEl = document.getElementById('aiMindmapText');
+    var status = document.getElementById('aiMindmapStatus');
+    var btn = document.getElementById('aiMindmapGenerate');
+    var source = textEl ? textEl.value.trim() : '';
+    if (source.length < 2) {
+      if (status) { status.textContent = '请先输入文字'; status.className = 'ai-status error'; }
+      if (textEl) textEl.focus();
+      return;
+    }
+    if (btn && btn.disabled) return;
+    if (btn) { btn.disabled = true; btn.textContent = '生成中…'; }
+    if (status) { status.textContent = 'AI 正在整理…'; status.className = 'ai-status'; }
+    fetch('/api/ai/mindmap', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: source })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || '生成失败');
+      var title = (res.j && res.j.title) || 'AI 思维图';
+      var content = res.j && res.j.content;
+      if (!content || !content.rootId || !content.nodes) throw new Error('生成结果无效');
+      if (status) status.textContent = '正在创建新文档…';
+      return fetch('/api/documents', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title })
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+      }).then(function (created) {
+        if (!created.ok) throw new Error((created.j && created.j.error) || '创建文档失败');
+        var id = created.j.document && created.j.document.id;
+        if (!id) throw new Error('创建文档失败');
+        return fetch('/api/documents/' + encodeURIComponent(id) + '/content', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ schemaVersion: 1, content: content })
+        }).then(function (r) { if (!r.ok) throw new Error('保存思维图失败'); return { id: id }; });
+      });
+    }).then(function (created) {
+      closeAIMindmap();
+      return loadDocuments().then(function () { openDocument(created.id); });
+    }).catch(function (e) {
+      if (status) { status.textContent = '生成失败：' + (e && e.message ? e.message : '未知错误'); status.className = 'ai-status error'; }
+      if (btn) { btn.disabled = false; btn.textContent = '生成思维图'; }
     });
   }
   function crdtKey() { return 'mymind.yjs.' + (state.docId || 'shared'); }

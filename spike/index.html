@@ -90,6 +90,15 @@
   .feedback-textarea:focus { border-color: var(--accent); }
   .feedback-status { min-height: 18px; color: var(--muted); font-size: 12px; margin-top: 8px; }
   .feedback-status.error { color: #b91c1c; }
+  .ai-panel { width: 620px; }
+  .ai-source { color: var(--muted); font-size: 11px; margin: -2px 0 8px; }
+  .ai-summary-text { white-space: pre-wrap; line-height: 1.75; max-height: 58vh; overflow: auto; padding: 10px 12px;
+    background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+  .ai-textarea { width: 100%; min-height: 190px; resize: vertical; box-sizing: border-box; border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; font: inherit; line-height: 1.65; outline: none; }
+  .ai-textarea:focus { border-color: var(--accent); }
+  .ai-status { min-height: 18px; color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .ai-status.error { color: #b91c1c; }
   .grp { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
   #topbar button { flex: 0 0 auto; white-space: nowrap; }
   .kbd { margin-left: 3px; color: var(--muted); font-size: 11px; }
@@ -306,6 +315,7 @@
 <header id="topbar">
     <button id="fileBtn" title="文件：新建、我的文档、分享当前文档">文件</button>
     <button id="editBtn" title="编辑菜单：⌘F 搜索 / Shift+Tab 加引用 / Tab 加子节点 / Enter 加同级 / F2 重命名 / Delete 删除">编辑</button>
+    <button id="aiBtn" title="AI：总结当前文档、文字生成思维图">AI</button>
     <button id="historyBtn" title="历史：保存版本 / 查看版本历史">历史</button>
     <button id="displayBtn" title="显示：布局、层级、适配视图">显示</button>
     <button id="helpBtn" title="帮助：演示 / 样例、反馈问题">帮助</button>
@@ -486,10 +496,39 @@
       <div id="feedbackStatus" class="feedback-status">快捷键：⌘Enter 提交</div>
     </div>
   </div>
+  <div id="aiSummaryModal" class="modal" hidden>
+    <div class="modal-panel ai-panel">
+      <div class="docs-head">
+        <div class="modal-title">AI 总结</div>
+        <button id="aiSummaryClose" title="关闭">×</button>
+      </div>
+      <div id="aiSummarySource" class="ai-source"></div>
+      <div id="aiSummaryText" class="ai-summary-text">正在总结…</div>
+      <div class="modal-actions">
+        <button id="aiSummaryCopy" disabled>复制总结</button>
+        <button id="aiSummaryCloseBtn">关闭</button>
+      </div>
+    </div>
+  </div>
+  <div id="aiMindmapModal" class="modal" hidden>
+    <div class="modal-panel ai-panel">
+      <div class="docs-head">
+        <div class="modal-title">文字生成思维图</div>
+        <button id="aiMindmapClose" title="关闭">×</button>
+      </div>
+      <div class="feedback-hint">粘贴或输入文字，AI 会自动整理成一份新的思维导图。当前文档不会被覆盖。</div>
+      <textarea id="aiMindmapText" class="ai-textarea" maxlength="20000" placeholder="例如：项目背景、目标用户、核心功能、里程碑…"></textarea>
+      <div class="modal-actions">
+        <button id="aiMindmapCancel">取消</button>
+        <button id="aiMindmapGenerate" class="primary">生成思维图</button>
+      </div>
+      <div id="aiMindmapStatus" class="ai-status">快捷键：⌘Enter 生成</div>
+    </div>
+  </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v23"></script>
+<script src="./app.js?v=p4v24"></script>
 </body>
 </html>

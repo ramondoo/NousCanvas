@@ -68,6 +68,16 @@ try {
   const docA = ra.login.body.documents[0];
   const feedback = await req('a', '/api/feedback', { method: 'POST', body: JSON.stringify({ message: 'smoke feedback', docId: docA.id, docTitle: docA.title }) });
   const feedbackUnauth = await req('x', '/api/feedback', { method: 'POST', body: JSON.stringify({ message: 'smoke feedback' }) });
+  const sampleDoc = {
+    rootId: 'root',
+    nodes: {
+      root: { id: 'root', parentId: null, text: '测试文档', children: ['a'], refs: [], collapsed: false, post: '' },
+      a: { id: 'a', parentId: 'root', text: '分支 A', children: [], refs: [], collapsed: false, post: '' }
+    }
+  };
+  const aiSummary = await req('a', '/api/ai/summary', { method: 'POST', body: JSON.stringify({ title: '测试文档', content: sampleDoc }) });
+  const aiMindmap = await req('a', '/api/ai/mindmap', { method: 'POST', body: JSON.stringify({ text: '产品规划\n- 用户\n  - 登录\n- 功能' }) });
+  const aiUnauth = await req('x', '/api/ai/summary', { method: 'POST', body: JSON.stringify({ title: 'x', content: sampleDoc }) });
   const created = await req('a', '/api/documents', { method: 'POST', body: JSON.stringify({ title: 'A second' }) });
   const doc2 = created.body.document;
   const inviteB = await req('a', '/api/documents/' + doc2.id + '/invites', { method: 'POST', body: JSON.stringify({ email: B.email }) });
@@ -117,6 +127,11 @@ try {
     created: created.status,
     feedback: feedback.status,
     feedbackUnauth: feedbackUnauth.status,
+    aiSummary: aiSummary.status,
+    aiSummaryHasText: !!(aiSummary.body && aiSummary.body.summary),
+    aiMindmap: aiMindmap.status,
+    aiMindmapNodes: aiMindmap.body && aiMindmap.body.content ? Object.keys(aiMindmap.body.content.nodes || {}).length : -1,
+    aiUnauth: aiUnauth.status,
     inviteB: inviteB.status + ':' + (inviteB.body && inviteB.body.status),
     registerB: rb.login.status,
     bDocs: bDocs.body.documents ? bDocs.body.documents.length : -1,
@@ -137,6 +152,7 @@ try {
   ok = unauth.status === 401 && mismatch.status === 400 && ra.reg.status === 200 && out.verificationRequired &&
     unverifiedLogin === 403 && created.status === 200 &&
     feedback.status === 200 && feedbackUnauth.status === 401 &&
+    aiSummary.status === 200 && out.aiSummaryHasText && aiMindmap.status === 200 && out.aiMindmapNodes >= 3 && aiUnauth.status === 401 &&
     inviteB.body.status === 'invited' && rb.login.status === 200 && bDocs.body.documents.length === 1 && bContent.status === 200 &&
     cDenied.status === 403 && cInviteByB.status === 403 && inviteC.body.status === 'added' && cAllowed.status === 200 &&
     up.status === 200 && imgB.status === 200 && imgC.status === 200 && imgNoAuth.status === 401 &&

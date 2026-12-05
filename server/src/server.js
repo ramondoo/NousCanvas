@@ -385,9 +385,125 @@ function deleteDocumentData(docId) {
   return { uploads: uploads.length };
 }
 
+// ---- optional AI provider + local fallback ----
+const aiBaseUrl = (process.env.AI_BASE_URL || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
+const aiApiKey = process.env.AI_API_KEY || process.env.OPENAI_API_KEY || '';
+const aiModel = process.env.AI_MODEL || 'gpt-4o-mini';
+
+async function askAI(system, user, maxTokens) {
+  if (!aiApiKey) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const r = await fetch(aiBaseUrl + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + aiApiKey },
+      body: JSON.stringify({
+        model: aiModel,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        temperature: 0.2,
+        max_tokens: maxTokens || 800
+      }),
+      signal: controller.signal
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const text = j && j.choices && j.choices[0] && j.choices[0].message ? j.choices[0].message.content : '';
+    return text ? String(text) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function validDocContent(content) {
+  return !!(content && typeof content === 'object' && typeof content.rootId === 'string' &&
+    content.nodes && typeof content.nodes === 'object' && content.nodes[content.rootId]);
+}
+
+function cleanMindmapText(value) {
+  return String(value == null ? '' : value)
+    .replace(/\r/g, '')
+    .replace(/^#{1,6}\s*/, '')
+    .replace(/^[-*+]\s+/, '')
+    .replace(/^\d+[.)]\s+/, '')
+    .replace(/[*_`~]/g, '')
+    .trim()
+    .slice(0, 120);
+}
+
 // ---- CRDT state (one Y.Doc per document) ----
 const ydocs = new Map();
 const ydocTimers = new Map();
+
+function localDocSummary(content, title) {
+  const nodes = content.nodes;
+  const root = nodes[content.rootId];
+  let count = 0, posts = 0, maxDepth = 0;
+  const postNodes = [];
+  const seen = new Set();
+  function walk(id, depth) {
+    if (!id || seen.has(id) || depth > 20) return;
+    const n = nodes[id];
+    if (!n) return;
+    seen.add(id); count++; maxDepth = Math.max(maxDepth, depth);
+    if (String(n.post || '').trim()) { posts++; if (postNodes.length < 3) postNodes.push(n); }
+    for (const childId of (n.children || [])) walk(childId, depth + 1);
+  }
+  walk(content.rootId, 0);
+  const rootText = String((root && root.text) || title || '当前文档').trim() || '当前文档';
+  const branches = ((root && root.children) || []).map((id) => nodes[id]).filter(Boolean);
+  const lines = [];
+  lines.push('《' + rootText + '》');
+  lines.push('共 ' + count + ' 个节点、' + posts + ' 条帖子，最大层级 ' + (maxDepth + 1) + ' 层。');
+  if (branches.length) {
+    lines.push('主要分支：');
+    branches.slice(0, 8).forEach((n) => {
+      const kids = (n.children || []).length;
+      lines.push('• ' + (n.text || '未命名') + (kids ? '（' + kids + ' 个子节点）' : ''));
+    });
+    if (branches.length > 8) lines.push('• …还有 ' + (branches.length - 8) + ' 个分支');
+  } else {
+    lines.push('当前只有中心主题，可以继续添加子节点展开内容。');
+  }
+  if (postNodes.length) {
+    lines.push('帖子摘录：');
+    postNodes.forEach((n) => lines.push('• ' + (n.text || '节点') + '：' + String(n.post || '').trim().replace(/\s+/g, ' ').slice(0, 80)));
+  }
+  return lines.join('\n');
+}
+
+function outlineForAI(content) {
+  const nodes = content.nodes;
+  const lines = [];
+  const seen = new Set();
+  function walk(id, depth) {
+    if (!id || seen.has(id) || depth > 5 || lines.length > 180) return;
+    const n = nodes[id];
+    if (!n) return;
+    seen.add(id);
+    lines.push('  '.repeat(depth) + '- ' + String(n.text || '').replace(/\s+/g, ' ').slice(0, 100));
+    for (const childId of (n.children || [])) walk(childId, depth + 1);
+  }
+  walk(content.rootId, 0);
+  return lines.join('\n').slice(0, 14000);
+}
+
+function parseAITree(text) {
+  const s = String(text || '');
+  const start = s.indexOf('{'), end = s.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const tree = JSON.parse(s.slice(start, end + 1));
+    if (!tree || typeof tree !== 'object') return null;
+    if (!tree.title && !Array.isArray(tree.children)) return null;
+    return tree;
+  } catch {
+    return null;
+  }
+}
+
 function ensureYDoc(docId) {
   if (ydocs.has(docId)) return ydocs.get(docId);
   // Important: do NOT hydrate from DB here. Clients may also have hydrated the
@@ -398,6 +514,69 @@ function ensureYDoc(docId) {
   ydocs.set(docId, y);
   return y;
 }
+
+function mindmapDocFromTree(title, tree) {
+  const rootTitle = String(title || (tree && tree.title) || 'AI 思维图').trim().slice(0, 120) || 'AI 思维图';
+  const nodes = {};
+  let seq = 0;
+  function add(parentId, text) {
+    if (seq >= 400) return null;
+    const id = parentId ? 'n' + (++seq) : 'root';
+    nodes[id] = { id, parentId: parentId || null, text: String(text || '').trim().slice(0, 120) || '（空）', children: [], refs: [], collapsed: false, post: '' };
+    if (parentId && nodes[parentId]) nodes[parentId].children.push(id);
+    return id;
+  }
+  const rootId = add(null, rootTitle);
+  function walk(items, parentId, depth) {
+    if (!Array.isArray(items) || depth > 8) return;
+    for (const item of items) {
+      if (seq >= 400) return;
+      if (!item) continue;
+      const text = typeof item === 'string' ? item : item.text;
+      if (!text) continue;
+      const id = add(parentId, text);
+      if (id && item && Array.isArray(item.children)) walk(item.children, id, depth + 1);
+    }
+  }
+  if (tree && Array.isArray(tree.children)) walk(tree.children, rootId, 1);
+  return { rootId, nodes };
+}
+
+function localMindmap(text) {
+  const original = String(text || '').trim().slice(0, 20000);
+  let lines = original.split('\n').map((s) => s.replace(/\s+$/, '')).filter((s) => s.trim());
+  let rootTitle = '文字整理';
+  const firstHeading = lines.length ? /^#{1,6}\s+(.+)$/.exec(lines[0]) : null;
+  if (firstHeading) {
+    rootTitle = cleanMindmapText(firstHeading[1]) || rootTitle;
+    lines.shift();
+  } else if (lines.length > 1 && !/^([-*+]|\d+[.)])\s+/.test(lines[0])) {
+    rootTitle = cleanMindmapText(lines.shift()) || rootTitle;
+  }
+  const tree = { title: rootTitle, children: [] };
+  const stack = [{ level: 0, node: tree }];
+  for (const line of lines) {
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    const bullet = /^(\s*)([-*+]|\d+[.)])\s+(.+)$/.exec(line);
+    let level, value;
+    if (heading) { level = heading[1].length; value = heading[2]; }
+    else if (bullet) { level = 2 + Math.floor(bullet[1].length / 2); value = bullet[3]; }
+    else { level = 1; value = line; }
+    value = cleanMindmapText(value);
+    if (!value) continue;
+    while (stack.length > 1 && stack[stack.length - 1].level >= level) stack.pop();
+    const node = { text: value, children: [] };
+    stack[stack.length - 1].node.children.push(node);
+    stack.push({ level, node });
+  }
+  if (!tree.children.length) {
+    const parts = original.split(/[。！？!?；;\n]+/).map(cleanMindmapText).filter(Boolean);
+    const list = (parts.length ? parts : [rootTitle]).slice(0, 40);
+    tree.children = list.map((t) => ({ text: t, children: [] }));
+  }
+  return { title: rootTitle, content: mindmapDocFromTree(rootTitle, tree), source: 'local' };
+}
+
 function b64(update) { return Buffer.from(update).toString('base64'); }
 function updateHasYState(update) {
   if (!update || !update.length) return false;
@@ -784,6 +963,44 @@ app.post('/api/feedback', async (req, reply) => {
     'INSERT INTO feedback (id, user_id, email, doc_id, doc_title, page, user_agent, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(id, user.id, user.email, docId, docTitle, page, userAgent, message, Date.now());
   return { ok: true, id };
+});
+
+app.post('/api/ai/summary', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = req.body || {};
+  const content = body.content;
+  if (!validDocContent(content)) return reply.code(400).send({ error: 'invalid document' });
+  const title = String(body.title || '').slice(0, 120);
+  const outline = outlineForAI(content);
+  const ai = await askAI(
+    '你是 MyMind 的中文文档总结助手。只输出简洁、准确的中文总结，不要编造文档中没有的内容，不要输出 Markdown 代码块。',
+    '请总结这份思维导图文档。标题：' + (title || '未命名') + '\n\n文档大纲：\n' + outline,
+    700
+  );
+  const summary = (ai && ai.trim()) ? ai.trim() : localDocSummary(content, title);
+  return { summary, source: ai && ai.trim() ? 'ai' : 'local' };
+});
+
+app.post('/api/ai/mindmap', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = req.body || {};
+  const text = String(body.text || '').trim().slice(0, 20000);
+  if (text.length < 2) return reply.code(400).send({ error: 'text required' });
+  const ai = await askAI(
+    '你是中文思维导图整理助手。把用户输入整理成树形结构，只输出严格 JSON，不要解释，不要 Markdown 代码块。格式：{"title":"中心主题","children":[{"text":"分支","children":[{"text":"子分支","children":[]}]}]}。',
+    '请整理以下文字：\n' + text,
+    1600
+  );
+  const tree = parseAITree(ai);
+  if (tree) {
+    const content = mindmapDocFromTree(tree.title, tree);
+    if (validDocContent(content)) {
+      return { title: String(tree.title || 'AI 思维图').trim().slice(0, 120) || 'AI 思维图', content, source: 'ai' };
+    }
+  }
+  return localMindmap(text);
 });
 
 app.get('/api/documents/:docId/content', async (req, reply) => {
