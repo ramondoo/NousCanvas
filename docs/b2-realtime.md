@@ -37,6 +37,9 @@ node test/ws-smoke.mjs
 - 同一标签刷新：同一用户；关闭标签后重开：新访客。
 - 不同浏览器/不同进程、同一浏览器的新标签：不同 clientId → **不同用户**。
 - 复制标签页可能复制 sessionStorage → 同 clientId；服务端按 clientId **合并为同一用户**（一个用户可挂多个连接，广播发到所有连接）。
+- **强制两个页面同一用户**：地址带相同 `?cid=`，例如
+  `http://localhost:8787/?cid=alice`（两个页面都用这个）→ 同一 clientId、同一用户。
+  不带 `cid` 时保持“每标签独立”。
 
 ## 限制（B3 处理）
 - 仍是 **last-write-wins**：并发编辑会覆盖；`revision` 目前只用于提示/广播，不做合并。

@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'm1s6';
+  var APP_VERSION = 'm1s7';
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {
@@ -1060,16 +1060,24 @@
 
   function ensureClientIdentity() {
     if (state.clientId) return;
-    try { state.clientId = sessionStorage.getItem('mymind-client-id') || ''; } catch (e) { state.clientId = ''; }
-    if (!state.clientId) {
-      state.clientId = 'c' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36);
-      try { sessionStorage.setItem('mymind-client-id', state.clientId); } catch (e) {}
+    var fromUrl = '';
+    try { fromUrl = new URLSearchParams(location.search).get('cid') || ''; } catch (e) { fromUrl = ''; }
+    fromUrl = fromUrl.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+    if (fromUrl) {
+      state.clientId = fromUrl;
+      try { sessionStorage.setItem('mymind-client-id', fromUrl); } catch (e) {}
+    } else {
+      try { state.clientId = sessionStorage.getItem('mymind-client-id') || ''; } catch (e) { state.clientId = ''; }
+      if (!state.clientId) {
+        state.clientId = 'c' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36);
+        try { sessionStorage.setItem('mymind-client-id', state.clientId); } catch (e) {}
+      }
     }
     var colors = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d'];
     var h = 0;
     for (var i = 0; i < state.clientId.length; i++) h = (h * 31 + state.clientId.charCodeAt(i)) >>> 0;
     state.clientColor = colors[h % colors.length];
-    state.clientName = '访客-' + state.clientId.slice(-4);
+    state.clientName = '访客-' + (state.clientId.length > 8 ? state.clientId.slice(-4) : state.clientId);
   }
   function connectWS() {
     try {
