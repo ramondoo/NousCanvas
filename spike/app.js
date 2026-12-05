@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v19';
+  var APP_VERSION = 'p4v20';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -918,7 +918,10 @@
   }
   function closeRefModal() {
     var m = document.getElementById('refModal');
-    if (m) m.hidden = true;
+    if (m) {
+      m.hidden = true;
+      if (m.contains(document.activeElement)) document.activeElement.blur();
+    }
     state.refPendingTargetId = null;
   }
   function renderRefResults(keyword) {
@@ -1340,11 +1343,12 @@
     var canDelete = false;
     for (var k in ids) if (k !== state.doc.rootId) canDelete = true;
     var items = [];
+    items.push({ label: '加引用节点 (Shift+Tab)', action: openRefModal });
+    items.push({ sep: true });
     items.push({ label: '加子节点 (Tab)', action: addChildToSelected });
     items.push({ label: '加同级 (Enter)', disabled: !hasSel || isRoot, action: addSiblingToSelected });
     items.push({ label: '重命名 (F2)', disabled: !hasSel, action: startRename });
     items.push({ label: '删除 (Delete)', disabled: !canDelete, action: deleteSelected });
-    items.push({ label: '加引用节点 (Shift+Tab)', action: openRefModal });
     items.push({ sep: true });
     items.push({ label: '撤销 (⌘Z)', disabled: !canUndoNow(), action: undo });
     items.push({ label: '重做 (⇧⌘Z)', disabled: !canRedoNow(), action: redo });
