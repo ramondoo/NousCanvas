@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v13';
+  var APP_VERSION = 'p4v14';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -2031,8 +2031,10 @@
       state.deletingDoc = null;
       state.documents = (res.j && res.j.documents) || state.documents.filter(function (d) { return d.id !== doc.id; });
       if (state.docId === doc.id) {
+        var keepList = state.docsOpen;
         clearActiveDocument();
-        if (state.documents.length) openDocument(state.documents[0].id);
+        if (keepList) renderDocsList();
+        else if (state.documents.length) openDocument(state.documents[0].id);
         else openNewDocModal();
       } else if (state.docsOpen) {
         renderDocsList();
@@ -2051,8 +2053,10 @@
       return;
     }
     if (state.docId === docId) {
+      var keepList = state.docsOpen;
       clearActiveDocument();
-      if (state.documents.length) openDocument(state.documents[0].id);
+      if (keepList) renderDocsList();
+      else if (state.documents.length) openDocument(state.documents[0].id);
       else openNewDocModal();
     } else if (state.docsOpen) {
       renderDocsList();
