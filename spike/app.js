@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v14';
+  var APP_VERSION = 'p4v15';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -2580,7 +2580,15 @@
     document.getElementById('docsModal').addEventListener('mousedown', function (e) { if (e.target === this) closeDocsModal(); });
     document.getElementById('newDocCancel').addEventListener('click', closeNewDocModal);
     document.getElementById('newDocCreate').addEventListener('click', createDocFromUI);
-    document.getElementById('newDocTitle').addEventListener('keydown', function (e) {
+    var newDocInput = document.getElementById('newDocTitle');
+    newDocInput.addEventListener('compositionstart', function () { newDocInput._composing = true; });
+    newDocInput.addEventListener('compositionend', function () {
+      setTimeout(function () { newDocInput._composing = false; }, 0);
+    });
+    newDocInput.addEventListener('keydown', function (e) {
+      // Enter is also used to confirm Chinese/Japanese IME candidates. Do not
+      // treat that Enter as "create document".
+      if (e.isComposing || e.keyCode === 229 || newDocInput._composing) return;
       if (e.key === 'Enter') { e.preventDefault(); createDocFromUI(); }
     });
     document.getElementById('newDocModal').addEventListener('mousedown', function (e) { if (e.target === this) closeNewDocModal(); });
