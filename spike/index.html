@@ -92,6 +92,8 @@
   .ctxmenu .item:hover { background: #eff6ff; }
   .ctxmenu .item.header { color: var(--muted); cursor: default; font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
   .ctxmenu .item.header:hover { background: transparent; }
+  .ctxmenu .item.disabled { opacity: .42; cursor: not-allowed; }
+  .ctxmenu .item.disabled:hover { background: transparent; }
   .ctxmenu .sep { height: 1px; background: var(--line); margin: 4px 2px; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   .edit-layer { position: fixed; z-index: 40; pointer-events: none; transform-origin: 0 0; overflow: visible; }
@@ -312,18 +314,8 @@
       </select>
     </div>
     <div class="grp">
-      <span class="lbl">生成</span>
-      <button data-gen="300">300 节点</button>
-      <button data-gen="1000">1000</button>
-      <button data-gen="2000">2000</button>
-    </div>
-    <div class="grp">
-      <button id="addChildBtn">加子节点</button>
-      <button id="addSiblingBtn">加同级</button>
-      <button id="renameBtn">重命名</button>
-      <button id="deleteBtn">删除</button>
-      <button id="undoBtn">撤销</button>
-      <button id="redoBtn">重做</button>
+      <button id="editBtn">编辑</button>
+      <button id="demoBtn">演示</button>
     </div>
     <div class="grp">
       <button id="searchBtn" onclick="window.__mmOpenSearch && window.__mmOpenSearch()">搜索定位</button>
@@ -475,6 +467,6 @@
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v4"></script>
+<script src="./app.js?v=p4v5"></script>
 </body>
 </html>

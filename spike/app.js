@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v4';
+  var APP_VERSION = 'p4v5';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -478,9 +478,10 @@
       (function (it) {
         if (it.sep) { var s = document.createElement('div'); s.className = 'sep'; menuEl.appendChild(s); return; }
         var d = document.createElement('div');
-        d.className = 'item' + (it.header ? ' header' : '');
+        d.className = 'item' + (it.header ? ' header' : '') + (it.disabled ? ' disabled' : '');
         d.textContent = it.label;
-        if (!it.header) d.addEventListener('click', function (ev) { ev.stopPropagation(); var fn = it.action; hideMenu(); if (fn) fn(); });
+        if (it.disabled) d.setAttribute('aria-disabled', 'true');
+        else if (!it.header) d.addEventListener('click', function (ev) { ev.stopPropagation(); var fn = it.action; hideMenu(); if (fn) fn(); });
         menuEl.appendChild(d);
       })(items[i]);
     }
@@ -1281,14 +1282,57 @@
     }
   }
   function setReadOnlyUI() {
-    var ids = ['addChildBtn', 'addSiblingBtn', 'renameBtn', 'deleteBtn', 'undoBtn', 'redoBtn', 'refBtn', 'versionCommit', 'versionMessage'];
+    var ids = ['editBtn', 'demoBtn', 'refBtn', 'versionCommit', 'versionMessage'];
     for (var i = 0; i < ids.length; i++) {
       var el = document.getElementById(ids[i]);
       if (el) el.disabled = state.readOnly;
     }
-    var gens = document.querySelectorAll('button[data-gen]');
-    for (var j = 0; j < gens.length; j++) gens[j].disabled = state.readOnly;
     updateUndoButtons();
+  }
+  function canUndoNow() {
+    if (state.readOnly) return false;
+    if (state.crdtActive) return !!(state.yUndo && state.yUndo.canUndo());
+    return !!(state.history && state.history.canUndo());
+  }
+  function canRedoNow() {
+    if (state.readOnly) return false;
+    if (state.crdtActive) return !!(state.yUndo && state.yUndo.canRedo());
+    return !!(state.history && state.history.canRedo());
+  }
+  function generateSample(n) {
+    if (state.readOnly) return;
+    if (Object.keys(state.doc.nodes).length > 1 && !window.confirm('生成样例会覆盖当前文档，且不可恢复。建议先保存一个版本。继续？')) return;
+    state.doc = MM.generateTree({ count: n, depth: 7 });
+    state.focusInstanceId = null; state.selectedIid = null; state.selectedNodeId = null;
+    state.visitHistory = [];
+    recompute(); centerOnRoot(0.85); if (state.crdtActive) crdtSyncLocal(); else scheduleSave(true);
+  }
+  function openEditMenu(btn) {
+    if (state.readOnly || !state.doc) return;
+    var hasSel = !!state.selectedNodeId;
+    var isRoot = state.selectedNodeId === state.doc.rootId;
+    var ids = selectedNodeIds();
+    var canDelete = false;
+    for (var k in ids) if (k !== state.doc.rootId) canDelete = true;
+    var items = [{ header: true, label: '编辑' }];
+    items.push({ label: '加子节点 (Tab)', action: addChildToSelected });
+    items.push({ label: '加同级 (Enter)', disabled: !hasSel || isRoot, action: addSiblingToSelected });
+    items.push({ label: '重命名 (F2)', disabled: !hasSel, action: startRename });
+    items.push({ label: '删除 (Delete)', disabled: !canDelete, action: deleteSelected });
+    items.push({ sep: true });
+    items.push({ label: '撤销 (⌘Z)', disabled: !canUndoNow(), action: undo });
+    items.push({ label: '重做 (⇧⌘Z)', disabled: !canRedoNow(), action: redo });
+    var r = btn.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 4, items);
+  }
+  function openDemoMenu(btn) {
+    if (state.readOnly || !state.doc) return;
+    var items = [{ header: true, label: '演示 / 样例' }];
+    items.push({ label: '生成 300 节点样例', action: function () { generateSample(300); } });
+    items.push({ label: '生成 1000 节点样例', action: function () { generateSample(1000); } });
+    items.push({ label: '生成 2000 节点样例', action: function () { generateSample(2000); } });
+    var r = btn.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 4, items);
   }
   // --------------------------- version diff (P2) ---------------------------
   var DIFF_CURRENT = 'current';
@@ -1583,25 +1627,10 @@
     state.depthLimit = parseInt(e.target.value, 10) || 0;
     recompute(); fitView();
   });
-  document.querySelectorAll('button[data-gen]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      if (state.readOnly) return;
-      if (Object.keys(state.doc.nodes).length > 1 && !window.confirm('生成样例会覆盖当前文档，且不可恢复。建议先保存一个版本。继续？')) return;
-      var n = parseInt(b.getAttribute('data-gen'), 10);
-      state.doc = MM.generateTree({ count: n, depth: 7 });
-      state.focusInstanceId = null; state.selectedIid = null; state.selectedNodeId = null;
-      state.visitHistory = [];
-      recompute(); centerOnRoot(0.85); if (state.crdtActive) crdtSyncLocal(); else scheduleSave(true);
-    });
-  });
+  document.getElementById('editBtn').addEventListener('click', function () { openEditMenu(this); });
+  document.getElementById('demoBtn').addEventListener('click', function () { openDemoMenu(this); });
   document.getElementById('refBtn').addEventListener('click', openRefModal);
   document.getElementById('fitBtn').addEventListener('click', fitView);
-  document.getElementById('addChildBtn').addEventListener('click', addChildToSelected);
-  document.getElementById('addSiblingBtn').addEventListener('click', addSiblingToSelected);
-  document.getElementById('renameBtn').addEventListener('click', startRename);
-  document.getElementById('deleteBtn').addEventListener('click', deleteSelected);
-  document.getElementById('undoBtn').addEventListener('click', undo);
-  document.getElementById('redoBtn').addEventListener('click', redo);
   document.getElementById('refCancel').addEventListener('click', closeRefModal);
   document.getElementById('refConfirm').addEventListener('click', confirmRef);
   document.getElementById('refSearch').addEventListener('input', function (e) { renderRefResults(e.target.value); });
