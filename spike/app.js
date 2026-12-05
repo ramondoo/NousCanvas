@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v2';
+  var APP_VERSION = 'p4v3';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -149,14 +149,13 @@
 
   function updateCrumb() {
     crumbEl.innerHTML = '';
-    if (!state.focusInstanceId) {
-      var e = document.createElement('span');
-      e.className = 'empty'; e.textContent = '未聚焦 · 单击选中，双击节点聚焦；引用节点以虚线 ↗ 标识';
-      crumbEl.appendChild(e); return;
-    }
     function seg(label, cls, onClick) { var s = document.createElement('span'); s.className = cls; s.textContent = label; if (onClick) s.addEventListener('click', onClick); crumbEl.appendChild(s); }
     function sep() { var s = document.createElement('span'); s.className = 'sep'; s.textContent = '›'; crumbEl.appendChild(s); }
-    seg('全图', 'seg', function () { setFocus(null); }); sep();
+    if (!state.focusInstanceId) {
+      seg('全部', 'cur');
+      return;
+    }
+    seg('全部', 'seg', function () { setFocus(null); }); sep();
     var path = MM.computeBreadcrumb(state.doc, state.instTree, state.focusInstanceId);
     for (var i = 0; i < path.length; i++) {
       (function (node, last) {
@@ -504,11 +503,11 @@
     function choose() { setSelOnly(instanceId); }
     if (state.readOnly) {
       var ro = [{ header: true, label: node.text }];
-      ro.push({ label: '聚焦此节点', action: function () { setFocus(instanceId); } });
+      ro.push({ label: '只看这个分支', action: function () { setFocus(instanceId); } });
       if (home && home !== instanceId) ro.push({ label: '打开原始节点', action: function () { setFocus(home); } });
       if (node.post && String(node.post).trim()) ro.push({ label: '查看帖子…', action: function () { choose(); openPostEditor(nodeId); } });
       ro.push({ label: '复制节点文本', action: function () { copyText(node.text); } });
-      if (state.focusInstanceId) ro.push({ label: '退出聚焦', action: function () { setFocus(null); } });
+      if (state.focusInstanceId) ro.push({ label: '返回全部', action: function () { setFocus(null); } });
       ro.push({ sep: true });
       ro.push({ label: '返回当前文档', action: exitPreview });
       return ro;
@@ -526,7 +525,7 @@
     items.push({ label: '粘贴为子节点', action: function () { choose(); pasteIntoSelected(); } });
     if (nodeId !== state.doc.rootId) items.push({ label: '剪切子树', action: function () { choose(); cutSelected(); } });
     items.push({ sep: true });
-    items.push({ label: '聚焦此节点', action: function () { setFocus(instanceId); } });
+    items.push({ label: '只看这个分支', action: function () { setFocus(instanceId); } });
     items.push({ label: node.collapsed ? '展开子树' : '折叠子树', action: function () { var before = MM.cloneDoc(state.doc); node.collapsed = !node.collapsed; commitMutation(before); recompute(); } });
     if (home && home !== instanceId) {
       items.push({ sep: true });
@@ -534,7 +533,7 @@
     }
     if (state.focusInstanceId) {
       items.push({ sep: true });
-      items.push({ label: '退出聚焦', action: function () { setFocus(null); } });
+      items.push({ label: '返回全部', action: function () { setFocus(null); } });
     }
     return items;
   }
@@ -548,7 +547,7 @@
       showMenu(e.clientX, e.clientY, buildNodeMenu(hit));
     } else {
       var items = [{ header: true, label: '画布' }, { label: '适配视图', action: fitView }];
-      if (state.focusInstanceId) items.push({ label: '退出聚焦', action: function () { setFocus(null); } });
+      if (state.focusInstanceId) items.push({ label: '返回全部', action: function () { setFocus(null); } });
       if (state.readOnly) items.push({ label: '返回当前文档', action: exitPreview });
       showMenu(e.clientX, e.clientY, items);
     }
@@ -1596,10 +1595,6 @@
     });
   });
   document.getElementById('refBtn').addEventListener('click', openRefModal);
-  document.getElementById('focusBtn').addEventListener('click', function () {
-    if (state.selectedIid) setFocus(state.selectedIid);
-  });
-  document.getElementById('exitFocusBtn').addEventListener('click', function () { setFocus(null); });
   document.getElementById('fitBtn').addEventListener('click', fitView);
   document.getElementById('addChildBtn').addEventListener('click', addChildToSelected);
   document.getElementById('addSiblingBtn').addEventListener('click', addSiblingToSelected);
@@ -1714,14 +1709,14 @@
         if (MM.addReference(state.doc, pn, tn)) { recompute(); fitView(); }
       }
     });
-    step(1200, '双击聚焦：只看该节点子树', function () {
+    step(1200, '双击节点：只看该分支', function () {
       var kids = state.instTree.instances['root'].children;
       if (kids.length) setFocus(kids[0]);
     });
     step(1200, '访问历史：点条目快速回退', function () {
       if (state.visitHistory.length > 1) gotoVisit(state.visitHistory[state.visitHistory.length - 1]);
     });
-    step(1200, '退出聚焦 · 演示结束', function () { setFocus(null); });
+    step(1200, '通过顶部导航返回全部', function () { setFocus(null); });
     step(1200, '', function () { demoSetCaption(''); });
   }
 

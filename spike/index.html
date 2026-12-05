@@ -13,15 +13,16 @@
   #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
   #topbar { height: 34px; display: flex; align-items: center; gap: 12px; padding: 0 12px;
     background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
-  #crumb { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; }
+  #crumb { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; min-width: 0; }
   #crumb .seg { color: var(--accent); cursor: pointer; padding: 2px 4px; border-radius: 4px; }
   #crumb .seg:hover { background: #eff6ff; }
   #crumb .sep { color: var(--muted); }
   #crumb .cur { color: var(--ink); font-weight: 600; cursor: default; }
   #crumb .empty { color: var(--muted); }
-  #hud { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .doc-btn { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  #userBox { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  #hud { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 1 auto; min-width: 0; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+  .doc-btn { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; flex: 0 1 auto; min-width: 0; }
+  #userBox { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; flex: 0 0 auto; }
+  @media (max-width: 900px) { #hud { display: none; } }
   #userBox .uname { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #userBox button { padding: 2px 8px; font-size: 12px; }
 
@@ -328,8 +329,6 @@
       <button id="searchBtn" onclick="window.__mmOpenSearch && window.__mmOpenSearch()">搜索定位</button>
       <button id="versionsBtn">版本</button>
       <button id="refBtn">加引用节点</button>
-      <button id="focusBtn">聚焦选中</button>
-      <button id="exitFocusBtn">退出聚焦</button>
       <button id="fitBtn">适配视图</button>
     </div>
   </div>
@@ -476,6 +475,6 @@
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v2"></script>
+<script src="./app.js?v=p4v3"></script>
 </body>
 </html>
