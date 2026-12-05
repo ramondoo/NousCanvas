@@ -307,13 +307,33 @@ function ensureLegacyUploadRows() {
   }
 }
 ensureLegacyUploadRows();
+function rootTitleFromContent(content) {
+  try {
+    const d = JSON.parse(content || 'null');
+    const root = d && d.nodes && d.nodes[d.rootId];
+    const text = root && String(root.text == null ? '' : root.text).trim();
+    return text ? text.slice(0, 120) : '';
+  } catch {
+    return '';
+  }
+}
 function listDocuments(userId) {
-  return db.prepare(
-    `SELECT d.id, COALESCE(d.title, '未命名') AS title, d.owner_id AS ownerId,
-            d.revision, d.updated_at AS updatedAt, m.role
+  const rows = db.prepare(
+    `SELECT d.id, COALESCE(d.title, '未命名') AS title, d.content,
+            d.owner_id AS ownerId, d.revision, d.updated_at AS updatedAt, m.role
      FROM documents d JOIN document_members m ON m.document_id = d.id
      WHERE m.user_id = ? ORDER BY d.updated_at DESC`
   ).all(userId);
+  return rows.map((row) => ({
+    id: row.id,
+    // The root node is the user-visible document name. db.title is only a
+    // fallback for legacy/empty documents.
+    title: rootTitleFromContent(row.content) || row.title,
+    ownerId: row.ownerId,
+    revision: row.revision,
+    updatedAt: row.updatedAt,
+    role: row.role
+  }));
 }
 
 // ---- CRDT state (one Y.Doc per document) ----

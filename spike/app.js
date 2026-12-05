@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v11';
+  var APP_VERSION = 'p4v12';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -808,6 +808,10 @@
       if (save && val !== node.text) {
         var before = MM.cloneDoc(state.doc);
         MM.setText(state.doc, nodeId, val);
+        if (nodeId === state.doc.rootId) {
+          state.docTitle = String(val || '').trim() || '未命名';
+          updateDocChrome();
+        }
         commitMutation(before);
         recompute();
       } else { updateHUD(); }
@@ -2424,7 +2428,9 @@
       return r.json();
     }).then(function (res) {
       var d = normalizeDoc(res && res.content);
-      if (res && res.title) state.docTitle = res.title;
+      var rootTitle = d && d.nodes[d.rootId] ? String(d.nodes[d.rootId].text == null ? '' : d.nodes[d.rootId].text).trim() : '';
+      if (rootTitle) state.docTitle = rootTitle;
+      else if (res && res.title) state.docTitle = res.title;
       if (res && res.role) state.role = res.role;
       updateDocChrome();
       if (typeof res.revision === 'number') state.revision = res.revision;
