@@ -1,0 +1,114 @@
+// P4 auth/multi-doc/invite/permission smoke, self-contained temp server.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const serverDir = path.resolve(__dirname, '..');
+const port = 8971 + Math.floor(Math.random() * 20);
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mymind-auth-'));
+const base = 'http://127.0.0.1:' + port;
+const child = spawn(process.execPath, ['src/server.js'], {
+  cwd: serverDir, env: { ...process.env, PORT: String(port), MYMIND_DATA_DIR: dataDir },
+  stdio: ['ignore', 'pipe', 'pipe']
+});
+let logs = '';
+child.stdout.on('data', (d) => { logs += String(d); });
+child.stderr.on('data', (d) => { logs += String(d); });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function health() {
+  for (let i = 0; i < 60; i++) {
+    try { if ((await fetch(base + '/api/health')).ok) return; } catch {}
+    await wait(100);
+  }
+  throw new Error('server not healthy');
+}
+const cookies = {};
+async function req(who, p, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {});
+  if (cookies[who]) headers.Cookie = cookies[who];
+  if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+  const r = await fetch(base + p, Object.assign({}, opts, { headers }));
+  const set = r.headers.get('set-cookie');
+  if (set) cookies[who] = set.split(';')[0];
+  const text = await r.text();
+  let body; try { body = JSON.parse(text); } catch { body = text; }
+  return { status: r.status, body };
+}
+function user(prefix) {
+  const n = prefix + Date.now();
+  return { email: n + '@example.com', username: n, password: 'password123' };
+}
+
+let ok = false, out = {};
+try {
+  await health();
+  const A = user('alice'), B = user('bob'), C = user('carol'), D = user('dave');
+  const unauth = await req('x', '/api/documents');
+  const ra = await req('a', '/api/auth/register', { method: 'POST', body: JSON.stringify(A) });
+  const docA = ra.body.documents[0];
+  const created = await req('a', '/api/documents', { method: 'POST', body: JSON.stringify({ title: 'A second' }) });
+  const doc2 = created.body.document;
+  const inviteB = await req('a', '/api/documents/' + doc2.id + '/invites', { method: 'POST', body: JSON.stringify({ email: B.email }) });
+  const rb = await req('b', '/api/auth/register', { method: 'POST', body: JSON.stringify(B) });
+  const bDocs = await req('b', '/api/documents');
+  const bContent = await req('b', '/api/documents/' + doc2.id + '/content');
+  const rc = await req('c', '/api/auth/register', { method: 'POST', body: JSON.stringify(C) });
+  const cDenied = await req('c', '/api/documents/' + doc2.id + '/content');
+  const cInviteByB = await req('b', '/api/documents/' + doc2.id + '/invites', { method: 'POST', body: JSON.stringify({ email: D.email }) });
+  const inviteC = await req('a', '/api/documents/' + doc2.id + '/invites', { method: 'POST', body: JSON.stringify({ email: C.email }) });
+  const cAllowed = await req('c', '/api/documents/' + doc2.id + '/content');
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
+  const up = await req('a', '/api/documents/' + doc2.id + '/upload', { method: 'POST', body: JSON.stringify({ dataUrl: png }) });
+  const imgB = await req('b', '/uploads/' + (up.body && up.body.id));
+  const imgC = await req('c', '/uploads/' + (up.body && up.body.id));
+  const imgNoAuth = await req('x', '/uploads/' + (up.body && up.body.id));
+  const ver = await req('b', '/api/documents/' + doc2.id + '/versions', { method: 'POST', body: JSON.stringify({ message: 'bob version' }) });
+  const verList = await req('c', '/api/documents/' + doc2.id + '/versions');
+
+  // Legacy shared doc must be claimed by the next registration when owner_id is NULL.
+  const db = new DatabaseSync(path.join(dataDir, 'mymind.db'));
+  db.prepare("INSERT OR IGNORE INTO documents (id, schema_version, content, revision, updated_at, owner_id, title) VALUES ('shared', 1, ?, 5, ?, NULL, NULL)")
+    .run(JSON.stringify({ rootId: 'root', nodes: { root: { id: 'root', parentId: null, text: 'Legacy', children: [], refs: [], collapsed: false, post: '' } } }), Date.now());
+  db.close();
+  const rd = await req('d', '/api/auth/register', { method: 'POST', body: JSON.stringify(D) });
+  const dDocs = await req('d', '/api/documents');
+  let shared = null;
+  for (const d of (dDocs.body.documents || [])) if (d.id === 'shared') shared = d;
+
+  out = {
+    unauth: unauth.status,
+    registerA: ra.status,
+    created: created.status,
+    inviteB: inviteB.status + ':' + (inviteB.body && inviteB.body.status),
+    registerB: rb.status,
+    bDocs: bDocs.body.documents ? bDocs.body.documents.length : -1,
+    bContent: bContent.status,
+    cDenied: cDenied.status,
+    cInviteByB: cInviteByB.status,
+    inviteC: inviteC.status + ':' + (inviteC.body && inviteC.body.status),
+    cAllowed: cAllowed.status,
+    upload: up.status,
+    imgB: imgB.status, imgC: imgC.status, imgNoAuth: imgNoAuth.status,
+    version: ver.status, versionList: verList.status,
+    sharedClaimed: !!(shared && shared.role === 'owner')
+  };
+  ok = unauth.status === 401 && ra.status === 200 && !!docA && created.status === 200 &&
+    inviteB.body.status === 'invited' && rb.status === 200 && bDocs.body.documents.length === 1 && bContent.status === 200 &&
+    cDenied.status === 403 && cInviteByB.status === 403 && inviteC.body.status === 'added' && cAllowed.status === 200 &&
+    up.status === 200 && imgB.status === 200 && imgC.status === 200 && imgNoAuth.status === 401 &&
+    ver.status === 200 && verList.status === 200 && out.sharedClaimed;
+} catch (e) {
+  console.error('FAIL', e && e.message ? e.message : e);
+  if (logs) console.error(logs.slice(-1500));
+} finally {
+  child.kill('SIGTERM');
+  await wait(200);
+  try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
+}
+console.log(JSON.stringify({ ok, ...out }));
+process.exit(ok ? 0 : 1);
+

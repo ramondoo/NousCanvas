@@ -1,9 +1,8 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p3v2';
-  var DOC_ID = 'shared';
-  var DOC_API = '/api/documents/' + DOC_ID;
+  var APP_VERSION = 'p4v1';
+  function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {
@@ -44,6 +43,7 @@
     versions: [], versionsOpen: false, versionsBusy: false,
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
     crdtActive: false, ydoc: null, yUndo: null, yAckSeq: 0, yLastSent: 0, yWaiters: {},
+    user: null, docId: null, docTitle: '', role: null, documents: [], docsOpen: false, members: [], invites: [], authMode: 'login', authBusy: false,
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -572,6 +572,10 @@
       if (e.key === 'Escape') { e.preventDefault(); closeDiffPage(); }
       return;
     }
+    if (!document.getElementById('docsModal').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeDocsModal(); }
+      return;
+    }
     var tag = (document.activeElement && document.activeElement.tagName) || '';
     if (state.readOnly) {
       if (e.key === 'Escape' && tag !== 'INPUT' && tag !== 'TEXTAREA') { e.preventDefault(); exitPreview(); }
@@ -624,7 +628,7 @@
     if (state.crdtActive) return Promise.resolve();
     if (!state.doc || state.readOnly) return Promise.resolve();
     state.saveStatus = 'saving'; updateHUD();
-    var p = fetch('/api/document', {
+    var p = fetch(docApi() + '/content', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'X-Client-Id': state.clientId || '', 'X-Conn-Id': state.connId || '' },
       body: JSON.stringify({ schemaVersion: 1, content: state.doc })
@@ -1013,7 +1017,7 @@
     return new Promise(function (resolve, reject) {
       var reader = new FileReader();
       reader.onload = function () {
-        fetch('/api/upload', {
+        fetch(docApi() + '/upload', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: file && file.name, dataUrl: reader.result })
@@ -1148,7 +1152,7 @@
     if (p) p.hidden = true;
   }
   function loadVersions() {
-    return fetch(DOC_API + '/versions?limit=50', { cache: 'no-store' }).then(function (r) {
+    return fetch(docApi() + '/versions?limit=50', { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error('http ' + r.status);
       return r.json();
     }).then(function (res) {
@@ -1196,7 +1200,7 @@
     state.versionsBusy = true; if (btn) btn.disabled = true;
     if (hint) hint.textContent = '正在保存版本…';
     flushPendingSave().then(function () {
-      return fetch(DOC_API + '/versions', {
+      return fetch(docApi() + '/versions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Client-Id': state.clientId || '' },
         body: JSON.stringify({ message: msg, authorName: state.clientName || '访客' })
@@ -1224,7 +1228,7 @@
     if (!v || !v.id) return;
     if (state.editingInput) state.editingInput.blur();
     flushPendingSave().then(function () {
-      return fetch(DOC_API + '/versions/' + encodeURIComponent(v.id), { cache: 'no-store' });
+      return fetch(docApi() + '/versions/' + encodeURIComponent(v.id), { cache: 'no-store' });
     }).then(function (r) {
       if (!r.ok) throw new Error('http ' + r.status);
       return r.json();
@@ -1262,7 +1266,7 @@
       recompute(); centerOnRoot(0.85); updateHUD();
       return Promise.resolve();
     }
-    return fetch('/api/document', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
+    return fetch(docApi() + '/content', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
       var d = normalizeDoc(res && res.content);
       if (d) { state.doc = d; state.saveStatus = 'saved'; }
       if (typeof res.revision === 'number') state.revision = res.revision;
@@ -1345,14 +1349,14 @@
   function diffSnapshot(id) {
     if (id === DIFF_CURRENT) {
       if (!state.readOnly && state.doc) return Promise.resolve(state.doc);
-      return fetch('/api/document', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
+      return fetch(docApi() + '/content', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
         var d = normalizeDoc(res && res.content);
         if (!d) throw new Error('当前文档无效');
         return d;
       });
     }
     if (state.diffSnapshots[id]) return Promise.resolve(state.diffSnapshots[id]);
-    return fetch(DOC_API + '/versions/' + encodeURIComponent(id), { cache: 'no-store' }).then(function (r) {
+    return fetch(docApi() + '/versions/' + encodeURIComponent(id), { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error('http ' + r.status);
       return r.json();
     }).then(function (res) {
@@ -1759,7 +1763,232 @@
     state.clientColor = colors[h % colors.length];
     state.clientName = '访客-' + (state.clientId.length > 8 ? state.clientId.slice(-4) : state.clientId);
   }
-  var CRDT_KEY = 'mymind.yjs.shared';
+  function updateDocChrome() {
+    var b = document.getElementById('docBtn');
+    if (b) b.textContent = state.docTitle || '文档';
+    var u = document.getElementById('userName');
+    if (u) u.textContent = state.user ? state.user.username : '';
+    var st = document.getElementById('shareTitle');
+    if (st) st.textContent = state.docTitle || '';
+  }
+  function showAuth(show) {
+    var p = document.getElementById('authPage');
+    if (p) p.hidden = !show;
+    if (show) {
+      var err = document.getElementById('authError');
+      if (err) err.textContent = '';
+      var pw = document.getElementById('authPassword');
+      if (pw) pw.value = '';
+    }
+  }
+  function setAuthMode(mode) {
+    state.authMode = mode === 'register' ? 'register' : 'login';
+    document.querySelectorAll('[data-auth]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-auth') === state.authMode); });
+    var wrap = document.getElementById('authUsernameWrap');
+    if (wrap) wrap.hidden = state.authMode !== 'register';
+    var btn = document.getElementById('authSubmit');
+    if (btn) btn.textContent = state.authMode === 'register' ? '注册并进入' : '登录';
+  }
+  function submitAuth(e) {
+    if (e) e.preventDefault();
+    if (state.authBusy) return;
+    var email = (document.getElementById('authEmail').value || '').trim();
+    var password = document.getElementById('authPassword').value || '';
+    var username = (document.getElementById('authUsername').value || '').trim();
+    var errEl = document.getElementById('authError');
+    var btn = document.getElementById('authSubmit');
+    state.authBusy = true; if (btn) btn.disabled = true;
+    if (errEl) errEl.textContent = '';
+    var body = state.authMode === 'register' ? { email: email, username: username, password: password } : { email: email, password: password };
+    fetch('/api/auth/' + state.authMode, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || 'request failed');
+      location.reload();
+    }).catch(function (err) {
+      if (errEl) errEl.textContent = err && err.message ? err.message : '请求失败';
+    }).then(function () {
+      state.authBusy = false; if (btn) btn.disabled = false;
+    });
+  }
+  function logout() {
+    fetch('/api/auth/logout', { method: 'POST' }).catch(function () {}).then(function () { location.reload(); });
+  }
+  function boot() {
+    fetch('/api/auth/me', { cache: 'no-store' }).then(function (r) {
+      if (r.status === 401) return null;
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.json();
+    }).then(function (res) {
+      if (!res) { showAuth(true); return; }
+      state.user = res.user;
+      state.documents = res.documents || [];
+      state.clientName = state.user.username;
+      showAuth(false);
+      updateDocChrome();
+      if (!state.documents.length) {
+        openDocsModal();
+        return;
+      }
+      var wanted = '';
+      try { wanted = new URLSearchParams(location.search).get('doc') || ''; } catch (e) {}
+      var pick = null;
+      for (var i = 0; i < state.documents.length; i++) if (state.documents[i].id === wanted) pick = state.documents[i];
+      if (!pick) pick = state.documents[0];
+      openDocument(pick.id);
+    }).catch(function () { showAuth(true); });
+  }
+  function openDocument(id) {
+    if (!id) return;
+    if (state.ws) { var old = state.ws; state.ws = null; try { old.onclose = null; old.close(); } catch (e) {} }
+    state.docId = id;
+    var info = null;
+    for (var i = 0; i < state.documents.length; i++) if (state.documents[i].id === id) info = state.documents[i];
+    state.docTitle = info ? info.title : '';
+    state.role = info ? info.role : null;
+    state.connId = null; state.wsStatus = 'offline'; state.remoteUsers = [];
+    state.crdtActive = false; state.ydoc = null; state.yUndo = null; state.yWaiters = {}; state.yAckSeq = 0; state.yLastSent = 0;
+    state.history = new MM.History(100);
+    state.doc = null; state.previewVersion = null; state.previewStale = false; state.readOnly = false;
+    state.versions = []; state.versionsOpen = false; state.diff = null; state.diffSnapshots = {}; state.diffRun++;
+    state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.focusInstanceId = null; state.visitHistory = [];
+    state.saveStatus = 'idle'; state.revision = 0; state.remoteDirty = false;
+    setReadOnlyUI(); renderPreviewBanner();
+    var vp = document.getElementById('versionsPanel'); if (vp) vp.hidden = true;
+    var dp = document.getElementById('diffPage'); if (dp) dp.hidden = true;
+    var dm = document.getElementById('docsModal'); if (dm) dm.hidden = true;
+    updateDocChrome();
+    try {
+      var url = new URL(location.href); url.searchParams.set('doc', id); history.replaceState(null, '', url.toString());
+    } catch (e) {}
+    loadDocument().then(function () {
+      if (!state.doc) return;
+      updateDocChrome();
+      recompute(); centerOnRoot(0.85); connectWS();
+      if (/[?&]demo=1\b/.test(location.search)) setTimeout(runDemo, 300);
+    });
+  }
+  function closeDocsModal() {
+    var m = document.getElementById('docsModal');
+    if (m) m.hidden = true;
+    state.docsOpen = false;
+  }
+  function openDocsModal() {
+    if (!state.user) return;
+    state.docsOpen = true;
+    var m = document.getElementById('docsModal');
+    if (m) m.hidden = false;
+    renderDocsList();
+    loadDocuments().then(function () { renderDocsList(); return loadMembers(); });
+  }
+  function loadDocuments() {
+    return fetch('/api/documents', { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.json();
+    }).then(function (res) {
+      state.documents = (res && res.documents) || [];
+      return state.documents;
+    }).catch(function () { return state.documents; });
+  }
+  function renderDocsList() {
+    var box = document.getElementById('docsList');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!state.documents.length) {
+      box.appendChild(diffEl('div', 'docs-empty', '还没有文档，创建一个吧。'));
+    }
+    for (var i = 0; i < state.documents.length; i++) {
+      (function (d) {
+        var row = diffEl('div', 'doc-row' + (state.docId === d.id ? ' current' : ''));
+        row.appendChild(diffEl('span', 'd-title', d.title || '未命名'));
+        row.appendChild(diffEl('span', 'd-meta', (d.role === 'owner' ? '拥有者' : '成员') + ' · ' + fmtVersionTime(d.updatedAt)));
+        row.addEventListener('click', function () { openDocument(d.id); });
+        box.appendChild(row);
+      })(state.documents[i]);
+    }
+    var share = document.getElementById('shareTitle');
+    if (share) share.textContent = state.docTitle || '';
+  }
+  function loadMembers() {
+    if (!state.docId) return Promise.resolve();
+    return fetch(docApi() + '/members', { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.json();
+    }).then(function (res) {
+      state.members = (res && res.members) || [];
+      state.invites = (res && res.invites) || [];
+      if (res && res.role) state.role = res.role;
+      renderMembers();
+      return res;
+    }).catch(function () { return null; });
+  }
+  function renderMembers() {
+    var box = document.getElementById('membersList');
+    var inviteBox = document.getElementById('inviteBox');
+    var status = document.getElementById('inviteStatus');
+    if (!box) return;
+    box.innerHTML = '';
+    for (var i = 0; i < state.members.length; i++) {
+      var m = state.members[i];
+      var row = diffEl('div', 'member-row');
+      row.appendChild(diffEl('span', 'm-name', m.username || m.email));
+      row.appendChild(diffEl('span', 'm-email', m.email || ''));
+      row.appendChild(diffEl('span', 'm-role', m.role === 'owner' ? '拥有者' : '可编辑'));
+      box.appendChild(row);
+    }
+    for (var j = 0; j < state.invites.length; j++) {
+      var inv = state.invites[j];
+      var r2 = diffEl('div', 'member-row pending');
+      r2.appendChild(diffEl('span', 'm-name', inv.email));
+      r2.appendChild(diffEl('span', 'm-role', '待注册/登录后加入'));
+      box.appendChild(r2);
+    }
+    if (!state.members.length && !state.invites.length) box.appendChild(diffEl('div', 'docs-empty', '暂无成员信息'));
+    if (inviteBox) inviteBox.hidden = state.role !== 'owner';
+    if (status) status.textContent = state.role === 'owner' ? '邀请需对方先注册或登录后自动加入。' : '只有文档拥有者可以邀请成员。';
+  }
+  function inviteMember() {
+    if (!state.docId || state.role !== 'owner') return;
+    var input = document.getElementById('inviteEmail');
+    var status = document.getElementById('inviteStatus');
+    var email = input ? input.value.trim() : '';
+    if (!email) return;
+    if (status) status.textContent = '邀请中…';
+    fetch(docApi() + '/invites', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || '邀请失败');
+      if (input) input.value = '';
+      if (status) status.textContent = res.j.status === 'added' ? '已加入文档' : '已记录邀请，对方注册/登录后自动加入';
+      return loadMembers();
+    }).catch(function (e) {
+      if (status) status.textContent = '邀请失败：' + (e && e.message ? e.message : '未知错误');
+    });
+  }
+  function createDocFromUI() {
+    var input = document.getElementById('newDocTitle');
+    var title = input ? input.value.trim() : '';
+    fetch('/api/documents', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title || '新文档' })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || '创建失败');
+      if (input) input.value = '';
+      return loadDocuments().then(function () {
+        var doc = res.j.document;
+        if (doc) openDocument(doc.id);
+      });
+    }).catch(function (e) {
+      var status = document.getElementById('inviteStatus');
+      if (status) status.textContent = '创建失败：' + (e && e.message ? e.message : '未知错误');
+    });
+  }
+  function crdtKey() { return 'mymind.yjs.' + (state.docId || 'shared'); }
   function hasCRDT() { return !!(window.MyCRDT && window.MyCRDT.Y && window.MyCRDT.createDoc); }
   function yB64(update) { return window.MyCRDT.toBase64(update); }
   function yFromB64(text) { return window.MyCRDT.fromBase64(text); }
@@ -1768,11 +1997,13 @@
     var Y = window.MyCRDT.Y;
     var ydoc = new Y.Doc();
     var saved = null;
-    try { saved = localStorage.getItem(CRDT_KEY); } catch (e) {}
+    try { saved = localStorage.getItem(crdtKey()); } catch (e) {}
     if (saved) { try { Y.applyUpdate(ydoc, yFromB64(saved), 'init'); } catch (e) {} }
     var projected = window.MyCRDT.project(ydoc);
     if (!projected || !projected.rootId || !projected.nodes[projected.rootId]) {
-      if (serverDoc) window.MyCRDT.hydrateDoc(ydoc, serverDoc);
+      // Do not hydrate from serverDoc here: the server will send its canonical
+      // Yjs state after yjs-sync. Keep serverDoc only as the UI projection until then.
+      if (serverDoc) state.doc = normalizeDoc(serverDoc);
     }
     state.ydoc = ydoc;
     state.crdtActive = true;
@@ -1781,13 +2012,13 @@
     catch (e) { state.yUndo = null; }
     ydoc.on('update', onYDocUpdate);
     projected = window.MyCRDT.project(ydoc);
-    state.doc = (projected && projected.rootId && projected.nodes[projected.rootId]) ? normalizeDoc(projected) : null;
+    if (projected && projected.rootId && projected.nodes[projected.rootId]) state.doc = normalizeDoc(projected);
     return true;
   }
   function persistYLocal() {
     if (!state.ydoc || !hasCRDT()) return;
     try {
-      localStorage.setItem(CRDT_KEY, yB64(window.MyCRDT.Y.encodeStateAsUpdate(state.ydoc)));
+      localStorage.setItem(crdtKey(), yB64(window.MyCRDT.Y.encodeStateAsUpdate(state.ydoc)));
     } catch (e) {}
   }
   function onYDocUpdate(update, origin) {
@@ -1873,7 +2104,7 @@
   }
   function sendJoin() {
     if (state.ws && state.ws.readyState === 1) {
-      state.ws.send(JSON.stringify({ type: 'join', clientId: state.clientId, name: state.clientName, color: state.clientColor }));
+      state.ws.send(JSON.stringify({ type: 'join', docId: state.docId, clientId: state.clientId, name: state.user ? state.user.username : state.clientName, color: state.clientColor }));
     }
   }
   function sendPresence() {
@@ -1923,7 +2154,7 @@
   function reloadFromServer() {
     if (state.crdtActive) return Promise.resolve();
     if (state.readOnly) return Promise.resolve();
-    return fetch('/api/document', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
+    return fetch(docApi() + '/content', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (res) {
       var d = normalizeDoc(res && res.content);
       if (!d) return;
       var keepNode = state.selectedNodeId;
@@ -1980,11 +2211,16 @@
     return { rootId: d.rootId, nodes: d.nodes };
   }
   function loadDocument() {
-    return fetch('/api/document', { cache: 'no-store' }).then(function (r) {
+    return fetch(docApi() + '/content', { cache: 'no-store' }).then(function (r) {
+      if (r.status === 401) throw new Error('auth');
+      if (r.status === 403) throw new Error('forbidden');
       if (!r.ok) throw new Error('http ' + r.status);
       return r.json();
     }).then(function (res) {
       var d = normalizeDoc(res && res.content);
+      if (res && res.title) state.docTitle = res.title;
+      if (res && res.role) state.role = res.role;
+      updateDocChrome();
       if (typeof res.revision === 'number') state.revision = res.revision;
       if (initCRDT(d)) {
         if (!state.doc) {
@@ -2002,7 +2238,13 @@
         state.saveStatus = 'idle';
         scheduleSave(true);
       }
-    }).catch(function () {
+    }).catch(function (e) {
+      if (e && (e.message === 'auth' || e.message === 'forbidden')) {
+        state.doc = null;
+        if (e.message === 'auth') showAuth(true);
+        else openDocsModal();
+        return;
+      }
       if (initCRDT(null)) {
         if (!state.doc) { state.doc = MM.generateTree({ count: 80, depth: 5 }); crdtSyncLocal(); }
         state.saveStatus = 'offline';
@@ -2028,23 +2270,23 @@
     state.history = new MM.History(100);
     ensureClientIdentity();
     renderPresence();
-    loadDocument().then(function () {
-      recompute();
-      centerOnRoot(0.85);
-      connectWS();
-      requestAnimationFrame(loop);
-      if (/[?&]demo=1\b/.test(window.location.search)) setTimeout(runDemo, 300);
-      if (/[?&]etest=1\b/.test(window.location.search)) setTimeout(runEditTest, 300);
-      if (/[?&]searchtest=1\b/.test(window.location.search)) setTimeout(openSearchModal, 400);
-      if (/[?&]posttest=1\b/.test(window.location.search)) setTimeout(function () {
-        var id = null;
-        for (var k in state.doc.nodes) { if (state.doc.nodes[k].parentId) { id = k; break; } }
-        if (id) {
-          state.doc.nodes[id].post = '# 帖子标题\n\n这是 **Milkdown** 编辑的帖子内容。\n\n- 要点一\n- 要点二\n\n> 引用文本\n\n行内公式：$E=mc^2$\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$';
-          openPostEditor(id);
-        }
-      }, 700);
+    setAuthMode('login');
+    document.getElementById('authForm').addEventListener('submit', submitAuth);
+    document.querySelectorAll('[data-auth]').forEach(function (b) {
+      b.addEventListener('click', function () { setAuthMode(b.getAttribute('data-auth')); });
     });
+    document.getElementById('docBtn').addEventListener('click', openDocsModal);
+    document.getElementById('docsBtn').addEventListener('click', openDocsModal);
+    document.getElementById('docsClose').addEventListener('click', closeDocsModal);
+    document.getElementById('docsModal').addEventListener('mousedown', function (e) { if (e.target === this) closeDocsModal(); });
+    document.getElementById('createDoc').addEventListener('click', createDocFromUI);
+    document.getElementById('inviteBtn').addEventListener('click', inviteMember);
+    document.getElementById('inviteEmail').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); inviteMember(); }
+    });
+    document.getElementById('logoutBtn').addEventListener('click', logout);
+    requestAnimationFrame(loop);
+    boot();
   }
   init();
 

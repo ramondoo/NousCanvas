@@ -15,14 +15,15 @@
 - M0：布局（逻辑/平衡）、层级/聚焦/面包屑、引用节点、性能
 - M1：增删改、撤销重做、键盘流、拖拽/多选、复制粘贴、搜索定位、访问历史
 - 帖子：节点 `post` + Milkdown Crepe（工具栏/图片上传/LaTeX）
-- 后端：Node + Fastify + SQLite 单文档、UUID、自动保存
-- 协作 B2：WebSocket 广播、在线状态、远端选中、更新刷新
+- 后端：Node + Fastify + SQLite 多文档、UUID、账号会话、按文档 CRDT 持久化
+- 协作 B2：WebSocket 按文档 presence、在线状态、远端选中
 - 版本 P1：`versions`（doc 维度）+ 提交/列表/详情 + 只读预览 + `readOnly` 保护 + 冒烟测试
 - 版本 P2：结构 diff + 帖子行级 diff + 对比弹层 + 定位到画布
-- 协作 P3：Yjs 单文档 WS 增量、localStorage 离线缓存、Y.UndoManager、SQLite 投影
-- 质量：内核 110 项单测、WS 冒烟、版本冒烟、CRDT 冒烟、浏览器验证
+- 协作 P3：Yjs 每文档 WS 增量、localStorage 离线缓存、Y.UndoManager、SQLite 投影
+- P4：邮箱+用户名账号、Cookie 会话、多文档、owner/editor、邮箱邀请、图片按文档鉴权
+- 质量：内核 110 项单测、WS 冒烟、版本冒烟、CRDT 冒烟、账号/邀请冒烟、浏览器验证
 - 备份 P0：`npm run backup` + `npm run restore:drill` + `docs/backup.md`
-- 限制：旧 `PUT` 兼容、无账号/权限、单文档、版本只读（无恢复/导出）、P0 上传校验/E2E/TLS 待补
+- 限制：旧 `PUT` 兼容、无邮箱验证/找回密码、无成员移除/转让/删除、版本只读（无恢复/导出）、P0 上传校验/E2E/TLS 待补
 
 ## 2. 阶段路线
 
@@ -76,11 +77,14 @@
 - 已知限制：帖子编辑器尚未直接绑定 `Y.Text`；单文档；localStorage 容量；旧 `PUT` 仍兼容。
 - 详见 `docs/crdt.md`；测试 `npm run test:crdt`。
 
-### P4 多文档 + 账号 + 分享（2–4 周）
-- 登录（**无匿名账号**）、文档列表/归属、成员权限、分享链接。
-- 所有 API/WS/上传加 docId 与鉴权；版本/历史按文档维度。
-- 历史匿名作者迁移/标注“访客/未知”。
-- 验收：用户隔离、权限可控、分享可访问。
+### P4 多文档 + 账号 + 分享（2–4 周）✅ MVP 已实现
+- 邮箱 + 用户名注册；scrypt 密码、HttpOnly Cookie 会话；无匿名账号。
+- 文档 owner/editor 成员；拥有者按邮箱邀请；未受邀 403。
+- 未注册邮箱的邀请在对方注册/登录时自动加入。
+- 所有文档内容/版本/Diff/CRDT WS/上传都按 docId 鉴权。
+- 旧 `shared` 由首个注册用户认领，保留原有节点/版本/图片。
+- 已知限制：无邮箱验证/找回密码/邮件通知；无 CSRF token/登录限流；无成员移除/转让/文档删除；角色仅 owner/editor。
+- 详见 `docs/accounts.md`；测试 `npm run test:auth`。
 
 ### P5 体验与导出（持续）
 - 主题/配色、模板、演示模式、PDF/OPML 导出、移动端轻编辑、搜索排序/高亮。
@@ -90,7 +94,7 @@
 
 ## 4. 质量与测试
 - 单元：core 110 项 + 版本（gzip/hash/seq/stats/diff）+ 协作（收敛/离线）。
-- 集成：API（文档/版本/上传）、WS 冒烟、CRDT 冒烟、事务并发；**确认无 restore 路由**（`npm run test:versions`）。
+- 集成：API（文档/版本/上传/账号/邀请）、WS 冒烟、CRDT 冒烟、事务并发；**确认无 restore 路由**（`npm run test:versions`、`test:auth`）。
 - E2E：编辑/帖子/版本预览/Diff/多人广播/只读保护。
 - 性能：300 节点编辑流畅、2000 节点查看；提交快照耗时与体积监控。
 
@@ -105,6 +109,6 @@
 | 工程化推迟导致技术债 | core 与 UI 解耦；定期重构热点 |
 
 ## 6. 下一步
-1. **P1 / P2 已完成**（只读历史 + Diff）。
+1. **P1–P4 已完成**（版本、Diff、CRDT、多文档+账号+邀请）。
 2. P0 剩余：上传校验/错误处理/E2E 冒烟/移除本地 TLS 例外。
-3. P3 CRDT（Yjs）→ P4 多文档 + 账号 + 分享。
+3. P5：体验、模板、PDF/OPML、移动端；P6 工程化。

@@ -17,17 +17,22 @@ function makeDoc() {
 }
 function connect(name) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(WS);
+    const ws = new WebSocket(WS, { headers: { Cookie: cookie } });
     const messages = [];
     const timer = setTimeout(() => reject(new Error('ws open timeout')), 3000);
     ws.on('open', () => {
       clearTimeout(timer);
-      ws.send(JSON.stringify({ type: 'join', clientId: name, name: name, color: '#123456' }));
+      ws.send(JSON.stringify({ type: 'join', docId, clientId: name, name: name, color: '#123456' }));
       resolve({ ws, messages });
     });
     ws.on('message', (raw) => { try { messages.push(JSON.parse(String(raw))); } catch {} });
     ws.on('error', () => {});
   });
+}
+let cookie = '';
+let docId = '';
+async function getContent() {
+  return await (await fetch(BASE + '/api/documents/' + encodeURIComponent(docId) + '/content', { headers: { Cookie: cookie } })).json();
 }
 function send(ws, msg) { ws.send(JSON.stringify(msg)); }
 async function waitMsg(messages, pred, timeout = 2000) {
@@ -40,12 +45,32 @@ async function waitMsg(messages, pred, timeout = 2000) {
 }
 function fullUpdate(y) { return Buffer.from(Y.encodeStateAsUpdate(y)).toString('base64'); }
 
+const reg = await fetch(BASE + '/api/auth/register', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email: 'crdt-' + Date.now() + '@example.com', username: 'crdt-' + Date.now(), password: 'password123' })
+});
+if (!reg.ok) throw new Error('register ' + reg.status);
+const regCookie = reg.headers.get('set-cookie');
+cookie = regCookie ? regCookie.split(';')[0] : '';
+const regBody = await reg.json();
+docId = regBody.documents[0].id;
+
+// Reset the auto-created starter document through the legacy full-doc endpoint,
+// so the Y.Doc starts from the compact fixture (instead of root-only starter).
+const reset = await fetch(BASE + '/api/documents/' + encodeURIComponent(docId) + '/content', {
+  method: 'PUT', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+  body: JSON.stringify({ schemaVersion: 1, content: makeDoc() })
+});
+if (!reset.ok) throw new Error('reset doc ' + reset.status);
+
 const a = await connect('crdt-a');
-const yA = createYDoc(Y, makeDoc());
+const yA = createYDoc(Y, null);
 send(a.ws, { type: 'yjs-sync', update: fullUpdate(yA), seq: 1 });
+const aState = await waitMsg(a.messages, (m) => m.type === 'yjs-state');
+Y.applyUpdate(yA, Buffer.from(aState.update, 'base64'));
 await waitMsg(a.messages, (m) => m.type === 'yjs-ack' && m.seq === 1);
 await wait(300);
-let res = await (await fetch(BASE + '/api/document')).json();
+let res = await getContent();
 const afterA = res.content && res.content.nodes ? Object.keys(res.content.nodes).length : -1;
 
 const b = await connect('crdt-b');
@@ -54,6 +79,7 @@ send(b.ws, { type: 'yjs-sync', update: fullUpdate(yB), seq: 1 });
 const stateMsg = await waitMsg(b.messages, (m) => m.type === 'yjs-state');
 Y.applyUpdate(yB, Buffer.from(stateMsg.update, 'base64'));
 await waitMsg(b.messages, (m) => m.type === 'yjs-ack' && m.seq === 1);
+a.messages.length = 0;
 
 // B edits A's text and adds C, then sends an incremental update.
 const before = Y.encodeStateVector(yB);
@@ -70,7 +96,7 @@ const incoming = a.messages.filter((m) => m.type === 'yjs-update').pop();
 Y.applyUpdate(yA, Buffer.from(incoming.update, 'base64'));
 const pA = projectYDoc(yA);
 await wait(300);
-res = await (await fetch(BASE + '/api/document')).json();
+res = await getContent();
 const serverNodes = res.content && res.content.nodes ? Object.keys(res.content.nodes).length : -1;
 
 // Concurrent edits from the same base: A edits A text, B edits C + adds D.
@@ -93,7 +119,7 @@ await waitMsg(b.messages, (m) => m.type === 'yjs-ack' && m.seq === 4);
 Y.applyUpdate(yA, updateB);
 Y.applyUpdate(yB, updateA);
 await wait(500);
-res = await (await fetch(BASE + '/api/document')).json();
+res = await getContent();
 const serverConcurrent = res.content;
 const convergedA = projectYDoc(yA);
 const convergedB = projectYDoc(yB);
@@ -107,11 +133,12 @@ const concurrent = {
   sameNodes: Object.keys(convergedA.nodes).sort().join(',') === Object.keys(convergedB.nodes).sort().join(',')
 };
 
-const v = await (await fetch(BASE + '/api/documents/shared/versions', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ message: 'crdt smoke', authorName: 'tester' })
+const vbase = BASE + '/api/documents/' + encodeURIComponent(docId) + '/versions';
+const v = await (await fetch(vbase, {
+  method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+  body: JSON.stringify({ message: 'crdt smoke' })
 })).json();
-const detail = await (await fetch(BASE + '/api/documents/shared/versions/' + encodeURIComponent(v.id))).json();
+const detail = await (await fetch(vbase + '/' + encodeURIComponent(v.id), { headers: { Cookie: cookie } })).json();
 const out = {
   afterA,
   aSeesBText: pA.nodes.a && pA.nodes.a.text,

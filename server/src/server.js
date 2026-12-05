@@ -46,8 +46,52 @@ db.exec(`CREATE TABLE IF NOT EXISTS versions (
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS uq_versions_doc_seq ON versions(document_id, seq)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_versions_seq ON versions(document_id, seq DESC)');
 
-function currentRevision() {
-  const row = db.prepare('SELECT revision FROM documents WHERE id = ?').get('shared');
+// ---- P4 accounts / documents / sharing ----
+db.exec(`CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  password_hash TEXT NOT NULL,
+  password_salt TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);`);
+db.exec(`CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)');
+db.exec(`CREATE TABLE IF NOT EXISTS document_members (
+  document_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (document_id, user_id)
+);`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_members_user ON document_members(user_id)');
+db.exec(`CREATE TABLE IF NOT EXISTS document_invites (
+  document_id TEXT NOT NULL,
+  email TEXT NOT NULL COLLATE NOCASE,
+  role TEXT NOT NULL,
+  invited_by TEXT,
+  created_at INTEGER NOT NULL,
+  accepted_at INTEGER,
+  PRIMARY KEY (document_id, email)
+);`);
+db.exec(`CREATE TABLE IF NOT EXISTS uploads (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL,
+  user_id TEXT,
+  created_at INTEGER NOT NULL
+);`);
+
+const docCols = db.prepare('PRAGMA table_info(documents)').all();
+if (!docCols.some((c) => c.name === 'owner_id')) db.exec('ALTER TABLE documents ADD COLUMN owner_id TEXT');
+if (!docCols.some((c) => c.name === 'title')) db.exec('ALTER TABLE documents ADD COLUMN title TEXT');
+
+function currentRevision(docId) {
+  const row = db.prepare('SELECT revision FROM documents WHERE id = ?').get(docId || 'shared');
   return row ? row.revision : 0;
 }
 function readDocument(docId) {
@@ -61,39 +105,186 @@ function readDocument(docId) {
 }
 function readShared() { return readDocument('shared'); }
 
-// ---- CRDT state (single shared document for P3) ----
-let sharedY = null;
-let sharedYPersistTimer = null;
-function ensureSharedY() {
-  if (sharedY) return sharedY;
-  const doc = readDocument('shared');
-  sharedY = createYDoc(Y, doc.content || null);
-  return sharedY;
+// ---- auth / permissions helpers ----
+function newId(prefix) { return prefix + crypto.randomBytes(12).toString('hex'); }
+function normalizeEmail(s) { return String(s || '').trim().toLowerCase(); }
+function normalizeUsername(s) { return String(s || '').trim(); }
+function makePassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return { salt, hash };
 }
-function b64(update) {
-  return Buffer.from(update).toString('base64');
+function checkPassword(password, salt, expected) {
+  try {
+    const actual = crypto.scryptSync(String(password), salt, 64);
+    const exp = Buffer.from(expected, 'hex');
+    return actual.length === exp.length && crypto.timingSafeEqual(actual, exp);
+  } catch { return false; }
 }
-function persistSharedY() {
-  if (sharedYPersistTimer) { clearTimeout(sharedYPersistTimer); sharedYPersistTimer = null; }
-  const content = projectYDoc(ensureSharedY());
+function hashToken(token) { return crypto.createHash('sha256').update(String(token)).digest('hex'); }
+function parseCookies(header) {
+  const out = {};
+  String(header || '').split(';').forEach((part) => {
+    const i = part.indexOf('=');
+    if (i < 0) return;
+    const k = part.slice(0, i).trim();
+    if (!k) return;
+    try { out[k] = decodeURIComponent(part.slice(i + 1).trim()); } catch { out[k] = part.slice(i + 1).trim(); }
+  });
+  return out;
+}
+function userFromCookie(header) {
+  const token = parseCookies(header).mymind_session;
+  if (!token) return null;
+  const tokenHash = hashToken(token);
+  const row = db.prepare(
+    `SELECT u.id, u.email, u.username, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`
+  ).get(tokenHash);
+  if (!row || row.expires_at <= Date.now()) {
+    if (row) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+    return null;
+  }
+  return { id: row.id, email: row.email, username: row.username };
+}
+function currentUser(req) {
+  if (req._mymindUser !== undefined) return req._mymindUser;
+  req._mymindUser = userFromCookie(req.headers && req.headers.cookie);
+  return req._mymindUser;
+}
+function setSessionCookie(reply, token) {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  reply.header('Set-Cookie', 'mymind_session=' + encodeURIComponent(token) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + (30 * 86400) + secure);
+}
+function clearSessionCookie(reply) {
+  reply.header('Set-Cookie', 'mymind_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+}
+function createSession(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
   const now = Date.now();
-  const prev = db.prepare('SELECT revision FROM documents WHERE id = ?').get('shared');
-  const revision = (prev ? prev.revision : 0) + 1;
-  db.prepare(
-    `INSERT INTO documents (id, schema_version, content, revision, updated_at) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET schema_version=excluded.schema_version, content=excluded.content, revision=excluded.revision, updated_at=excluded.updated_at`
-  ).run('shared', 1, JSON.stringify(content), revision, now);
-  broadcastAll({ type: 'doc', revision, updatedAt: now, crdt: true });
+  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+    .run(hashToken(token), userId, now + 30 * 86400 * 1000, now);
+  return token;
+}
+function requireUser(req, reply) {
+  const user = currentUser(req);
+  if (!user) { reply.code(401).send({ error: 'authentication required' }); return null; }
+  return user;
+}
+function docAccessFor(userId, docId) {
+  if (!userId || !docId) return null;
+  return db.prepare(
+    `SELECT d.id, d.title, d.owner_id, d.revision, d.updated_at, m.role
+     FROM documents d JOIN document_members m ON m.document_id = d.id
+     WHERE d.id = ? AND m.user_id = ?`
+  ).get(docId, userId) || null;
+}
+function requireDoc(req, reply, docId, ownerOnly) {
+  const user = requireUser(req, reply);
+  if (!user) return null;
+  const row = docAccessFor(user.id, docId);
+  if (!row) { reply.code(403).send({ error: 'no access to this document' }); return null; }
+  if (ownerOnly && row.role !== 'owner') { reply.code(403).send({ error: 'owner only' }); return null; }
+  return { user, doc: row, role: row.role };
+}
+function defaultContent(title) {
+  const t = String(title || '新文档').slice(0, 120);
+  return { rootId: 'root', nodes: { root: { id: 'root', parentId: null, text: t, children: [], refs: [], collapsed: false, post: '' } } };
+}
+function createDocument(userId, title) {
+  const id = newId('d_');
+  const t = String(title || '新文档').trim().slice(0, 120) || '新文档';
+  const now = Date.now();
+  const content = defaultContent(t);
+  db.prepare('INSERT INTO documents (id, schema_version, content, revision, updated_at, owner_id, title) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, 1, JSON.stringify(content), 1, now, userId, t);
+  db.prepare('INSERT OR IGNORE INTO document_members (document_id, user_id, role, created_at) VALUES (?, ?, ?, ?)')
+    .run(id, userId, 'owner', now);
+  return { id, title: t, revision: 1, updatedAt: now, role: 'owner' };
+}
+function claimLegacyShared(userId) {
+  const row = db.prepare("SELECT id, owner_id, title FROM documents WHERE id = 'shared'").get();
+  if (!row || row.owner_id) return false;
+  const now = Date.now();
+  db.prepare("UPDATE documents SET owner_id = ?, title = COALESCE(title, '我的思维导图') WHERE id = 'shared' AND owner_id IS NULL").run(userId);
+  db.prepare("INSERT OR IGNORE INTO document_members (document_id, user_id, role, created_at) VALUES ('shared', ?, 'owner', ?)").run(userId, now);
+  return true;
+}
+function acceptPendingInvites(user) {
+  const rows = db.prepare('SELECT document_id, role FROM document_invites WHERE lower(email) = lower(?) AND accepted_at IS NULL').all(user.email);
+  const now = Date.now();
+  for (const r of rows) {
+    db.prepare('INSERT OR IGNORE INTO document_members (document_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(r.document_id, user.id, r.role || 'editor', now);
+    db.prepare('UPDATE document_invites SET accepted_at = ? WHERE document_id = ? AND lower(email) = lower(?)').run(now, r.document_id, user.email);
+  }
+}
+function ensureLegacyUploadRows() {
+  for (const ent of fs.readdirSync(uploadsDir, { withFileTypes: true })) {
+    if (!ent.isFile()) continue;
+    const exists = db.prepare('SELECT id FROM uploads WHERE id = ?').get(ent.name);
+    if (!exists) {
+      db.prepare("INSERT OR IGNORE INTO uploads (id, document_id, user_id, created_at) VALUES (?, 'shared', NULL, ?)")
+        .run(ent.name, Date.now());
+    }
+  }
+}
+ensureLegacyUploadRows();
+function listDocuments(userId) {
+  return db.prepare(
+    `SELECT d.id, COALESCE(d.title, '未命名') AS title, d.owner_id AS ownerId,
+            d.revision, d.updated_at AS updatedAt, m.role
+     FROM documents d JOIN document_members m ON m.document_id = d.id
+     WHERE m.user_id = ? ORDER BY d.updated_at DESC`
+  ).all(userId);
+}
+
+// ---- CRDT state (one Y.Doc per document) ----
+const ydocs = new Map();
+const ydocTimers = new Map();
+function ensureYDoc(docId) {
+  if (ydocs.has(docId)) return ydocs.get(docId);
+  // Important: do NOT hydrate from DB here. Clients may also have hydrated the
+  // same JSON; two independent hydrations create conflicting Y.Map entries.
+  // The first yjs-sync decides: non-empty client update wins, empty update
+  // lets the server hydrate from DB (see the WS sync handler).
+  const y = createYDoc(Y, null);
+  ydocs.set(docId, y);
+  return y;
+}
+function b64(update) { return Buffer.from(update).toString('base64'); }
+function persistYDoc(docId) {
+  const timer = ydocTimers.get(docId);
+  if (timer) { clearTimeout(timer); ydocTimers.delete(docId); }
+  const content = projectYDoc(ensureYDoc(docId));
+  const now = Date.now();
+  const prev = db.prepare('SELECT revision FROM documents WHERE id = ?').get(docId);
+  if (!prev) return { revision: 0, updatedAt: now, content };
+  const revision = (prev.revision || 0) + 1;
+  db.prepare('UPDATE documents SET schema_version = 1, content = ?, revision = ?, updated_at = ? WHERE id = ?')
+    .run(JSON.stringify(content), revision, now, docId);
+  broadcastToDoc(docId, { type: 'doc', docId, revision, updatedAt: now, crdt: true });
   return { revision, updatedAt: now, content };
 }
-function schedulePersistSharedY() {
-  if (sharedYPersistTimer) return;
-  sharedYPersistTimer = setTimeout(() => { sharedYPersistTimer = null; try { persistSharedY(); } catch (e) { app.log.error(e); } }, 120);
+function schedulePersistY(docId) {
+  if (ydocTimers.has(docId)) return;
+  const timer = setTimeout(() => {
+    ydocTimers.delete(docId);
+    try { persistYDoc(docId); } catch (e) { try { app.log.error(e); } catch {} }
+  }, 120);
+  ydocTimers.set(docId, timer);
 }
-function readCurrentShared() {
-  ensureSharedY();
-  const content = projectYDoc(sharedY);
-  const row = db.prepare('SELECT revision, updated_at FROM documents WHERE id = ?').get('shared');
+function readCurrentDocument(docId) {
+  if (!ydocs.has(docId)) {
+    const row = readDocument(docId);
+    return {
+      schemaVersion: row.schemaVersion,
+      revision: row.revision,
+      updatedAt: row.updatedAt,
+      content: row.content && row.content.rootId ? row.content : null
+    };
+  }
+  const y = ydocs.get(docId);
+  const content = projectYDoc(y);
+  const row = db.prepare('SELECT revision, updated_at FROM documents WHERE id = ?').get(docId);
   return {
     schemaVersion: 1,
     revision: row ? row.revision : 0,
@@ -138,142 +329,342 @@ function rowMeta(row) {
 
 const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
 
-// ---- websocket presence ----
-const users = new Map(); // clientId -> { clientId, name, color, selection, sockets:Set }
+// ---- per-document presence ----
+const rooms = new Map(); // docId -> Map(key -> {clientId,userId,name,color,selection,sockets})
+function roomFor(docId) {
+  if (!rooms.has(docId)) rooms.set(docId, new Map());
+  return rooms.get(docId);
+}
 function wsSend(socket, obj) { try { socket.send(JSON.stringify(obj)); } catch {} }
-function broadcastAll(obj) { const s = JSON.stringify(obj); for (const u of users.values()) for (const sock of u.sockets) { try { sock.send(s); } catch {} } }
-function presencePayload() {
+function broadcastToDoc(docId, obj) {
+  const s = JSON.stringify(obj);
+  const room = rooms.get(docId);
+  if (!room) return;
+  for (const u of room.values()) for (const sock of u.sockets) { try { sock.send(s); } catch {} }
+}
+function presencePayload(docId) {
+  const room = rooms.get(docId);
   return {
     type: 'presence',
-    users: [...users.values()].map((u) => ({ clientId: u.clientId, name: u.name, color: u.color, selection: u.selection || null }))
+    docId,
+    users: room ? [...room.values()].map((u) => ({ clientId: u.clientId, userId: u.userId, name: u.name, color: u.color, selection: u.selection || null })) : []
   };
 }
-function broadcastPresence() { broadcastAll(presencePayload()); }
+function broadcastPresence(docId) { broadcastToDoc(docId, presencePayload(docId)); }
 
-function applyClientYUpdate(update, connId) {
-  const y = ensureSharedY();
+function applyClientYUpdate(docId, update, connId) {
+  const y = ensureYDoc(docId);
   const before = Y.encodeStateVector(y);
   Y.applyUpdate(y, update, 'remote');
   const diff = Y.encodeStateAsUpdate(y, before);
   if (diff.length) {
-    schedulePersistSharedY();
-    broadcastAll({ type: 'yjs-update', update: b64(diff), connId });
+    schedulePersistY(docId);
+    broadcastToDoc(docId, { type: 'yjs-update', docId, update: b64(diff), connId });
   }
   return diff;
 }
 
 const wss = new WebSocketServer({ server: app.server, path: '/ws' });
-wss.on('connection', (socket) => {
-  let cid = null;
+wss.on('connection', (socket, req) => {
+  const user = userFromCookie(req.headers && req.headers.cookie);
+  if (!user) { try { socket.close(4401, 'authentication required'); } catch {} return; }
+  let cid = null, roomKey = null, currentDoc = null;
   const connId = 'k' + Math.random().toString(36).slice(2, 10);
+  function leaveRoom() {
+    if (!currentDoc || !roomKey) return;
+    const room = rooms.get(currentDoc);
+    if (!room) return;
+    const u = room.get(roomKey);
+    if (u) {
+      u.sockets.delete(socket);
+      if (u.sockets.size === 0) room.delete(roomKey);
+      if (room.size === 0) rooms.delete(currentDoc);
+    }
+    broadcastPresence(currentDoc);
+    currentDoc = null; roomKey = null;
+  }
   socket.on('message', (raw) => {
     let msg; try { msg = JSON.parse(String(raw)); } catch { return; }
     if (msg.type === 'join') {
+      const docId = String(msg.docId || '');
+      const access = docAccessFor(user.id, docId);
+      if (!access) { wsSend(socket, { type: 'error', error: 'no access to this document' }); try { socket.close(4403, 'forbidden'); } catch {} return; }
+      if (currentDoc && currentDoc !== docId) leaveRoom();
+      currentDoc = docId;
       cid = String(msg.clientId || '').slice(0, 64) || ('c' + Math.random().toString(36).slice(2));
-      const name = String(msg.name || '访客').slice(0, 24);
+      roomKey = user.id + ':' + cid;
+      const room = roomFor(docId);
+      const existing = room.get(roomKey);
       const color = String(msg.color || '#2563eb').slice(0, 16);
-      const existing = users.get(cid);
-      if (existing) { existing.sockets.add(socket); existing.name = name; existing.color = color; }
-      else users.set(cid, { clientId: cid, name, color, selection: null, sockets: new Set([socket]) });
-      wsSend(socket, { type: 'welcome', clientId: cid, connId, revision: currentRevision() });
-      broadcastPresence();
-    } else if (msg.type === 'presence' && cid && users.has(cid)) {
-      const sel = msg.selection;
-      users.get(cid).selection = (sel && sel.nodeId) ? { nodeId: String(sel.nodeId).slice(0, 120), text: String(sel.text || '').slice(0, 80) } : null;
-      broadcastPresence();
-    } else if (msg.type === 'yjs-sync' || msg.type === 'yjs-update') {
+      if (existing) { existing.sockets.add(socket); existing.name = user.username; existing.color = color; }
+      else room.set(roomKey, { clientId: cid, userId: user.id, name: user.username, color, selection: null, sockets: new Set([socket]) });
+      wsSend(socket, { type: 'welcome', clientId: cid, connId, docId, role: access.role, user: { id: user.id, username: user.username, email: user.email }, revision: currentRevision(docId) });
+      broadcastPresence(docId);
+    } else if (msg.type === 'presence' && currentDoc && roomKey) {
+      const room = rooms.get(currentDoc);
+      const u = room && room.get(roomKey);
+      if (u) {
+        const sel = msg.selection;
+        u.selection = (sel && sel.nodeId) ? { nodeId: String(sel.nodeId).slice(0, 120), text: String(sel.text || '').slice(0, 80) } : null;
+        broadcastPresence(currentDoc);
+      }
+    } else if ((msg.type === 'yjs-sync' || msg.type === 'yjs-update') && currentDoc) {
       let update;
       try { update = Buffer.from(String(msg.update || ''), 'base64'); } catch { return; }
       try {
-        if (update.length) applyClientYUpdate(update, connId);
-        const y = ensureSharedY();
-        if (msg.type === 'yjs-sync') {
-          wsSend(socket, { type: 'yjs-state', update: b64(Y.encodeStateAsUpdate(y)), revision: currentRevision() });
+        // First sync with no local CRDT state: hydrate the server from SQLite.
+        if (!ydocs.has(currentDoc) && update.length === 0) {
+          const row = readDocument(currentDoc);
+          if (row.content) ydocs.set(currentDoc, createYDoc(Y, row.content));
         }
-        if (msg.seq != null) wsSend(socket, { type: 'yjs-ack', seq: msg.seq });
+        if (update.length) applyClientYUpdate(currentDoc, update, connId);
+        const y = ensureYDoc(currentDoc);
+        if (msg.type === 'yjs-sync') {
+          wsSend(socket, { type: 'yjs-state', docId: currentDoc, update: b64(Y.encodeStateAsUpdate(y)), revision: currentRevision(currentDoc) });
+        }
+        if (msg.seq != null) wsSend(socket, { type: 'yjs-ack', docId: currentDoc, seq: msg.seq });
       } catch (e) {
         try { app.log.error(e); } catch {}
       }
     }
   });
-  socket.on('close', () => {
-    if (!cid || !users.has(cid)) return;
-    const u = users.get(cid);
-    u.sockets.delete(socket);
-    if (u.sockets.size === 0) users.delete(cid);
-    broadcastPresence();
-  });
+  socket.on('close', leaveRoom);
   socket.on('error', () => {});
 });
 
-app.get('/api/health', async () => ({ ok: true }));
-app.get('/api/document', async () => readCurrentShared());
-
-app.post('/api/upload', async (req, reply) => {
-  const body = req.body;
+function saveDocumentContent(docId, content, schemaVersion, clientId, connId) {
+  const now = Date.now();
+  const prev = db.prepare('SELECT revision FROM documents WHERE id = ?').get(docId);
+  const revision = (prev ? prev.revision : 0) + 1;
+  db.prepare('UPDATE documents SET schema_version = ?, content = ?, revision = ?, updated_at = ? WHERE id = ?')
+    .run(Number(schemaVersion) || 1, JSON.stringify(content), revision, now, docId);
+  const y = ensureYDoc(docId);
+  const yBefore = Y.encodeStateVector(y);
+  syncDocToY(Y, y, content, 'legacy');
+  const yDiff = Y.encodeStateAsUpdate(y, yBefore);
+  if (yDiff.length) broadcastToDoc(docId, { type: 'yjs-update', docId, update: b64(yDiff), connId: connId || '' });
+  broadcastToDoc(docId, { type: 'doc', docId, revision, updatedAt: now, clientId: clientId || '', connId: connId || '' });
+  return { ok: true, revision, updatedAt: now };
+}
+function storeUpload(docId, userId, body) {
   const m = /^data:(image\/(png|jpeg|jpg|gif|webp|svg\+xml));base64,(.+)$/.exec(String((body && body.dataUrl) || ''));
-  if (!m) return reply.code(400).send({ error: 'invalid image dataUrl' });
+  if (!m) return { error: 'invalid image dataUrl', status: 400 };
   const subtype = m[2];
   const ext = subtype === 'jpeg' ? 'jpg' : (subtype === 'svg+xml' ? 'svg' : subtype);
   let buf;
-  try { buf = Buffer.from(m[3], 'base64'); } catch { return reply.code(400).send({ error: 'bad base64' }); }
-  if (buf.length > 10 * 1024 * 1024) return reply.code(413).send({ error: 'image too large (max 10MB)' });
+  try { buf = Buffer.from(m[3], 'base64'); } catch { return { error: 'bad base64', status: 400 }; }
+  if (buf.length > 10 * 1024 * 1024) return { error: 'image too large (max 10MB)', status: 413 };
   const id = 'img_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + '.' + ext;
   fs.writeFileSync(path.join(uploadsDir, id), buf);
-  return { url: '/uploads/' + id };
+  db.prepare('INSERT INTO uploads (id, document_id, user_id, created_at) VALUES (?, ?, ?, ?)').run(id, docId, userId, Date.now());
+  return { url: '/uploads/' + id, id };
+}
+app.get('/api/health', async () => ({ ok: true }));
+
+// ---- auth ----
+app.post('/api/auth/register', async (req, reply) => {
+  const body = req.body || {};
+  const email = normalizeEmail(body.email);
+  const username = normalizeUsername(body.username);
+  const password = String(body.password || '');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: 'invalid email' });
+  if (username.length < 2 || username.length > 32) return reply.code(400).send({ error: 'username must be 2-32 chars' });
+  if (password.length < 8 || password.length > 200) return reply.code(400).send({ error: 'password must be 8-200 chars' });
+  const existing = db.prepare('SELECT id FROM users WHERE email = ? OR username = ?').get(email, username);
+  if (existing) return reply.code(409).send({ error: 'email or username already registered' });
+  const id = newId('u_');
+  const pw = makePassword(password);
+  const now = Date.now();
+  try {
+    db.prepare('INSERT INTO users (id, email, username, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, email, username, pw.hash, pw.salt, now);
+  } catch (e) {
+    return reply.code(409).send({ error: 'email or username already registered' });
+  }
+  const user = { id, email, username };
+  acceptPendingInvites(user);
+  claimLegacyShared(id);
+  if (!listDocuments(id).length) createDocument(id, '我的思维导图');
+  const token = createSession(id);
+  setSessionCookie(reply, token);
+  return { user, documents: listDocuments(id) };
+});
+
+app.post('/api/auth/login', async (req, reply) => {
+  const body = req.body || {};
+  const email = normalizeEmail(body.email);
+  const password = String(body.password || '');
+  const row = db.prepare('SELECT id, email, username, password_hash, password_salt FROM users WHERE email = ?').get(email);
+  if (!row || !checkPassword(password, row.password_salt, row.password_hash)) {
+    return reply.code(401).send({ error: 'invalid email or password' });
+  }
+  const user = { id: row.id, email: row.email, username: row.username };
+  acceptPendingInvites(user);
+  const token = createSession(user.id);
+  setSessionCookie(reply, token);
+  return { user, documents: listDocuments(user.id) };
+});
+
+app.get('/api/auth/me', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return { user, documents: listDocuments(user.id) };
+});
+
+app.post('/api/auth/logout', async (req, reply) => {
+  const token = parseCookies(req.headers && req.headers.cookie).mymind_session;
+  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+  clearSessionCookie(reply);
+  return { ok: true };
+});
+
+// ---- documents ----
+app.get('/api/documents', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  return { documents: listDocuments(user.id) };
+});
+
+app.post('/api/documents', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const title = String((req.body && req.body.title) || '').trim().slice(0, 120) || '新文档';
+  return { document: createDocument(user.id, title), documents: listDocuments(user.id) };
+});
+
+app.patch('/api/documents/:docId', async (req, reply) => {
+  const docId = String(req.params.docId || '');
+  const access = requireDoc(req, reply, docId, true);
+  if (!access) return;
+  const title = String((req.body && req.body.title) || '').trim().slice(0, 120);
+  if (!title) return reply.code(400).send({ error: 'title required' });
+  db.prepare('UPDATE documents SET title = ? WHERE id = ?').run(title, docId);
+  return { ok: true, id: docId, title };
+});
+
+app.get('/api/documents/:docId/content', async (req, reply) => {
+  const docId = String(req.params.docId || '');
+  const access = requireDoc(req, reply, docId);
+  if (!access) return;
+  const current = readCurrentDocument(docId);
+  return { ...current, docId, title: access.doc.title || '未命名', role: access.role };
+});
+
+app.put('/api/documents/:docId/content', async (req, reply) => {
+  const docId = String(req.params.docId || '');
+  const access = requireDoc(req, reply, docId);
+  if (!access) return;
+  const body = req.body || {};
+  const content = body.content;
+  if (!content || typeof content !== 'object' || typeof content.rootId !== 'string' || !content.nodes || typeof content.nodes !== 'object') {
+    return reply.code(400).send({ error: 'invalid document' });
+  }
+  return saveDocumentContent(docId, content, body.schemaVersion, req.headers['x-client-id'], req.headers['x-conn-id']);
+});
+
+app.get('/api/documents/:docId/members', async (req, reply) => {
+  const docId = String(req.params.docId || '');
+  const access = requireDoc(req, reply, docId);
+  if (!access) return;
+  const members = db.prepare(
+    `SELECT u.id, u.email, u.username, m.role, m.created_at AS createdAt
+     FROM document_members m JOIN users u ON u.id = m.user_id
+     WHERE m.document_id = ? ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, u.username`
+  ).all(docId);
+  const invites = db.prepare(
+    'SELECT email, role, created_at AS createdAt FROM document_invites WHERE document_id = ? AND accepted_at IS NULL ORDER BY created_at DESC'
+  ).all(docId);
+  return { members, invites, role: access.role };
+});
+
+app.post('/api/documents/:docId/invites', async (req, reply) => {
+  const docId = String(req.params.docId || '');
+  const access = requireDoc(req, reply, docId, true);
+  if (!access) return;
+  const email = normalizeEmail(req.body && req.body.email);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: 'invalid email' });
+  if (email === access.user.email.toLowerCase()) return reply.code(400).send({ error: 'cannot invite yourself' });
+  const user = db.prepare('SELECT id, email, username FROM users WHERE email = ?').get(email);
+  if (user) {
+    const already = db.prepare('SELECT 1 FROM document_members WHERE document_id = ? AND user_id = ?').get(docId, user.id);
+    if (already) return reply.code(409).send({ error: 'already a member' });
+    db.prepare("INSERT INTO document_members (document_id, user_id, role, created_at) VALUES (?, ?, 'editor', ?)").run(docId, user.id, Date.now());
+    return { ok: true, status: 'added', member: { id: user.id, email: user.email, username: user.username, role: 'editor' } };
+  }
+  db.prepare(
+    `INSERT INTO document_invites (document_id, email, role, invited_by, created_at, accepted_at)
+     VALUES (?, ?, 'editor', ?, ?, NULL)
+     ON CONFLICT(document_id, email) DO UPDATE SET role = 'editor', invited_by = excluded.invited_by, created_at = excluded.created_at, accepted_at = NULL`
+  ).run(docId, email, access.user.id, Date.now());
+  return { ok: true, status: 'invited', email };
+});
+
+app.post('/api/documents/:docId/upload', async (req, reply) => {
+  const docId = String(req.params.docId || '');
+  const access = requireDoc(req, reply, docId);
+  if (!access) return;
+  const r = storeUpload(docId, access.user.id, req.body);
+  if (r.error) return reply.code(r.status).send({ error: r.error });
+  return { url: r.url, id: r.id };
+});
+
+// Legacy upload endpoint for old clients: requires access to shared.
+app.post('/api/upload', async (req, reply) => {
+  const access = requireDoc(req, reply, 'shared');
+  if (!access) return;
+  const r = storeUpload('shared', access.user.id, req.body);
+  if (r.error) return reply.code(r.status).send({ error: r.error });
+  return { url: r.url, id: r.id };
 });
 
 app.get('/uploads/:file', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
   const file = path.basename(String(req.params.file || ''));
   const full = path.join(uploadsDir, file);
   if (!file || !fs.existsSync(full)) return reply.code(404).send({ error: 'not found' });
+  const upload = db.prepare('SELECT document_id FROM uploads WHERE id = ?').get(file);
+  if (!upload) return reply.code(404).send({ error: 'not found' });
+  if (!docAccessFor(user.id, upload.document_id)) return reply.code(403).send({ error: 'no access to this image' });
   const ext = path.extname(file).toLowerCase();
   const types = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
   reply.type(types[ext] || 'application/octet-stream');
   return reply.send(fs.createReadStream(full));
 });
 
+// Legacy single-document endpoints (requires access to shared).
+app.get('/api/document', async (req, reply) => {
+  const access = requireDoc(req, reply, 'shared');
+  if (!access) return;
+  return { ...readCurrentDocument('shared'), docId: 'shared', title: access.doc.title || '我的思维导图', role: access.role };
+});
+
 app.put('/api/document', async (req, reply) => {
-  const body = req.body;
-  const content = body && body.content;
+  const access = requireDoc(req, reply, 'shared');
+  if (!access) return;
+  const body = req.body || {};
+  const content = body.content;
   if (!content || typeof content !== 'object' || typeof content.rootId !== 'string' || !content.nodes || typeof content.nodes !== 'object') {
     return reply.code(400).send({ error: 'invalid document' });
   }
-  const now = Date.now();
-  const schemaVersion = Number(body.schemaVersion) || 1;
-  const json = JSON.stringify(content);
-  const prev = db.prepare('SELECT revision FROM documents WHERE id = ?').get('shared');
-  const revision = (prev ? prev.revision : 0) + 1;
-  db.prepare(
-    `INSERT INTO documents (id, schema_version, content, revision, updated_at) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET schema_version=excluded.schema_version, content=excluded.content, revision=excluded.revision, updated_at=excluded.updated_at`
-  ).run('shared', schemaVersion, json, revision, now);
-  ensureSharedY();
-  const yBefore = Y.encodeStateVector(sharedY);
-  syncDocToY(Y, sharedY, content, 'legacy');
-  const yDiff = Y.encodeStateAsUpdate(sharedY, yBefore);
-  if (yDiff.length) broadcastAll({ type: 'yjs-update', update: b64(yDiff) });
-  const origin = String(req.headers['x-client-id'] || (body && body.clientId) || '');
-  const originConn = String(req.headers['x-conn-id'] || '');
-  broadcastAll({ type: 'doc', revision, updatedAt: now, clientId: origin, connId: originConn });
-  return { ok: true, revision, updatedAt: now };
+  return saveDocumentContent('shared', content, body.schemaVersion, req.headers['x-client-id'], req.headers['x-conn-id']);
 });
 
 // ---- version history (P1: commit/list/detail; no restore/export) ----
 app.post('/api/documents/:docId/versions', async (req, reply) => {
   const docId = String(req.params.docId || '');
-  const dbDoc = readDocument(docId);
-  const doc = docId === 'shared'
-    ? { ...dbDoc, content: readCurrentShared().content }
-    : dbDoc;
+  const access = requireDoc(req, reply, docId);
+  if (!access) return;
+  const current = readCurrentDocument(docId);
+  const doc = { ...current, content: current.content };
   if (!doc.content || typeof doc.content.rootId !== 'string' || !doc.content.nodes) {
     return reply.code(404).send({ error: 'document not found' });
   }
   const body = req.body || {};
   const message = String(body.message || '').trim();
   if (!message || message.length > 200) return reply.code(400).send({ error: 'message required (<=200 chars)' });
-  const authorId = String(req.headers['x-client-id'] || '').slice(0, 64);
-  const authorName = String(body.authorName || '访客').slice(0, 40);
+  const authorId = access.user.id;
+  const authorName = access.user.username;
   const now = Date.now();
   let out;
   try {
@@ -301,12 +692,14 @@ app.post('/api/documents/:docId/versions', async (req, reply) => {
     req.log.error(e);
     return reply.code(500).send({ error: 'commit failed' });
   }
-  broadcastAll({ type: 'version', docId, ...out });
+  broadcastToDoc(docId, { type: 'version', docId, ...out });
   return out;
 });
 
-app.get('/api/documents/:docId/versions', async (req) => {
+app.get('/api/documents/:docId/versions', async (req, reply) => {
   const docId = String(req.params.docId || '');
+  const access = requireDoc(req, reply, docId);
+  if (!access) return;
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
   const before = Number(req.query.before) || 0;
   const rows = before
@@ -317,6 +710,8 @@ app.get('/api/documents/:docId/versions', async (req) => {
 
 app.get('/api/documents/:docId/versions/:id', async (req, reply) => {
   const docId = String(req.params.docId || '');
+  const access = requireDoc(req, reply, docId);
+  if (!access) return;
   const id = String(req.params.id || '');
   const row = db.prepare('SELECT * FROM versions WHERE document_id = ? AND id = ?').get(docId, id);
   if (!row) return reply.code(404).send({ error: 'version not found' });

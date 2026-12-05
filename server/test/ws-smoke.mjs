@@ -1,20 +1,31 @@
-// B2 smoke test: two WS clients, presence, selection, doc broadcast.
-const BASE = process.env.MYMIND_BASE || 'http://localhost:8787';
+// P4 smoke: authenticated per-doc presence, selection, doc broadcast.
+import { WebSocket } from 'ws';
+const BASE = process.env.MYMIND_BASE || 'http://127.0.0.1:8893';
 const WS_URL = BASE.replace(/^http/, 'ws') + '/ws';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const reg = await fetch(BASE + '/api/auth/register', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email: 'ws-' + Date.now() + '@example.com', username: 'ws-' + Date.now(), password: 'password123' })
+});
+if (!reg.ok) throw new Error('register ' + reg.status);
+const setCookie = reg.headers.get('set-cookie');
+const cookie = setCookie ? setCookie.split(';')[0] : '';
+const regBody = await reg.json();
+const docId = regBody.documents[0].id;
+
 function connect(name) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(WS_URL);
+    const ws = new WebSocket(WS_URL, { headers: { Cookie: cookie } });
     const msgs = [];
     const timer = setTimeout(() => reject(new Error('ws open timeout')), 3000);
-    ws.addEventListener('open', () => {
+    ws.on('open', () => {
       clearTimeout(timer);
-      ws.send(JSON.stringify({ type: 'join', clientId: name, name, color: '#123456' }));
+      ws.send(JSON.stringify({ type: 'join', docId, clientId: name, name, color: '#123456' }));
       resolve({ ws, msgs });
     });
-    ws.addEventListener('message', (e) => { try { msgs.push(JSON.parse(e.data)); } catch {} });
-    ws.addEventListener('error', () => {});
+    ws.on('message', (e) => { try { msgs.push(JSON.parse(String(e))); } catch {} });
+    ws.on('error', () => {});
   });
 }
 
@@ -35,9 +46,9 @@ b.ws.send(JSON.stringify({ type: 'presence', selection: { nodeId: 'n1', text: 'N
 await wait(300);
 const selectionSeen = a.msgs.some((m) => m.type === 'presence' && m.users.some((u) => u.selection && u.selection.text === 'Node1'));
 
-const putRes = await fetch(BASE + '/api/document', {
+const putRes = await fetch(BASE + '/api/documents/' + encodeURIComponent(docId) + '/content', {
   method: 'PUT',
-  headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'test-a' },
+  headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'test-a', Cookie: cookie },
   body: JSON.stringify({ schemaVersion: 1, content: { rootId: 'r', nodes: { r: { id: 'r', parentId: null, text: 'R', children: [], refs: [], collapsed: false } } } })
 });
 const put = await putRes.json();

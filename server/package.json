@@ -7,6 +7,7 @@
     "test:ws": "node test/ws-smoke.mjs",
     "test:versions": "node test/version-smoke.mjs",
     "test:crdt": "node test/crdt-smoke.mjs",
+    "test:auth": "node test/auth-smoke.mjs",
     "backup": "node scripts/backup.mjs",
     "restore:drill": "node scripts/restore-drill.mjs"
   },

@@ -143,6 +143,12 @@ if (manifest.db) {
 const restoredUploads = listFiles(targetUploads, '', []);
 if (manifest.uploads && Number.isFinite(manifest.uploads.count) && restoredUploads.length !== manifest.uploads.count) fail('uploads count mismatch');
 
+// For an isolated drill, create a temporary read-only account in the restored
+// copy after the server has migrated the schema, so authenticated APIs can be
+// smoke-tested. (Old pre-P4 backups do not have users until the new server starts.)
+let drillCookie = '';
+let drillDocId = '';
+
 const port = Number(option('port')) || await getFreePort();
 let child = null, logs = '', result = null, failure = null;
 try {
@@ -165,24 +171,48 @@ try {
       await wait(100);
     }
     if (!healthy) throw new Error('temporary server did not become healthy');
+    if (temporary) {
+      const db = new DatabaseSync(targetDb);
+      try {
+        const doc = db.prepare("SELECT id FROM documents ORDER BY CASE WHEN id = 'shared' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1").get();
+        if (doc) {
+          const now = Date.now();
+          const uid = 'u_restore_' + crypto.randomBytes(6).toString('hex');
+          const token = crypto.randomBytes(24).toString('hex');
+          const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+          db.prepare('INSERT INTO users (id, email, username, password_hash, password_salt, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run(uid, uid + '@restore.local', uid, 'x', 'x', now);
+          db.prepare('INSERT OR IGNORE INTO document_members (document_id, user_id, role, created_at) VALUES (?, ?, ?, ?)')
+            .run(doc.id, uid, 'editor', now);
+          db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+            .run(tokenHash, uid, now + 3600000, now);
+          drillCookie = 'mymind_session=' + token;
+          drillDocId = doc.id;
+        }
+      } finally { db.close(); }
+    }
 
     const page = await fetch(base + '/');
     if (!page.ok) throw new Error('page http ' + page.status);
-    const docRes = await fetch(base + '/api/document');
-    const doc = docRes.ok ? await docRes.json() : null;
-    const versionsRes = await fetch(base + '/api/documents/shared/versions');
-    const versionsJson = versionsRes.ok ? await versionsRes.json() : null;
+    const apiHeaders = drillCookie ? { Cookie: drillCookie } : {};
+    let docRes = null, doc = null, versionsRes = null, versionsJson = null;
+    if (drillDocId) {
+      docRes = await fetch(base + '/api/documents/' + encodeURIComponent(drillDocId) + '/content', { headers: apiHeaders });
+      doc = docRes.ok ? await docRes.json() : null;
+      versionsRes = await fetch(base + '/api/documents/' + encodeURIComponent(drillDocId) + '/versions', { headers: apiHeaders });
+      versionsJson = versionsRes.ok ? await versionsRes.json() : null;
+    }
     const apiNodes = doc && doc.content && doc.content.nodes ? Object.keys(doc.content.nodes).length : 0;
     const apiVersions = versionsJson && Array.isArray(versionsJson.versions) ? versionsJson.versions.length : -1;
     let uploadOk = 0, uploadChecked = 0;
     for (const f of uploadFiles.slice(0, 5)) {
       const name = path.posix.basename(f.path);
-      const ur = await fetch(base + '/uploads/' + encodeURIComponent(name));
+      const ur = await fetch(base + '/uploads/' + encodeURIComponent(name), { headers: apiHeaders });
       uploadChecked++;
       if (ur.ok) uploadOk++;
     }
-    api = { pageOk: true, docOk: docRes.ok, nodes: apiNodes, versions: apiVersions, uploadChecked, uploadOk };
-    const ok = docRes.ok && versionsRes.ok && apiNodes === restoredCounts.nodes &&
+    api = { pageOk: true, docId: drillDocId || null, docOk: !!(docRes && docRes.ok), nodes: apiNodes, versions: apiVersions, uploadChecked, uploadOk };
+    const ok = !!(docRes && docRes.ok && versionsRes && versionsRes.ok) && apiNodes === restoredCounts.nodes &&
       apiVersions === restoredCounts.versions && uploadOk === uploadChecked;
     if (!ok) throw new Error('API smoke mismatch');
   }

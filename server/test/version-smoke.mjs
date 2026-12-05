@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WebSocket } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverDir = path.resolve(__dirname, '..');
@@ -39,20 +40,22 @@ function doc3() {
     }
   };
 }
+let cookie = '';
+let docId = '';
 async function putDoc(content) {
-  const r = await fetch(base + '/api/document', {
+  const r = await fetch(base + '/api/documents/' + encodeURIComponent(docId) + '/content', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'ver-test' },
+    headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'ver-test', Cookie: cookie },
     body: JSON.stringify({ schemaVersion: 1, content })
   });
   if (!r.ok) throw new Error('PUT document ' + r.status);
   return r.json();
 }
-async function commit(message, authorName) {
-  const r = await fetch(base + '/api/documents/shared/versions', {
+async function commit(message) {
+  const r = await fetch(base + '/api/documents/' + encodeURIComponent(docId) + '/versions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'ver-test' },
-    body: JSON.stringify({ message, authorName })
+    headers: { 'Content-Type': 'application/json', 'X-Client-Id': 'ver-test', Cookie: cookie },
+    body: JSON.stringify({ message })
   });
   return { status: r.status, body: await r.json() };
 }
@@ -63,7 +66,16 @@ let ws = null;
 const versionEvents = [];
 try {
   await waitHealth();
-  ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  const reg = await fetch(base + '/api/auth/register', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'version@example.com', username: 'version-tester', password: 'password123' })
+  });
+  if (!reg.ok) throw new Error('register failed ' + reg.status);
+  const regSet = reg.headers.get('set-cookie');
+  cookie = regSet ? regSet.split(';')[0] : '';
+  const regBody = await reg.json();
+  docId = regBody.documents[0].id;
+  ws = new WebSocket('ws://127.0.0.1:' + port + '/ws', { headers: { Cookie: cookie } });
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('ws open timeout')), 3000);
     ws.addEventListener('open', () => { clearTimeout(timer); resolve(); });
@@ -75,11 +87,11 @@ try {
       if (msg.type === 'version') versionEvents.push(msg);
     } catch {}
   });
-  ws.send(JSON.stringify({ type: 'join', clientId: 'ver-ws', name: 'ver-ws', color: '#123456' }));
+  ws.send(JSON.stringify({ type: 'join', docId, clientId: 'ver-ws', name: 'ver-ws', color: '#123456' }));
 
   const d1 = doc3();
   await putDoc(d1);
-  const c1 = await commit('first', 'tester');
+  const c1 = await commit('first');
   if (c1.status !== 201 && c1.status !== 200) throw new Error('commit1 http ' + c1.status);
   const v1 = c1.body;
 
@@ -87,21 +99,21 @@ try {
   d2.nodes.b = { id: 'b', parentId: 'a', text: 'B', children: [], refs: [], collapsed: false };
   d2.nodes.a.children = ['b'];
   await putDoc(d2);
-  const c2 = await commit('second', 'tester');
+  const c2 = await commit('second');
   const v2 = c2.body;
   await wait(400);
 
-  const listRes = await fetch(base + '/api/documents/shared/versions');
+  const vbase = '/api/documents/' + encodeURIComponent(docId) + '/versions';
+  const listRes = await fetch(base + vbase, { headers: { Cookie: cookie } });
   const list = await listRes.json();
-  const detailRes = await fetch(base + '/api/documents/shared/versions/' + encodeURIComponent(v1.id));
+  const detailRes = await fetch(base + vbase + '/' + encodeURIComponent(v1.id), { headers: { Cookie: cookie } });
   const detail = await detailRes.json();
-  const restoreRes = await fetch(base + '/api/documents/shared/versions/' + encodeURIComponent(v1.id) + '/restore', { method: 'POST' });
-  const badRes = await fetch(base + '/api/documents/shared/versions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+  const restoreRes = await fetch(base + vbase + '/' + encodeURIComponent(v1.id) + '/restore', { method: 'POST', headers: { Cookie: cookie } });
+  const badRes = await fetch(base + vbase, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
     body: JSON.stringify({ message: '' })
   });
-  const missingRes = await fetch(base + '/api/documents/shared/versions/nope');
+  const missingRes = await fetch(base + vbase + '/nope', { headers: { Cookie: cookie } });
 
   out = {
     v1: { seq: v1.seq, parentId: v1.parentId, stats: v1.stats, hash: !!v1.hash, author: v1.authorName },

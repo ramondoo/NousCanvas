@@ -20,6 +20,56 @@
   #crumb .cur { color: var(--ink); font-weight: 600; cursor: default; }
   #crumb .empty { color: var(--muted); }
   #hud { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .doc-btn { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  #userBox { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  #userBox .uname { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #userBox button { padding: 2px 8px; font-size: 12px; }
+
+  .auth-page { position: fixed; inset: 0; z-index: 200; background: linear-gradient(160deg, #eff6ff, #f8fafc 45%, #eef2ff);
+    display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .auth-page[hidden] { display: none; }
+  .auth-card { width: 380px; max-width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 16px;
+    box-shadow: 0 24px 60px rgba(15,23,42,.18); padding: 22px; }
+  .auth-card h1 { margin: 0 0 4px; font-size: 22px; }
+  .auth-sub { color: var(--muted); font-size: 12px; margin-bottom: 16px; }
+  .auth-tabs { display: flex; gap: 6px; margin-bottom: 14px; }
+  .auth-tabs button { flex: 1 1 0; }
+  .auth-tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .auth-field { display: block; margin-bottom: 10px; color: var(--muted); font-size: 12px; }
+  .auth-field[hidden] { display: none; }
+  .auth-field input { display: block; width: 100%; margin-top: 4px; box-sizing: border-box; border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; font: inherit; color: var(--ink); outline: none; }
+  .auth-field input:focus { border-color: var(--accent); }
+  .auth-error { min-height: 18px; color: #b91c1c; font-size: 12px; margin: 4px 0 8px; }
+  .auth-submit { width: 100%; padding: 8px 10px; background: var(--accent); border-color: var(--accent); color: #fff; }
+  .auth-note { color: var(--muted); font-size: 11px; margin: 12px 0 0; line-height: 1.5; }
+
+  .docs-panel { width: 640px; max-height: calc(100vh - 120px); overflow: auto; }
+  .docs-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .docs-head .modal-title { flex: 1 1 auto; margin: 0; }
+  .docs-list { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .doc-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-bottom: 1px solid #f1f5f9; cursor: pointer; }
+  .doc-row:last-child { border-bottom: none; }
+  .doc-row:hover { background: #f8fafc; }
+  .doc-row.current { background: #eff6ff; }
+  .doc-row .d-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .doc-row .d-meta { color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .docs-actions { display: flex; gap: 6px; margin-top: 10px; }
+  .docs-actions input { flex: 1 1 auto; min-width: 0; }
+  .docs-share { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .docs-share-title { font-weight: 600; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .members-list { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 8px; }
+  .member-row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-bottom: 1px solid #f1f5f9; font-size: 12px; }
+  .member-row:last-child { border-bottom: none; }
+  .member-row .m-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .member-row .m-email { color: var(--muted); font-size: 11px; }
+  .member-row .m-role { color: var(--muted); font-size: 11px; }
+  .member-row.pending { color: var(--muted); font-style: italic; }
+  #inviteBox { display: flex; gap: 6px; }
+  #inviteBox[hidden] { display: none; }
+  #inviteBox input { flex: 1 1 auto; min-width: 0; }
+  #inviteStatus { min-height: 18px; color: var(--muted); font-size: 11px; margin-top: 4px; }
+  .docs-empty { padding: 12px; color: var(--muted); text-align: center; font-size: 12px; }
   #toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 8px 12px;
     background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
   .grp { display: flex; align-items: center; gap: 6px; }
@@ -230,7 +280,13 @@
 <body>
 <div id="app">
   <header id="topbar">
+    <button id="docBtn" class="doc-btn" title="切换/管理文档">我的思维导图</button>
     <div id="crumb" class="crumb"></div>
+    <div id="userBox">
+      <span id="userName" class="uname"></span>
+      <button id="docsBtn">文档</button>
+      <button id="logoutBtn">退出</button>
+    </div>
     <div id="hud" class="hud">准备中…</div>
   </header>
   <div id="toolbar">
@@ -361,10 +417,56 @@
     </div>
   </div>
   <div id="demoCaption" hidden></div>
+  <div id="authPage" class="auth-page" hidden>
+    <div class="auth-card">
+      <h1>MyMind</h1>
+      <div class="auth-sub">用邮箱创建账号，一个账号可以拥有多个思维导图。</div>
+      <div class="auth-tabs">
+        <button data-auth="login" class="active">登录</button>
+        <button data-auth="register">注册</button>
+      </div>
+      <form id="authForm">
+        <label class="auth-field">邮箱
+          <input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com" required />
+        </label>
+        <label class="auth-field" id="authUsernameWrap" hidden>用户名
+          <input id="authUsername" type="text" autocomplete="username" placeholder="显示名称" maxlength="32" />
+        </label>
+        <label class="auth-field">密码
+          <input id="authPassword" type="password" autocomplete="current-password" placeholder="至少 8 位" minlength="8" required />
+        </label>
+        <div id="authError" class="auth-error"></div>
+        <button id="authSubmit" class="auth-submit" type="submit">登录</button>
+      </form>
+      <p class="auth-note">注册仅创建邮箱账号，不会发送验证邮件。密码使用 scrypt 加盐保存。</p>
+    </div>
+  </div>
+  <div id="docsModal" class="modal" hidden>
+    <div class="modal-panel docs-panel">
+      <div class="docs-head">
+        <div class="modal-title">我的文档</div>
+        <button id="docsClose" title="关闭">×</button>
+      </div>
+      <div id="docsList" class="docs-list"></div>
+      <div class="docs-actions">
+        <input id="newDocTitle" class="modal-input" placeholder="新文档标题" maxlength="120" />
+        <button id="createDoc">新建文档</button>
+      </div>
+      <div class="docs-share">
+        <div class="docs-share-title">当前文档：<span id="shareTitle"></span></div>
+        <div id="membersList" class="members-list"></div>
+        <div id="inviteBox">
+          <input id="inviteEmail" class="modal-input" type="email" placeholder="邀请成员的邮箱" />
+          <button id="inviteBtn">邀请</button>
+        </div>
+        <div id="inviteStatus"></div>
+      </div>
+    </div>
+  </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p3v2"></script>
+<script src="./app.js?v=p4v1"></script>
 </body>
 </html>

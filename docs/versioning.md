@@ -117,7 +117,7 @@ GET /api/documents/:docId/versions/:id
   404
 ```
 
-> 当前单文档阶段前端固定使用 `docId='shared'`；暂未实现 `/api/versions*` 兼容别名。
+> P4 起前端使用 `?doc=<docId>`；版本接口要求登录且是文档成员（owner/editor），未受邀返回 403。
 > **没有 restore 接口。**
 
 ## 7. 快照与保留策略
