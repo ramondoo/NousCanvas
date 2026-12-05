@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'm1s13';
+  var APP_VERSION = 'm1s14';
   function showError(msg) {
     var b = document.getElementById('errBanner');
     if (!b) {

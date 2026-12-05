@@ -84,7 +84,7 @@
   .presence-empty { color: var(--muted); font-size: 12px; }
   .post-page { position: fixed; inset: 0; z-index: 90; background: rgba(15,23,42,.35); display: flex; align-items: flex-start; justify-content: center; overflow: auto; padding: 40px 16px; }
   .post-page[hidden] { display: none; }
-  .post-card { width: 780px; max-width: 100%; background: #fff; border-radius: 14px; box-shadow: 0 24px 60px rgba(15,23,42,.3); padding: 18px 24px 24px; }
+  .post-card { width: 780px; max-width: 100%; background: #fff; border-radius: 14px; box-shadow: 0 24px 60px rgba(15,23,42,.3); padding: 14px 18px 18px; }
   .post-head { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 14px; }
   .post-title { flex: 1 1 auto; font-weight: 600; font-size: 15px; }
   .post-actions { display: flex; align-items: center; gap: 8px; }
@@ -103,6 +103,14 @@
   .post-editor .ProseMirror hr { border: none; border-top: 1px solid var(--line); margin: 16px 0; }
   .post-editor .ProseMirror a { color: var(--accent); }
   .post-fallback { width: 100%; min-height: 340px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 12px; font: 14px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; outline: none; }
+  /* Crepe theme uses 60px/120px padding on ProseMirror; tighten it inside the post card */
+  .post-editor .milkdown { padding: 0 !important; }
+  .post-editor .milkdown .ProseMirror,
+  .post-editor .ProseMirror {
+    padding: 8px 2px 24px !important;
+    max-width: none !important;
+    margin: 0 !important;
+  }
 
   #remoteBanner { position: fixed; bottom: 60px; left: 50%; transform: translateX(-50%); z-index: 80; display: flex; align-items: center; gap: 8px;
     background: #f59e0b; color: #fff; padding: 6px 12px; border-radius: 999px; font-size: 13px; box-shadow: 0 6px 20px rgba(15,23,42,.2); }
@@ -221,7 +229,7 @@
   <div id="demoCaption" hidden></div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./core.js?v=m1s13"></script>
-<script src="./app.js?v=m1s13"></script>
+<script src="./core.js?v=m1s14"></script>
+<script src="./app.js?v=m1s14"></script>
 </body>
 </html>
