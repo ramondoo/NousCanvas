@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p2v1';
+  var APP_VERSION = 'p2v2';
   var DOC_ID = 'shared';
   var DOC_API = '/api/documents/' + DOC_ID;
   function showError(msg) {
@@ -1264,8 +1264,9 @@
   function openDiff(versionId) {
     if (!state.versions.length) return;
     closeVersionsPanel();
-    state.diffBase = DIFF_CURRENT;
-    state.diffTarget = versionId || state.versions[0].id;
+    state.diffBase = versionId || state.versions[0].id;
+    if (!findVersionById(state.diffBase)) state.diffBase = state.versions[0].id;
+    state.diffTarget = DIFF_CURRENT;
     state.diffSelectedNode = null;
     var page = document.getElementById('diffPage');
     if (!page) return;
@@ -1282,18 +1283,23 @@
     var base = document.getElementById('diffBase'), target = document.getElementById('diffTarget');
     if (!base || !target) return;
     base.innerHTML = ''; target.innerHTML = '';
-    var opt = diffEl('option', '', '当前工作区');
-    opt.value = DIFF_CURRENT; base.appendChild(opt);
+    var ob = diffEl('option', '', '当前工作区');
+    ob.value = DIFF_CURRENT; base.appendChild(ob);
+    var ot = diffEl('option', '', '当前工作区');
+    ot.value = DIFF_CURRENT; target.appendChild(ot);
     for (var i = 0; i < state.versions.length; i++) {
       var v = state.versions[i];
-      var ob = diffEl('option', '', versionLabel(v)); ob.value = v.id; base.appendChild(ob);
-      var ot = diffEl('option', '', versionLabel(v)); ot.value = v.id; target.appendChild(ot);
+      var vb = diffEl('option', '', versionLabel(v)); vb.value = v.id; base.appendChild(vb);
+      var vt = diffEl('option', '', versionLabel(v)); vt.value = v.id; target.appendChild(vt);
     }
     base.value = state.diffBase;
-    if (base.value !== state.diffBase) { state.diffBase = DIFF_CURRENT; base.value = DIFF_CURRENT; }
+    if (base.value !== state.diffBase) {
+      state.diffBase = state.versions[0].id;
+      base.value = state.diffBase;
+    }
     target.value = state.diffTarget;
     if (target.value !== state.diffTarget) {
-      state.diffTarget = state.versions[0].id;
+      state.diffTarget = DIFF_CURRENT;
       target.value = state.diffTarget;
     }
   }
@@ -1323,8 +1329,8 @@
     state.diffBase = baseSel.value;
     state.diffTarget = targetSel.value;
     var baseV = state.diffBase === DIFF_CURRENT ? null : findVersionById(state.diffBase);
-    var targetV = findVersionById(state.diffTarget);
-    if (!targetV) return;
+    var targetV = state.diffTarget === DIFF_CURRENT ? null : findVersionById(state.diffTarget);
+    if ((state.diffBase !== DIFF_CURRENT && !baseV) || (state.diffTarget !== DIFF_CURRENT && !targetV)) return;
     state.diffSelectedNode = null;
     var summary = document.getElementById('diffSummary'), list = document.getElementById('diffList'), detail = document.getElementById('diffDetail');
     if (summary) summary.textContent = '加载中…';
@@ -1337,7 +1343,7 @@
       state.diff = {
         baseId: state.diffBase, targetId: state.diffTarget,
         baseKind: state.diffBase === DIFF_CURRENT ? 'current' : 'version',
-        targetKind: 'version',
+        targetKind: state.diffTarget === DIFF_CURRENT ? 'current' : 'version',
         baseVersion: baseV, targetVersion: targetV,
         baseDoc: docs[0], targetDoc: docs[1], result: result
       };
