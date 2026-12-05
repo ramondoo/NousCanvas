@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v20';
+  var APP_VERSION = 'p4v21';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -1329,6 +1329,7 @@
     var items = [
       { label: '新建', action: openNewDocModal },
       { label: '我的文档', action: openDocsModal },
+      { label: '保存', disabled: !state.doc || state.readOnly, action: openVersionsPanel },
       { sep: true },
       { label: '分享当前文档', disabled: !state.docId, action: openShareModal }
     ];
@@ -1691,9 +1692,6 @@
   document.getElementById('remoteBannerReload').addEventListener('click', function () { reloadFromServer(); });
   document.getElementById('postClose').addEventListener('click', closePostEditor);
   document.getElementById('searchBtn').addEventListener('click', openSearchModal);
-  document.getElementById('versionsBtn').addEventListener('click', function () {
-    if (state.versionsOpen) closeVersionsPanel(); else openVersionsPanel();
-  });
   document.getElementById('versionsClose').addEventListener('click', closeVersionsPanel);
   document.getElementById('versionCommit').addEventListener('click', commitVersion);
   document.getElementById('versionMessage').addEventListener('keydown', function (e) {
