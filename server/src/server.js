@@ -102,6 +102,17 @@ db.exec(`CREATE TABLE IF NOT EXISTS uploads (
   user_id TEXT,
   created_at INTEGER NOT NULL
 );`);
+db.exec(`CREATE TABLE IF NOT EXISTS feedback (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  email TEXT,
+  doc_id TEXT,
+  doc_title TEXT,
+  page TEXT,
+  user_agent TEXT,
+  message TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);`);
 
 const docCols = db.prepare('PRAGMA table_info(documents)').all();
 if (!docCols.some((c) => c.name === 'owner_id')) db.exec('ALTER TABLE documents ADD COLUMN owner_id TEXT');
@@ -756,6 +767,23 @@ app.delete('/api/documents/:docId', async (req, reply) => {
   if (!access) return;
   deleteDocumentData(docId);
   return { ok: true, id: docId, documents: listDocuments(access.user.id) };
+});
+
+app.post('/api/feedback', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  const body = req.body || {};
+  const message = String(body.message || '').trim().slice(0, 4000);
+  if (message.length < 2) return reply.code(400).send({ error: 'feedback message required' });
+  const id = newId('fb_');
+  const docId = String(body.docId || '').slice(0, 120);
+  const docTitle = String(body.docTitle || '').slice(0, 200);
+  const page = String(body.page || '').slice(0, 500);
+  const userAgent = String(req.headers['user-agent'] || '').slice(0, 400);
+  db.prepare(
+    'INSERT INTO feedback (id, user_id, email, doc_id, doc_title, page, user_agent, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(id, user.id, user.email, docId, docTitle, page, userAgent, message, Date.now());
+  return { ok: true, id };
 });
 
 app.get('/api/documents/:docId/content', async (req, reply) => {

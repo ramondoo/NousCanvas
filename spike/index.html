@@ -83,6 +83,13 @@
   .newdoc-status { min-height: 18px; color: var(--muted); font-size: 12px; margin-top: 8px; }
   .newdoc-status.error { color: #b91c1c; }
   .modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .feedback-panel { width: 540px; }
+  .feedback-hint { color: var(--muted); font-size: 12px; line-height: 1.6; margin-bottom: 8px; }
+  .feedback-textarea { width: 100%; min-height: 150px; resize: vertical; box-sizing: border-box; border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; font: inherit; line-height: 1.6; outline: none; }
+  .feedback-textarea:focus { border-color: var(--accent); }
+  .feedback-status { min-height: 18px; color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .feedback-status.error { color: #b91c1c; }
   .grp { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
   #topbar button { flex: 0 0 auto; white-space: nowrap; }
   .kbd { margin-left: 3px; color: var(--muted); font-size: 11px; }
@@ -297,12 +304,11 @@
 <body>
 <div id="app">
 <header id="topbar">
-    <button id="fileBtn" title="文件：新建、我的文档、保存、分享当前文档">文件</button>
-    <div class="grp">
-      <button id="displayBtn" title="显示：布局、层级、适配视图">显示</button>
-      <button id="editBtn" title="编辑菜单：⌘F 搜索 / Shift+Tab 加引用 / Tab 加子节点 / Enter 加同级 / F2 重命名 / Delete 删除">编辑</button>
-      <button id="demoBtn" title="演示 / 样例">演示</button>
-    </div>
+    <button id="fileBtn" title="文件：新建、我的文档、分享当前文档">文件</button>
+    <button id="editBtn" title="编辑菜单：⌘F 搜索 / Shift+Tab 加引用 / Tab 加子节点 / Enter 加同级 / F2 重命名 / Delete 删除">编辑</button>
+    <button id="historyBtn" title="历史：保存版本 / 查看版本历史">历史</button>
+    <button id="displayBtn" title="显示：布局、层级、适配视图">显示</button>
+    <button id="helpBtn" title="帮助：演示 / 样例、反馈问题">帮助</button>
     <div id="userBox">
       <span id="userName" class="uname"></span>
       <button id="logoutBtn" title="退出登录">退出</button>
@@ -468,10 +474,22 @@
       </div>
     </div>
   </div>
+  <div id="feedbackModal" class="modal" hidden>
+    <div class="modal-panel feedback-panel">
+      <div class="modal-title">反馈问题</div>
+      <div class="feedback-hint">描述遇到的问题或建议；提交时会附带当前账号和正在查看的文档信息。</div>
+      <textarea id="feedbackText" class="feedback-textarea" maxlength="4000" placeholder="例如：点击某个节点后出现异常…"></textarea>
+      <div class="modal-actions">
+        <button id="feedbackCancel">取消</button>
+        <button id="feedbackSubmit" class="primary">提交反馈</button>
+      </div>
+      <div id="feedbackStatus" class="feedback-status">快捷键：⌘Enter 提交</div>
+    </div>
+  </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
 <script src="./core.js?v=p2v2"></script>
 <script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v22"></script>
+<script src="./app.js?v=p4v23"></script>
 </body>
 </html>

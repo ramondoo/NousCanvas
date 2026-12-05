@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v22';
+  var APP_VERSION = 'p4v23';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -571,6 +571,10 @@
     }
     if (!document.getElementById('diffPage').hidden) {
       if (e.key === 'Escape') { e.preventDefault(); closeDiffPage(); }
+      return;
+    }
+    if (!document.getElementById('feedbackModal').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeFeedbackModal(); }
       return;
     }
     if (!document.getElementById('newDocModal').hidden) {
@@ -1156,6 +1160,7 @@
     return '节点 ' + (s.nodes || 0) + ' · ' + parts.join(' / ');
   }
   function openVersionsPanel() {
+    if (!state.doc) return;
     state.versionsOpen = true;
     var p = document.getElementById('versionsPanel');
     if (p) p.hidden = false;
@@ -1300,7 +1305,7 @@
     }
   }
   function setReadOnlyUI() {
-    var ids = ['editBtn', 'demoBtn', 'versionCommit', 'versionMessage'];
+    var ids = ['editBtn', 'versionCommit', 'versionMessage'];
     for (var i = 0; i < ids.length; i++) {
       var el = document.getElementById(ids[i]);
       if (el) el.disabled = state.readOnly;
@@ -1329,7 +1334,6 @@
     var items = [
       { label: '新建', action: openNewDocModal },
       { label: '我的文档', action: openDocsModal },
-      { label: '保存', disabled: !state.doc || state.readOnly, action: openVersionsPanel },
       { sep: true },
       { label: '分享当前文档', disabled: !state.docId, action: openShareModal }
     ];
@@ -1358,12 +1362,16 @@
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
   }
-  function openDemoMenu(btn) {
-    if (state.readOnly || !state.doc) return;
-    var items = [];
-    items.push({ label: '生成 300 节点样例', action: function () { generateSample(300); } });
-    items.push({ label: '生成 1000 节点样例', action: function () { generateSample(1000); } });
-    items.push({ label: '生成 2000 节点样例', action: function () { generateSample(2000); } });
+  function openHelpMenu(btn) {
+    var canDemo = !!state.doc && !state.readOnly;
+    var items = [
+      { header: true, label: '演示 / 样例' },
+      { label: '生成 300 节点样例', disabled: !canDemo, action: function () { generateSample(300); } },
+      { label: '生成 1000 节点样例', disabled: !canDemo, action: function () { generateSample(1000); } },
+      { label: '生成 2000 节点样例', disabled: !canDemo, action: function () { generateSample(2000); } },
+      { sep: true },
+      { label: '反馈问题', action: openFeedbackModal }
+    ];
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
   }
@@ -1679,7 +1687,10 @@
   // toolbar wiring
   document.getElementById('displayBtn').addEventListener('click', function () { openDisplayMenu(this); });
   document.getElementById('editBtn').addEventListener('click', function () { openEditMenu(this); });
-  document.getElementById('demoBtn').addEventListener('click', function () { openDemoMenu(this); });
+  document.getElementById('helpBtn').addEventListener('click', function () { openHelpMenu(this); });
+  document.getElementById('historyBtn').addEventListener('click', function () {
+    if (state.versionsOpen) closeVersionsPanel(); else openVersionsPanel();
+  });
   document.getElementById('refCancel').addEventListener('click', closeRefModal);
   document.getElementById('refConfirm').addEventListener('click', confirmRef);
   document.getElementById('refSearch').addEventListener('input', function (e) { renderRefResults(e.target.value); });
@@ -1699,6 +1710,19 @@
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') { e.preventDefault(); commitVersion(); }
     else if (e.key === 'Escape') { e.preventDefault(); closeVersionsPanel(); }
+  });
+  document.getElementById('feedbackCancel').addEventListener('click', closeFeedbackModal);
+  document.getElementById('feedbackSubmit').addEventListener('click', submitFeedback);
+  document.getElementById('feedbackModal').addEventListener('mousedown', function (e) { if (e.target === this) closeFeedbackModal(); });
+  var feedbackText = document.getElementById('feedbackText');
+  feedbackText.addEventListener('compositionstart', function () { feedbackText._composing = true; });
+  feedbackText.addEventListener('compositionend', function () {
+    setTimeout(function () { feedbackText._composing = false; }, 0);
+  });
+  feedbackText.addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229 || feedbackText._composing) return;
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); submitFeedback(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeFeedbackModal(); }
   });
   document.getElementById('previewExit').addEventListener('click', exitPreview);
   document.getElementById('diffClose').addEventListener('click', closeDiffPage);
@@ -1833,6 +1857,8 @@
   function updateDocChrome() {
     var b = document.getElementById('fileBtn');
     if (b) b.title = state.docTitle ? ('文件 · ' + state.docTitle) : '文件';
+    var hb = document.getElementById('historyBtn');
+    if (hb) hb.disabled = !state.doc;
     var u = document.getElementById('userName');
     if (u) u.textContent = state.user ? state.user.username : '';
     var st = document.getElementById('shareTitle');
@@ -2141,6 +2167,60 @@
   function closeShareModal() {
     var m = document.getElementById('shareModal');
     if (m) m.hidden = true;
+  }
+  function openFeedbackModal() {
+    if (!state.user) return;
+    closeDocsModal(); closeNewDocModal(); closeShareModal(); closeRefModal();
+    var m = document.getElementById('feedbackModal');
+    if (m) m.hidden = false;
+    var text = document.getElementById('feedbackText');
+    var status = document.getElementById('feedbackStatus');
+    var btn = document.getElementById('feedbackSubmit');
+    if (text) text.value = '';
+    if (status) { status.textContent = '快捷键：⌘Enter 提交'; status.className = 'feedback-status'; }
+    if (btn) { btn.disabled = false; btn.textContent = '提交反馈'; }
+    if (text) setTimeout(function () { text.focus(); }, 0);
+  }
+  function closeFeedbackModal() {
+    var m = document.getElementById('feedbackModal');
+    if (m) {
+      m.hidden = true;
+      if (m.contains(document.activeElement)) document.activeElement.blur();
+    }
+  }
+  function submitFeedback() {
+    if (!state.user) return;
+    var text = document.getElementById('feedbackText');
+    var status = document.getElementById('feedbackStatus');
+    var btn = document.getElementById('feedbackSubmit');
+    var message = text ? text.value.trim() : '';
+    if (message.length < 2) {
+      if (status) { status.textContent = '请先描述遇到的问题'; status.className = 'feedback-status error'; }
+      if (text) text.focus();
+      return;
+    }
+    if (btn && btn.disabled) return;
+    if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+    if (status) { status.textContent = ''; status.className = 'feedback-status'; }
+    fetch('/api/feedback', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: message,
+        docId: state.docId || '',
+        docTitle: state.docTitle || '',
+        page: location.href
+      })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || '提交失败');
+      if (status) status.textContent = '反馈已提交，谢谢！';
+      if (btn) btn.textContent = '已提交';
+      setTimeout(closeFeedbackModal, 900);
+    }).catch(function (e) {
+      if (status) { status.textContent = '提交失败：' + (e && e.message ? e.message : '未知错误'); status.className = 'feedback-status error'; }
+      if (btn) { btn.disabled = false; btn.textContent = '提交反馈'; }
+    });
   }
   function openShareModal() {
     if (!state.user || !state.docId) return;
