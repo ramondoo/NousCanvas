@@ -12,6 +12,7 @@
 - [b2-realtime.md](./b2-realtime.md) — B2 实时同步与在线状态（WebSocket、presence、远端更新）
 - [post-editor.md](./post-editor.md) — 节点帖子编辑器（Milkdown，右键「编辑帖子…」）
 - [versioning.md](./versioning.md) — 版本管理（V1 只读历史 + V2 Diff；无恢复/导出）
+- [backup.md](./backup.md) — 备份与恢复演练（SQLite + uploads + manifest 校验）
 - [roadmap.md](./roadmap.md) — 路线图 v2（多文档+账号+分享；不做分支合并；工程化后置）
 
 
@@ -22,5 +23,5 @@
 M0 技术验证 → M1 编辑器内核 → M2 层级·聚焦·路径导航 → M3 上云 → M4 导入导出 → M5 打磨
 
 ## 状态
-已实现：M0 布局/投影/聚焦/引用、M1 编辑、B1 持久化、B2 实时在线、帖子编辑器、**P1 版本 V1（只读历史）**、**P2 版本 Diff（结构 + 帖子行级）**。
-下一步：P3 CRDT / P4 多文档+账号+分享；P0 数据库备份仍建议优先补齐。
+已实现：M0 布局/投影/聚焦/引用、M1 编辑、B1 持久化、B2 实时在线、帖子编辑器、**P1 版本 V1（只读历史）**、**P2 版本 Diff（结构 + 帖子行级）**、**P0 备份/恢复演练**。
+下一步：P0 剩余项（上传校验/E2E/TLS 例外）、P3 CRDT / P4 多文档+账号+分享。

@@ -20,7 +20,8 @@
 - 版本 P1：`versions`（doc 维度）+ 提交/列表/详情 + 只读预览 + `readOnly` 保护 + 冒烟测试
 - 版本 P2：结构 diff + 帖子行级 diff + 对比弹层 + 定位到画布
 - 质量：内核 110 项单测、WS 冒烟、版本冒烟、浏览器验证
-- 限制：last-write-wins、无账号/权限、单文档、版本只读（无恢复/导出）、P0 备份未做
+- 备份 P0：`npm run backup` + `npm run restore:drill` + `docs/backup.md`
+- 限制：last-write-wins、无账号/权限、单文档、版本只读（无恢复/导出）、P0 上传校验/E2E/TLS 待补
 
 ## 2. 阶段路线
 
@@ -43,10 +44,11 @@
 
 ## 3. 阶段要点
 
-### P0 稳定化（2–4 天）
-- SQLite 定期备份与恢复演练；上传类型/大小校验与限流。
-- 前端错误横幅完善；Playwright E2E 冒烟（加载/保存/加节点/帖子/广播）。
-- 生产移除 `server/.npmrc` 的 strict-ssl=false。
+### P0 稳定化（进行中）
+- [x] SQLite 定期备份与恢复演练：`npm run backup` / `npm run restore:drill`（DB + uploads + manifest 校验）
+- [ ] 上传类型/大小校验与限流。
+- [ ] 前端错误横幅完善；Playwright E2E 冒烟（加载/保存/加节点/帖子/广播）。
+- [ ] 生产移除 `server/.npmrc` 的 strict-ssl=false。
 
 ### P1 版本 V1（4–6 天）✅ 已实现
 - `versions` 表（document_id + 每文档 seq）；gzip 快照；提交/列表/详情。
@@ -55,7 +57,7 @@
 - **不提供恢复/回滚、不导出。**
 - 验收：提交可回看；预览不可编辑且不自动保存；无恢复入口。
 - 冒烟：`cd server && npm run test:versions`（临时 DB）。
-- 备注：P0 备份仍未做；版本历史不能替代数据库备份。
+- 备注：P0 备份/恢复演练已补齐；版本历史仍不能替代数据库备份。
 
 ### P2 版本 Diff（4–6 天）✅ 已实现
 - 结构 diff（新增/删除/文本/帖子/移动/排序/refs）；一个节点一条 entry，可同时多类型。
@@ -100,5 +102,5 @@
 
 ## 6. 下一步
 1. **P1 / P2 已完成**（只读历史 + Diff）。
-2. 建议先补 **P0 数据库备份/恢复演练**，再进入 P3 CRDT。
+2. P0 剩余：上传校验/错误处理/E2E 冒烟/移除本地 TLS 例外。
 3. P3 CRDT（Yjs）→ P4 多文档 + 账号 + 分享。

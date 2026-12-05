@@ -5,7 +5,9 @@
   "scripts": {
     "start": "node src/server.js",
     "test:ws": "node test/ws-smoke.mjs",
-    "test:versions": "node test/version-smoke.mjs"
+    "test:versions": "node test/version-smoke.mjs",
+    "backup": "node scripts/backup.mjs",
+    "restore:drill": "node scripts/restore-drill.mjs"
   },
   "dependencies": {
     "@fastify/static": "^8.0.0",
