@@ -23,7 +23,13 @@ const b = await connect('test-b');
 await wait(400);
 
 const presence = b.msgs.filter((m) => m.type === 'presence').pop();
-const users = presence ? presence.users.length : 0;
+const usersBefore = presence ? presence.users.length : 0;
+
+// same clientId on a second connection must NOT create a new user, and still get broadcasts
+const a2 = await connect('test-a');
+await wait(350);
+const presence2 = a2.msgs.filter((m) => m.type === 'presence').pop();
+const usersAfterSameId = presence2 ? presence2.users.length : 0;
 
 b.ws.send(JSON.stringify({ type: 'presence', selection: { nodeId: 'n1', text: 'Node1' } }));
 await wait(300);
@@ -38,8 +44,9 @@ const put = await putRes.json();
 await wait(400);
 const docA = a.msgs.filter((m) => m.type === 'doc').length;
 const docB = b.msgs.filter((m) => m.type === 'doc').length;
+const docA2 = a2.msgs.filter((m) => m.type === 'doc').length;
 
-console.log(JSON.stringify({ users, selectionSeen, revision: put.revision, docA, docB }));
-const ok = users >= 2 && selectionSeen && typeof put.revision === 'number' && docA >= 1 && docB >= 1;
-a.ws.close(); b.ws.close();
+console.log(JSON.stringify({ usersBefore, usersAfterSameId, selectionSeen, revision: put.revision, docA, docB, docA2 }));
+const ok = usersBefore >= 2 && usersAfterSameId === usersBefore && selectionSeen && typeof put.revision === 'number' && docA >= 1 && docB >= 1 && docA2 >= 1;
+a.ws.close(); a2.ws.close(); b.ws.close();
 process.exit(ok ? 0 : 1);

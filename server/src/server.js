@@ -40,13 +40,13 @@ function readShared() {
 const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
 
 // ---- websocket presence ----
-const clients = new Map();
+const users = new Map(); // clientId -> { clientId, name, color, selection, sockets:Set }
 function wsSend(socket, obj) { try { socket.send(JSON.stringify(obj)); } catch {} }
-function broadcastAll(obj) { const s = JSON.stringify(obj); for (const c of clients.values()) { try { c.socket.send(s); } catch {} } }
+function broadcastAll(obj) { const s = JSON.stringify(obj); for (const u of users.values()) for (const sock of u.sockets) { try { sock.send(s); } catch {} } }
 function presencePayload() {
   return {
     type: 'presence',
-    users: [...clients.values()].map((c) => ({ clientId: c.clientId, name: c.name, color: c.color, selection: c.selection || null }))
+    users: [...users.values()].map((u) => ({ clientId: u.clientId, name: u.name, color: u.color, selection: u.selection || null }))
   };
 }
 function broadcastPresence() { broadcastAll(presencePayload()); }
@@ -58,16 +58,26 @@ wss.on('connection', (socket) => {
     let msg; try { msg = JSON.parse(String(raw)); } catch { return; }
     if (msg.type === 'join') {
       cid = String(msg.clientId || '').slice(0, 64) || ('c' + Math.random().toString(36).slice(2));
-      clients.set(cid, { clientId: cid, socket, name: String(msg.name || '访客').slice(0, 24), color: String(msg.color || '#2563eb').slice(0, 16), selection: null });
+      const name = String(msg.name || '访客').slice(0, 24);
+      const color = String(msg.color || '#2563eb').slice(0, 16);
+      const existing = users.get(cid);
+      if (existing) { existing.sockets.add(socket); existing.name = name; existing.color = color; }
+      else users.set(cid, { clientId: cid, name, color, selection: null, sockets: new Set([socket]) });
       wsSend(socket, { type: 'welcome', clientId: cid, revision: currentRevision() });
       broadcastPresence();
-    } else if (msg.type === 'presence' && cid && clients.has(cid)) {
+    } else if (msg.type === 'presence' && cid && users.has(cid)) {
       const sel = msg.selection;
-      clients.get(cid).selection = (sel && sel.nodeId) ? { nodeId: String(sel.nodeId).slice(0, 120), text: String(sel.text || '').slice(0, 80) } : null;
+      users.get(cid).selection = (sel && sel.nodeId) ? { nodeId: String(sel.nodeId).slice(0, 120), text: String(sel.text || '').slice(0, 80) } : null;
       broadcastPresence();
     }
   });
-  socket.on('close', () => { if (cid) { clients.delete(cid); broadcastPresence(); } });
+  socket.on('close', () => {
+    if (!cid || !users.has(cid)) return;
+    const u = users.get(cid);
+    u.sockets.delete(socket);
+    if (u.sockets.size === 0) users.delete(cid);
+    broadcastPresence();
+  });
   socket.on('error', () => {});
 });
 

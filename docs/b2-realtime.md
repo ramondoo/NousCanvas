@@ -32,6 +32,12 @@ node test/ws-smoke.mjs
 ```
 验证：两个 WS 客户端上线（presence users≥2）、选中消息互通、PUT 后双方都收到 doc 广播。
 
+## 身份模型（当前）
+- 无账号登录；匿名身份 `clientId` 存 **sessionStorage**。
+- 同一标签刷新：同一用户；关闭标签后重开：新访客。
+- 不同浏览器/不同进程、同一浏览器的新标签：不同 clientId → **不同用户**。
+- 复制标签页可能复制 sessionStorage → 同 clientId；服务端按 clientId **合并为同一用户**（一个用户可挂多个连接，广播发到所有连接）。
+
 ## 限制（B3 处理）
 - 仍是 **last-write-wins**：并发编辑会覆盖；`revision` 目前只用于提示/广播，不做合并。
 - 无账号/权限；presence 为匿名访客。
