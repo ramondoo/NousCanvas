@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v17';
+  var APP_VERSION = 'p4v18';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -2479,8 +2479,9 @@
         name.textContent = (u.name || '访客') + (u.clientId === state.clientId ? '（我）' : '');
         row.appendChild(dot); row.appendChild(name);
         if (u.selection && u.selection.text) {
-          var sel = document.createElement('div'); sel.className = 'sel'; sel.textContent = '▸ ' + u.selection.text;
+          var sel = document.createElement('span'); sel.className = 'sel'; sel.textContent = '· ' + u.selection.text;
           row.appendChild(sel);
+          row.title = name.textContent + ' · ' + u.selection.text;
         }
         box.appendChild(row);
       })(users[i]);
