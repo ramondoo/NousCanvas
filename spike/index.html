@@ -4,7 +4,29 @@
 <meta charset="utf-8" />
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Nous Canvas</title>
+<title>Nous Canvas — 在线协作思维导图 · Collaborative Mind Maps</title>
+<meta name="description" content="Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布思维导图、基于 CRDT 的实时协作、AI 辅助整理、版本历史与文档分享，浏览器打开即用。Nous Canvas is an online collaborative mind-mapping and knowledge workspace with an infinite canvas, real-time CRDT collaboration, AI assistance, version history and document sharing." />
+<meta name="keywords" content="思维导图,在线思维导图,协作思维导图,知识管理,团队协作,CRDT,AI,mind map,online mind map,collaboration,knowledge management,team,real-time,Nous Canvas" />
+<meta name="application-name" content="Nous Canvas" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Nous Canvas" />
+<meta property="og:title" content="Nous Canvas — 在线协作思维导图 / Collaborative Mind Maps" />
+<meta property="og:description" content="以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、版本历史。An online collaborative mind-mapping and knowledge workspace." />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Nous Canvas — 在线协作思维导图" />
+<meta name="twitter:description" content="以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、版本历史。" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "name": "Nous Canvas",
+  "applicationCategory": "BusinessApplication",
+  "operatingSystem": "Web",
+  "inLanguage": ["zh-CN", "en"],
+  "description": "Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布思维导图、基于 CRDT 的实时协作、AI 辅助整理、版本历史与文档分享，浏览器打开即用。",
+  "browserRequirements": "Requires JavaScript and a modern web browser."
+}
+</script>
 <style>
   :root { --bg:#f8fafc; --panel:#ffffff; --line:#e2e8f0; --ink:#0f172a; --muted:#64748b; --accent:#2563eb; --ok:#16a34a; }
   * { box-sizing: border-box; }
@@ -40,11 +62,20 @@
   #userBox button { padding: 2px 8px; font-size: 12px; }
 
   .auth-page { position: fixed; inset: 0; z-index: 200; background: linear-gradient(160deg, #eff6ff, #f8fafc 45%, #eef2ff);
-    display: flex; align-items: center; justify-content: center; padding: 20px; }
+    display: flex; overflow: auto; padding: 24px; }
   .auth-page[hidden] { display: none; }
-  .auth-card { width: 380px; max-width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 16px;
+  .auth-layout { margin: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 400px);
+    gap: 48px; align-items: center; width: 100%; max-width: 1080px; }
+  .auth-intro { max-width: 560px; }
+  .auth-brand { margin: 0 0 10px; font-size: 34px; letter-spacing: -.5px; }
+  .auth-tagline { margin: 0 0 18px; font-size: 16px; line-height: 1.5; color: var(--ink); font-weight: 600; }
+  .auth-features { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 12px; }
+  .auth-features li { position: relative; padding-left: 26px; font-size: 13px; line-height: 1.55; color: #334155; }
+  .auth-features li::before { content: "✓"; position: absolute; left: 0; top: 0; color: var(--accent); font-weight: 700; }
+  .auth-about { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+  .auth-card { width: 100%; max-width: 400px; background: #fff; border: 1px solid var(--line); border-radius: 16px;
     box-shadow: 0 24px 60px rgba(15,23,42,.18); padding: 22px; }
-  .auth-card h1 { margin: 0 0 4px; font-size: 22px; }
+  .auth-card h2 { margin: 0 0 4px; font-size: 20px; }
   .auth-sub { color: var(--muted); font-size: 12px; margin-bottom: 16px; }
   .auth-tabs { display: flex; gap: 6px; margin-bottom: 14px; }
   .auth-tabs button { flex: 1 1 0; }
@@ -61,6 +92,15 @@
   .auth-resend[hidden] { display: none; }
   .auth-submit { width: 100%; padding: 8px 10px; background: var(--accent); border-color: var(--accent); color: #fff; }
   .auth-note { color: var(--muted); font-size: 11px; margin: 12px 0 0; line-height: 1.5; }
+  @media (max-width: 860px) {
+    .auth-page { padding: 16px; }
+    .auth-layout { grid-template-columns: 1fr; justify-items: center; gap: 16px; max-width: 440px; }
+    .auth-intro { text-align: center; }
+    .auth-brand { font-size: 26px; margin-bottom: 6px; }
+    .auth-tagline { font-size: 14px; margin-bottom: 8px; }
+    .auth-features, .auth-about { display: none; }
+    .auth-card { max-width: 100%; }
+  }
 
   .docs-panel { width: 640px; max-height: calc(100vh - 120px); overflow: auto; }
   .docs-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
@@ -585,14 +625,27 @@
   </div>
   <div id="demoCaption" hidden></div>
   <div id="authPage" class="auth-page" hidden>
-    <div class="auth-card">
-      <h1>Nous Canvas</h1>
-      <div class="auth-sub" data-i18n="用邮箱创建账号，一个账号可以拥有多个思维导图。">用邮箱创建账号，一个账号可以拥有多个思维导图。</div>
-      <div class="auth-tabs">
-        <button data-auth="login" class="active" data-i18n="登录">登录</button>
-        <button data-auth="register" data-i18n="注册">注册</button>
-      </div>
-      <form id="authForm">
+    <div class="auth-layout">
+      <section class="auth-intro" aria-labelledby="authBrand">
+        <h1 id="authBrand" class="auth-brand">Nous Canvas</h1>
+        <p class="auth-tagline" data-i18n="以思维导图为核心的协作式知识工作台。">以思维导图为核心的协作式知识工作台。</p>
+        <ul class="auth-features">
+          <li data-i18n="无限画布思维导图：展开、引用与聚焦节点，快速梳理复杂信息。">无限画布思维导图：展开、引用与聚焦节点，快速梳理复杂信息。</li>
+          <li data-i18n="实时协作编辑：基于 CRDT 的多人同步，改动即时合并，支持成员邀请与权限。">实时协作编辑：基于 CRDT 的多人同步，改动即时合并，支持成员邀请与权限。</li>
+          <li data-i18n="AI 辅助整理：用自然语言指令生成报告或改写当前导图，修改可随时撤销。">AI 辅助整理：用自然语言指令生成报告或改写当前导图，修改可随时撤销。</li>
+          <li data-i18n="版本历史与分享：自动保存版本快照，可回溯任意时刻，并安全地分享文档。">版本历史与分享：自动保存版本快照，可回溯任意时刻，并安全地分享文档。</li>
+          <li data-i18n="浏览器打开即用：界面随浏览器语言自动切换中文或英文。">浏览器打开即用：界面随浏览器语言自动切换中文或英文。</li>
+        </ul>
+        <p class="auth-about" data-i18n="Nous Canvas 是一款面向个人与团队的在线思维导图与知识管理应用。借助无限画布、实时协作、AI 辅助和版本历史，你可以更快地梳理思路、组织项目并沉淀知识。">Nous Canvas 是一款面向个人与团队的在线思维导图与知识管理应用。借助无限画布、实时协作、AI 辅助和版本历史，你可以更快地梳理思路、组织项目并沉淀知识。</p>
+      </section>
+      <div class="auth-card">
+        <h2 data-i18n="登录或注册">登录或注册</h2>
+        <div class="auth-sub" data-i18n="用邮箱创建账号，一个账号可以拥有多个思维导图。">用邮箱创建账号，一个账号可以拥有多个思维导图。</div>
+        <div class="auth-tabs">
+          <button data-auth="login" class="active" data-i18n="登录">登录</button>
+          <button data-auth="register" data-i18n="注册">注册</button>
+        </div>
+        <form id="authForm">
         <label class="auth-field"><span data-i18n="邮箱">邮箱</span>
           <input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com" required />
         </label>
@@ -609,8 +662,9 @@
         <div id="authNotice" class="auth-notice"></div>
         <button id="authResend" class="auth-resend" type="button" hidden data-i18n="重新发送确认邮件">重新发送确认邮件</button>
         <button id="authSubmit" class="auth-submit" type="submit" data-i18n="登录">登录</button>
-      </form>
-      <p class="auth-note" data-i18n="注册后即可开始使用；若服务端开启邮箱验证（NOUSCANVAS_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。">注册后即可开始使用；若服务端开启邮箱验证（NOUSCANVAS_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。</p>
+        </form>
+        <p class="auth-note" data-i18n="注册后即可开始使用；若服务端开启邮箱验证（NOUSCANVAS_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。">注册后即可开始使用；若服务端开启邮箱验证（NOUSCANVAS_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。</p>
+      </div>
     </div>
   </div>
   <div id="docsModal" class="modal" hidden>

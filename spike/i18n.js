@@ -277,6 +277,14 @@
   Object.assign(EN, {
     /* ---------------- auth ---------------- */
     '用邮箱创建账号，一个账号可以拥有多个思维导图。': 'Create an account with your email; one account can hold several mind maps.',
+    '登录或注册': 'Sign in or sign up',
+    '以思维导图为核心的协作式知识工作台。': 'A collaborative knowledge workspace built around mind maps.',
+    '无限画布思维导图：展开、引用与聚焦节点，快速梳理复杂信息。': 'Infinite-canvas mind maps: expand, reference and focus nodes to make sense of complex information.',
+    '实时协作编辑：基于 CRDT 的多人同步，改动即时合并，支持成员邀请与权限。': 'Real-time collaboration: CRDT-based multi-user sync merges edits instantly, with member invites and permissions.',
+    'AI 辅助整理：用自然语言指令生成报告或改写当前导图，修改可随时撤销。': 'AI-assisted organization: use natural-language prompts to generate a report or rewrite the current map, always undoable.',
+    '版本历史与分享：自动保存版本快照，可回溯任意时刻，并安全地分享文档。': 'Version history & sharing: automatic version snapshots, roll back to any moment, and share documents safely.',
+    '浏览器打开即用：界面随浏览器语言自动切换中文或英文。': 'Runs in the browser, with the interface switching between Chinese and English based on your browser language.',
+    'Nous Canvas 是一款面向个人与团队的在线思维导图与知识管理应用。借助无限画布、实时协作、AI 辅助和版本历史，你可以更快地梳理思路、组织项目并沉淀知识。': 'Nous Canvas is an online mind-mapping and knowledge-management app for individuals and teams. With an infinite canvas, real-time collaboration, AI assistance and version history, you can outline ideas, organize projects and capture knowledge faster.',
     '登录': 'Sign in',
     '注册': 'Sign up',
     '邮箱': 'Email',
