@@ -3,6 +3,7 @@ import fastifyStatic from '@fastify/static';
 import { WebSocketServer } from 'ws';
 import path from 'node:path';
 import fs from 'node:fs';
+import http from 'node:http';
 import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,8 +15,31 @@ import nodemailer from 'nodemailer';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..', '..');
-// Load local server config from server/.env. Keep this file out of git.
-try { process.loadEnvFile(path.join(__dirname, '..', '.env')); } catch {}
+// Load local config from <repo>/config/env. Keep this file out of git; only
+// config/env.example is committed.
+// Precedence: process environment (shell / docker compose) > this file > code
+// defaults. loadEnvFile() never overrides a variable that is already set, which
+// is exactly the ordering above. MYMIND_CONFIG_FILE can point at another file
+// (bootstrap setting, read from the environment only).
+const configFile = process.env.MYMIND_CONFIG_FILE
+  ? path.resolve(process.env.MYMIND_CONFIG_FILE)
+  : path.join(rootDir, 'config', 'env');
+try {
+  process.loadEnvFile(configFile);
+} catch (e) {
+  // A missing file is normal: everything is optional unless its feature is on.
+  // A file that exists but cannot be read or parsed must fail loudly, otherwise
+  // the failure looks like "required value missing" and points at the wrong fix.
+  if (fs.existsSync(configFile)) {
+    console.error('[mymind] cannot load config file: ' + configFile);
+    console.error('  cause: ' + (e && e.message ? e.message : e));
+    process.exit(1);
+  }
+}
+// Validate before touching the filesystem or opening SQLite. A missing required
+// value must fail loudly; a missing optional value must only fall back to its
+// default, so an empty or partial config never blocks startup by itself.
+validateConfig();
 const webDir = path.join(rootDir, 'spike');
 const dataDir = process.env.MYMIND_DATA_DIR ? path.resolve(process.env.MYMIND_DATA_DIR) : path.join(rootDir, 'server', 'data');
 // An empty (or missing) data directory is expected on first deploy: everything
@@ -409,36 +433,168 @@ function deleteDocumentData(docId) {
   return { uploads: uploads.length };
 }
 
-// ---- optional AI provider + local fallback ----
+// ---- configuration validation ----
+// Optional values all have defaults, so leaving them unset never blocks startup.
+// Required values are conditional: one only becomes mandatory when the feature
+// it belongs to is switched on. Every problem is reported at once, then the
+// process exits before the data directory or database is touched.
+function isPortNumber(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 65535;
+}
+
+function validateConfig() {
+  const errors = [];
+  const aiDisabled = process.env.AI_DISABLED === '1' || process.env.MYMIND_AI_DISABLED === '1';
+
+  // Required: AI cannot work without a key, so enabling AI without one is a
+  // configuration error rather than a silent downgrade to the local fallback.
+  if (!aiDisabled && !String(process.env.AI_API_KEY || '').trim()) {
+    errors.push('AI_API_KEY is required while AI is enabled; set AI_API_KEY, ' +
+      'or set AI_DISABLED=1 to run without AI');
+  }
+
+  // Required: in production the confirmation mail is the only way to activate an
+  // account, so SMTP must exist when verification is on. In development the
+  // outbox file keeps working without SMTP.
+  if (emailVerificationEnabled() && process.env.NODE_ENV === 'production' && !mailConfigured()) {
+    errors.push('MYMIND_SMTP_HOST and (MYMIND_SMTP_FROM or MYMIND_SMTP_USER) are required ' +
+      'while MYMIND_EMAIL_VERIFICATION is on in production; configure SMTP, ' +
+      'or set MYMIND_EMAIL_VERIFICATION=0');
+  }
+
+  // Optional but validated when present: a typo here would otherwise surface as
+  // a confusing runtime failure (or be silently ignored).
+  const style = String(process.env.AI_API_STYLE || '').trim().toLowerCase();
+  if (style && style !== 'openai' && style !== 'anthropic') {
+    errors.push('AI_API_STYLE="' + style + '" is not supported; use "openai" or "anthropic"');
+  }
+  const baseUrl = String(process.env.AI_BASE_URL || '').trim();
+  if (baseUrl) {
+    let parsed = null;
+    try { parsed = new URL(baseUrl); } catch {}
+    if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+      errors.push('AI_BASE_URL="' + baseUrl + '" must be an absolute http:// or https:// URL');
+    }
+  }
+  const port = String(process.env.PORT || '').trim();
+  if (port && !isPortNumber(port)) {
+    errors.push('PORT="' + port + '" must be an integer between 1 and 65535');
+  }
+  const smtpPort = String(process.env.MYMIND_SMTP_PORT || '').trim();
+  if (smtpPort && !isPortNumber(smtpPort)) {
+    errors.push('MYMIND_SMTP_PORT="' + smtpPort + '" must be an integer between 1 and 65535');
+  }
+  for (const name of ['AI_DISABLED', 'MYMIND_AI_DISABLED', 'MYMIND_COOKIE_SECURE']) {
+    const value = String(process.env[name] || '').trim();
+    if (value && value !== '0' && value !== '1') {
+      errors.push(name + '="' + value + '" must be 0 or 1');
+    }
+  }
+
+  if (!errors.length) return;
+  console.error('[mymind] configuration error, refusing to start:');
+  for (const message of errors) console.error('  - ' + message);
+  console.error('  config file: ' + configFile + (fs.existsSync(configFile) ? '' : ' (not found, which is fine)'));
+  console.error('  hint: environment variables win over the file; every option, its default and whether it is required are listed in config/env.example');
+  process.exit(1);
+}
+
+// ---- optional AI API + local fallback ----
+// AI_API_STYLE selects which API dialect to speak, not which company serves it:
+// the actual backend is whatever AI_BASE_URL points at (DeepSeek, OpenAI,
+// Ollama, vLLM, a gateway, a proxy, ...). All three of base URL, model and API
+// key are configurable for both styles:
+//   openai    -> POST {base}/chat/completions  (OpenAI-compatible APIs)
+//   anthropic -> POST {base}/v1/messages       (Anthropic Messages API)
 const AI_DISABLED = process.env.AI_DISABLED === '1' || process.env.MYMIND_AI_DISABLED === '1';
-const aiBaseUrl = (process.env.AI_BASE_URL || process.env.OPENAI_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, '');
-const aiApiKey = AI_DISABLED ? '' : (process.env.AI_API_KEY || process.env.DEEPSEEK_API_KEY || '');
-const aiModel = process.env.AI_MODEL || 'deepseek-flash';
+
+const AI_API_STYLES = {
+  openai: {
+    defaultBaseUrl: 'https://api.deepseek.com',
+    defaultModel: 'deepseek-flash',
+    endpoint: (baseUrl) => baseUrl + '/chat/completions',
+    headers: (apiKey) => ({ Authorization: 'Bearer ' + apiKey }),
+    payload: ({ model, system, user, maxTokens }) => ({
+      model,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      temperature: 0.2,
+      max_tokens: maxTokens
+    }),
+    readText: (json) => {
+      const message = json && json.choices && json.choices[0] && json.choices[0].message;
+      return message && typeof message.content === 'string' ? message.content : '';
+    }
+  },
+  anthropic: {
+    defaultBaseUrl: 'https://api.anthropic.com',
+    defaultModel: 'claude-sonnet-4-5',
+    // Accept both https://api.anthropic.com and .../v1 as the configured base.
+    endpoint: (baseUrl) => (/\/v\d+$/.test(baseUrl) ? baseUrl : baseUrl + '/v1') + '/messages',
+    headers: (apiKey) => ({
+      'x-api-key': apiKey,
+      'anthropic-version': process.env.ANTHROPIC_VERSION || '2023-06-01'
+    }),
+    payload: ({ model, system, user, maxTokens }) => ({
+      model,
+      max_tokens: maxTokens,
+      temperature: 0.2,
+      system,
+      messages: [{ role: 'user', content: user }]
+    }),
+    readText: (json) => (json && Array.isArray(json.content)
+      ? json.content.filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+        .map((part) => part.text).join('')
+      : '')
+  }
+};
+
+function resolveAiApiStyle() {
+  const explicit = String(process.env.AI_API_STYLE || '').trim().toLowerCase();
+  // Unknown values are rejected by validateConfig(), so this is only a fallback.
+  if (explicit && AI_API_STYLES[explicit]) return explicit;
+  const configuredUrl = String(process.env.AI_BASE_URL || '');
+  return /anthropic/i.test(configuredUrl) ? 'anthropic' : 'openai';
+}
+
+const aiApiStyle = resolveAiApiStyle();
+const aiApi = AI_API_STYLES[aiApiStyle];
+const aiBaseUrl = (process.env.AI_BASE_URL || aiApi.defaultBaseUrl).replace(/\/+$/, '');
+// One key for every backend: vendor-specific key names are intentionally not
+// read, so AI_API_KEY is the single source of truth. validateConfig() has
+// already rejected "AI enabled but no key", so no fallback warning is needed.
+const aiApiKey = AI_DISABLED ? '' : (process.env.AI_API_KEY || '');
+const aiModel = process.env.AI_MODEL || aiApi.defaultModel;
 const aiTlsInsecure = process.env.AI_TLS_INSECURE === '1' || process.env.AI_TLS_INSECURE === 'true' ||
   (process.env.NODE_ENV !== 'production' && process.env.AI_TLS_INSECURE !== '0');
 
-function postJson(url, payload, timeout) {
+function postJson(url, payload, timeout, extraHeaders) {
   return new Promise((resolve, reject) => {
     let target;
     try { target = new URL(url); } catch (e) { reject(e); return; }
+    // http:// is allowed so local OpenAI-compatible servers (Ollama, LM Studio,
+    // vLLM, one-api) work without a TLS terminator in front of them.
+    const transport = target.protocol === 'http:' ? http : https;
     const body = JSON.stringify(payload);
-    const req = https.request({
+    const req = transport.request({
       hostname: target.hostname,
-      port: target.port || 443,
+      port: target.port || (target.protocol === 'http:' ? 80 : 443),
       path: target.pathname + target.search,
       method: 'POST',
-      headers: {
+      headers: Object.assign({
         'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(body),
-        'Authorization': 'Bearer ' + aiApiKey
-      },
+        'Content-Length': Buffer.byteLength(body)
+      }, extraHeaders || {}),
       rejectUnauthorized: !aiTlsInsecure
     }, (res) => {
       let data = '';
       res.setEncoding('utf8');
       res.on('data', (chunk) => { data += chunk; });
       res.on('end', () => {
-        if (res.statusCode < 200 || res.statusCode >= 300) { reject(new Error('AI http ' + res.statusCode)); return; }
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          reject(new Error('AI http ' + res.statusCode + (data ? ': ' + data.replace(/\s+/g, ' ').slice(0, 200) : '')));
+          return;
+        }
         try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
       });
     });
@@ -452,15 +608,17 @@ function postJson(url, payload, timeout) {
 async function askAI(system, user, maxTokens) {
   if (!aiApiKey) return null;
   try {
-    const j = await postJson(aiBaseUrl + '/chat/completions', {
-      model: aiModel,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      temperature: 0.2,
-      max_tokens: maxTokens || 800
-    }, 20000);
-    const text = j && j.choices && j.choices[0] && j.choices[0].message ? j.choices[0].message.content : '';
+    const json = await postJson(
+      aiApi.endpoint(aiBaseUrl),
+      aiApi.payload({ model: aiModel, system, user, maxTokens: maxTokens || 800 }),
+      20000,
+      aiApi.headers(aiApiKey)
+    );
+    const text = aiApi.readText(json);
     return text ? String(text) : null;
-  } catch {
+  } catch (e) {
+    console.warn('[mymind] ai request failed (style=' + aiApiStyle + ' model=' + aiModel + '): ' +
+      (e && e.message ? e.message : e));
     return null;
   }
 }

@@ -105,7 +105,12 @@ try {
   dbAudit.documents = tables.has('documents') ? auditDb.prepare('SELECT count(*) AS c FROM documents').get().c : 0;
   dbAudit.versions = tables.has('versions') ? auditDb.prepare('SELECT count(*) AS c FROM versions').get().c : 0;
   if (tables.has('documents')) {
-    const row = auditDb.prepare("SELECT content, revision, updated_at FROM documents WHERE id = 'shared'").get();
+    // Audit the same document the restore drill smoke-tests: the legacy `shared`
+    // document when it exists, otherwise the most recently updated one. New
+    // installs create per-user starter documents, so `shared` may not exist.
+    const row = auditDb.prepare(
+      "SELECT content, revision, updated_at FROM documents ORDER BY CASE WHEN id = 'shared' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1"
+    ).get();
     if (row) {
       dbAudit.revision = row.revision || 0;
       dbAudit.updatedAt = row.updated_at || 0;

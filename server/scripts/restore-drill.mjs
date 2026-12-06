@@ -50,7 +50,11 @@ function counts(p) {
     const versions = tables.has('versions') ? db.prepare('SELECT count(*) AS c FROM versions').get().c : 0;
     let nodes = 0;
     if (tables.has('documents')) {
-      const row = db.prepare("SELECT content FROM documents WHERE id = 'shared'").get();
+      // Mirror backup.mjs and the smoke test below: prefer the legacy `shared`
+      // document, otherwise audit the most recently updated one.
+      const row = db.prepare(
+        "SELECT content FROM documents ORDER BY CASE WHEN id = 'shared' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1"
+      ).get();
       try { nodes = row && row.content ? Object.keys(JSON.parse(row.content).nodes || {}).length : 0; } catch {}
     }
     return { documents, versions, nodes };
@@ -157,7 +161,7 @@ try {
     const base = 'http://127.0.0.1:' + port;
     child = spawn(process.execPath, ['src/server.js'], {
       cwd: serverDir,
-      env: { ...process.env, PORT: String(port), MYMIND_DATA_DIR: target },
+      env: { ...process.env, PORT: String(port), MYMIND_DATA_DIR: target, AI_DISABLED: '1' },
       stdio: ['ignore', 'pipe', 'pipe']
     });
     child.stdout.on('data', (d) => { logs += String(d); });
@@ -211,9 +215,23 @@ try {
       uploadChecked++;
       if (ur.ok) uploadOk++;
     }
-    api = { pageOk: true, docId: drillDocId || null, docOk: !!(docRes && docRes.ok), nodes: apiNodes, versions: apiVersions, uploadChecked, uploadOk };
-    const ok = !!(docRes && docRes.ok && versionsRes && versionsRes.ok) && apiNodes === restoredCounts.nodes &&
-      apiVersions === restoredCounts.versions && uploadOk === uploadChecked;
+    api = {
+      pageOk: true,
+      documents: restoredCounts.documents,
+      docId: drillDocId || null,
+      docOk: !!(docRes && docRes.ok),
+      nodes: apiNodes,
+      versions: apiVersions,
+      uploadChecked,
+      uploadOk
+    };
+    // A backup may legitimately hold no documents yet (fresh install, or a
+    // pre-P4 backup): there is nothing to compare, so only the page and upload
+    // checks apply. When documents do exist they must all be verified.
+    const docChecksOk = restoredCounts.documents === 0 ||
+      (!!drillDocId && !!(docRes && docRes.ok && versionsRes && versionsRes.ok) &&
+        apiNodes === restoredCounts.nodes && apiVersions === restoredCounts.versions);
+    const ok = docChecksOk && uploadOk === uploadChecked;
     if (!ok) throw new Error('API smoke mismatch');
   }
   result = {

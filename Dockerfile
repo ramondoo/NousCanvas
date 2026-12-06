@@ -1,7 +1,7 @@
 FROM node:24-alpine
 
 LABEL org.opencontainers.image.title="MyMind" \
-      org.opencontainers.image.description="Self-hosted mind-map app with Yjs realtime collaboration"
+      org.opencontainers.image.description="Self-hosted mind-map app with realtime collaboration"
 
 ENV NODE_ENV=production
 WORKDIR /app

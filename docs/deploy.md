@@ -3,16 +3,88 @@
 ## 1. 准备服务端配置
 
 ```bash
-cp server/.env.example server/.env
-chmod 600 server/.env
+cp config/env.example config/env
+chmod 600 config/env
 ```
 
-编辑 `server/.env`，至少填写：
+编辑 `config/env`，至少填写一个 AI 服务商的 key：
 
 ```bash
-DEEPSEEK_API_KEY=...
-AI_MODEL=deepseek-flash
-AI_BASE_URL=https://api.deepseek.com
+# 默认：任何 OpenAI 兼容服务（默认 base/model 指向 DeepSeek）
+AI_API_KEY=...
+# AI_MODEL / AI_BASE_URL 有默认值（deepseek-flash / https://api.deepseek.com），
+# 不写即使用默认值。
+```
+
+支持 **OpenAI 兼容接口** 与 **Anthropic Messages API**，`base URL`、`model`、`api key` 均可配置：
+
+```bash
+# 1) OpenAI 官方
+AI_API_STYLE=openai
+AI_BASE_URL=https://api.openai.com/v1
+AI_MODEL=gpt-4o-mini
+AI_API_KEY=sk-...
+
+# 2) Anthropic
+AI_API_STYLE=anthropic
+AI_API_KEY=sk-ant-...
+# 默认 https://api.anthropic.com + claude-sonnet-4-5；改模型只需 AI_MODEL=claude-...
+# AI_MODEL=claude-sonnet-4-5
+
+# 3) 本地 Ollama（允许 http://，无需 TLS 代理）
+AI_API_STYLE=openai
+AI_BASE_URL=http://127.0.0.1:11434/v1
+AI_MODEL=qwen2.5:7b
+AI_API_KEY=ollama
+
+# 4) 任意 OpenAI 兼容网关（one-api / vLLM / LM Studio / 自建代理）
+AI_API_STYLE=openai
+AI_BASE_URL=http://192.168.1.10:3000/v1
+AI_MODEL=...
+AI_API_KEY=...
+```
+
+规则说明：
+
+- `AI_API_STYLE` 只决定**接口方言**，与谁提供服务无关：DeepSeek、OpenAI、Ollama、vLLM、one-api 等都填 `openai`；只有 Anthropic Messages 协议填 `anthropic`。
+- `AI_BASE_URL` 决定**具体 provider**；不存在 `OPENAI_BASE_URL` 这类厂商前缀别名。
+- 省略时按 `AI_BASE_URL` 推断：URL 含 `anthropic` → `anthropic`，否则 `openai`。
+- API key 统一用 `AI_API_KEY`（`DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` 等厂商前缀变量不再读取）；换后端只需换这一个值。
+- `AI_MODEL` / `AI_BASE_URL` 省略时按 `AI_API_STYLE` 取默认值，所以切换接口风格不需要改这两项。
+- 调用失败（网络/鉴权/超时）会自动回落到内置本地摘要，不会报错给前端。
+- `AI_DISABLED=1` 可完全关闭外部调用。
+
+### 配置校验：必选 / 可选
+
+启动时按下面的顺序取值，**宿主机直接运行和容器运行规则完全一致**：
+
+1. **环境变量**（shell `export` / `docker compose environment` / `docker run -e` / `--env-file`）
+2. **`config/env`**（只补环境变量没有设置的键；文件不存在也正常）
+3. **代码默认值**（仅可选键；必选键仍然缺失就报错退出）
+
+配置文件位置可以用 `MYMIND_CONFIG_FILE=/abs/path` 覆盖 —— 它只能用环境变量指定（不能写在文件里）。
+文件存在但读不了/解析失败会直接报错，避免被误判成"必选缺失"。
+
+必选缺失一律启动失败，可选缺失一律走默认值：
+
+| 配置 | 类型 | 未填写时 |
+|---|---|---|
+| `AI_API_KEY` | **必选**（AI 未关闭时） | 启动失败 |
+| `MYMIND_SMTP_HOST` + (`MYMIND_SMTP_FROM` 或 `MYMIND_SMTP_USER`) | **必选**（生产环境且开启邮箱验证时） | 启动失败 |
+| `PORT` / `MYMIND_SMTP_PORT` | 可选 | `8787` / `587` |
+| `AI_API_STYLE` / `AI_BASE_URL` / `AI_MODEL` | 可选 | 按 `AI_BASE_URL` 推断 / provider 默认值 |
+| `MYMIND_DATA_DIR` | 可选 | `server/data`（容器内 `/app/data`） |
+| `MYMIND_COOKIE_SECURE` / `MYMIND_PUBLIC_URL` | 可选 | 按 `NODE_ENV` / 按请求推导 |
+| `AI_DISABLED` / `MYMIND_EMAIL_VERIFICATION` | 可选 | `0`（AI 开启）/ 关闭 |
+| 其余 `MYMIND_SMTP_*` | 可选 | 仅开启邮箱验证时才需要 |
+
+报错会一次列出全部问题，并且在创建数据目录、打开数据库之前就退出：
+
+```text
+[mymind] configuration error, refusing to start:
+  - AI_API_KEY is required while AI is enabled; set AI_API_KEY, or set AI_DISABLED=1 to run without AI
+  - PORT="abc" must be an integer between 1 and 65535
+  hint: every option, its default and whether it is required are listed in config/env.example
 ```
 
 生产环境建议同时配置：
@@ -37,7 +109,11 @@ MYMIND_SMTP_PASS=...
 MYMIND_SMTP_FROM=MyMind <no-reply@example.com>
 ```
 
-**不要把 `server/.env` 提交到 Git。**
+**不要把 `config/env` 提交到 Git（仓库只跟踪 `config/env.example`）。**
+
+> 从旧版本升级：配置已从 `server/.env` 移到 `config/env`，执行 `mv server/.env config/env` 即可，内容无需改动。
+>
+> 另外 AI key 变量已统一为 `AI_API_KEY`：原来写 `DEEPSEEK_API_KEY` 的，改名即可（`sed -i '' 's/^DEEPSEEK_API_KEY=/AI_API_KEY=/' config/env`）。
 
 ## 2. 构建并启动
 
@@ -150,6 +226,9 @@ tar czf "backups/mymind-$(date +%F).tar.gz" -C server/data .
 
 ## 5. 直接使用 Dockerfile
 
+sudo chown -R 1000:1000 /volume1/docker/mymind/data
+sudo chmod -R u+rwX /volume1/docker/mymind/data
+
 ```bash
 docker build -t mymind .
 docker run -d \
@@ -157,7 +236,7 @@ docker run -d \
   --restart unless-stopped \
   -p 127.0.0.1:8787:8787 \
   -e MYMIND_COOKIE_SECURE=0 \
-  --env-file server/.env \
+  --env-file config/env \
   -v "$PWD/server/data:/app/data" \
   mymind
 ```

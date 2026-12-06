@@ -1,15 +1,18 @@
 services:
   mymind:
-    build: .
     image: mymind:latest
+    user: "1000:1000"
     restart: unless-stopped
     env_file:
-      - server/.env
+      # Optional: the app falls back to code defaults when the file is absent.
+      # Requires Docker Compose >= 2.24 for the long syntax.
+      - path: config/env
+        required: false
     environment:
       NODE_ENV: production
       PORT: 8787
       MYMIND_DATA_DIR: /app/data
     ports:
-      - "127.0.0.1:8787:8787"
+      - "8787:8787"
     volumes:
-      - ./server/data:/app/data
+      - /volume1/docker/mymind/data:/app/data

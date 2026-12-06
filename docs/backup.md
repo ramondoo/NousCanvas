@@ -81,8 +81,12 @@ npm run restore:drill -- "$(ls -d backups/mymind-* | tail -1)" --cleanup
 2. 在临时目录恢复一份数据
 3. 校验 DB `integrity_check`、文档/版本/节点/图片数量
 4. 用随机端口启动一个**隔离服务**
-5. 请求 `/`、`/api/document`、`/api/documents/shared/versions`、`/uploads/...`
+5. 请求 `/`、目标文档的 `/api/documents/:id/content` 与 `/versions`、`/uploads/...`
 6. 退出并（`--cleanup` 时）删除临时目录
+
+> 目标文档的选取规则：优先旧版 `shared` 文档，没有它则取最近更新的文档。
+> `manifest.json` 里的 `contentNodes` 用同一规则统计，因此新式库（只有每用户文档）
+> 也能量出真实节点数；备份里一篇文档都没有时（空库/极旧备份）跳过文档校验。
 
 预期输出类似：
 
@@ -93,7 +97,7 @@ npm run restore:drill -- "$(ls -d backups/mymind-* | tail -1)" --cleanup
   "temporaryTarget": true,
   "source": { "integrity": "ok", "documents": 1, "versions": 2, "nodes": 89, "uploads": 1 },
   "restored": { "integrity": "ok", "documents": 1, "versions": 2, "nodes": 89, "uploads": 1 },
-  "api": { "pageOk": true, "docOk": true, "nodes": 89, "versions": 2, "uploadChecked": 1, "uploadOk": 1 },
+  "api": { "pageOk": true, "documents": 1, "docId": "shared", "docOk": true, "nodes": 89, "versions": 2, "uploadChecked": 1, "uploadOk": 1 },
   "elapsedMs": 376
 }
 ```

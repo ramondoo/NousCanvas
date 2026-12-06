@@ -9,6 +9,8 @@
     "test:crdt": "node test/crdt-smoke.mjs",
     "test:auth": "node test/auth-smoke.mjs",
     "test:email-off": "node test/email-off-smoke.mjs",
+    "test:ai": "node test/ai-api-smoke.mjs",
+    "test:config": "node test/config-smoke.mjs",
     "backup": "node scripts/backup.mjs",
     "restore:drill": "node scripts/restore-drill.mjs"
   },
