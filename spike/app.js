@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v18';
+  var APP_VERSION = 'p5v19';
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
@@ -691,13 +691,13 @@
       return ro;
     }
     var items = [];
-    items.push({ label: '新增子节点', action: function () { choose(); addChildToSelected(); } });
-    items.push({ label: '新增引用子节点', action: function () { choose(); openRefModal(); } });
+    items.push({ label: '新增子节点 (Tab)', action: function () { choose(); addChildToSelected(); } });
+    items.push({ label: '新增引用子节点 (Shift+Tab)', action: function () { choose(); openRefModal(); } });
     if (nodeId !== state.doc.rootId) {
-      items.push({ label: '新增同级节点', action: function () { choose(); addSiblingToSelected(); } });
-      items.push({ label: '删除节点', action: function () { choose(); deleteSelected(); } });
+      items.push({ label: '新增同级节点 (Enter)', action: function () { choose(); addSiblingToSelected(); } });
+      items.push({ label: '删除节点 (Delete)', action: function () { choose(); deleteSelected(); } });
     }
-    items.push({ label: '重命名', action: function () { choose(); startRename(); } });
+    items.push({ label: '重命名 (F2)', action: function () { choose(); startRename(); } });
     items.push({ label: '编辑详情…', action: function () { choose(); openPostEditor(nodeId); } });
     var menuTags = MM.nodeTags(node);
     var tagMenuLabel = '标签…';
@@ -707,9 +707,9 @@
     }
     items.push({ label: tagMenuLabel, action: function () { choose(); openTagModal(nodeId); } });
     items.push({ sep: true });
-    items.push({ label: '复制子树', action: function () { choose(); copySelected(); } });
-    items.push({ label: '粘贴为子节点', disabled: !state.clipboardData, action: function () { choose(); pasteIntoSelected(); } });
-    if (nodeId !== state.doc.rootId) items.push({ label: '剪切子树', action: function () { choose(); cutSelected(); } });
+    items.push({ label: '复制子树 (⌘C)', action: function () { choose(); copySelected(); } });
+    items.push({ label: '粘贴为子节点 (⌘V)', disabled: !state.clipboardData, action: function () { choose(); pasteIntoSelected(); } });
+    if (nodeId !== state.doc.rootId) items.push({ label: '剪切子树 (⌘X)', action: function () { choose(); cutSelected(); } });
     items.push({ sep: true });
     items.push({ label: '只看这个分支', action: function () { setFocus(instanceId); } });
     items.push({ label: node.collapsed ? '展开子树' : '折叠子树', action: function () { var before = MM.cloneDoc(state.doc); node.collapsed = !node.collapsed; commitMutation(before); recompute(); } });
@@ -2002,12 +2002,11 @@
     var items = [];
     items.push({ label: '搜索定位 (⌘F)', action: openSearchModal });
     items.push({ sep: true });
-    items.push({ label: '加引用节点 (Shift+Tab)', action: openRefModal });
-    items.push({ sep: true });
-    items.push({ label: '加子节点 (Tab)', action: addChildToSelected });
-    items.push({ label: '加同级 (Enter)', disabled: !hasSel || isRoot, action: addSiblingToSelected });
+    items.push({ label: '新增子节点 (Tab)', action: addChildToSelected });
+    items.push({ label: '新增引用子节点 (Shift+Tab)', action: openRefModal });
+    items.push({ label: '新增同级节点 (Enter)', disabled: !hasSel || isRoot, action: addSiblingToSelected });
     items.push({ label: '重命名 (F2)', disabled: !hasSel, action: startRename });
-    items.push({ label: '删除 (Delete)', disabled: !canDelete, action: deleteSelected });
+    items.push({ label: '删除节点 (Delete)', disabled: !canDelete, action: deleteSelected });
     items.push({ sep: true });
     items.push({ label: '撤销 (⌘Z)', disabled: !canUndoNow(), action: undo });
     items.push({ label: '重做 (⇧⌘Z)', disabled: !canRedoNow(), action: redo });
