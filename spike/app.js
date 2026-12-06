@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v12';
+  var APP_VERSION = 'p5v13';
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
@@ -40,7 +40,7 @@
     suppressVisitRecord: false,
     saveStatus: 'idle', saveTimer: null, savePromise: null,
     clientId: null, clientName: '', clientColor: '#2563eb',
-    ws: null, wsStatus: 'offline', connId: null, remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceNodeId: null,
+    ws: null, wsStatus: 'offline', connId: null, remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceKey: null,
     wsBackoff: 1000, wsConnectTimer: null, wsHeartbeatTimer: null, lastWsMessageAt: 0, ySyncPending: false,
     postNodeId: null, postEditor: null, postBefore: null, postDirty: false, milkdownPromise: null,
     tagNodeId: null, tagBefore: null, tagDirty: false, tagResults: [],
@@ -322,7 +322,12 @@
     var filterText = tagFilterActive() ? ' · 标签过滤 ' + (state.tagFilterInclude.length + state.tagFilterExclude.length) : '';
     hudEl.textContent = state.mode + ' · 可见实例 ' + vis + '/' + inst + ' · 节点 ' + total +
       ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 在线 ' + online + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps · v' + APP_VERSION + filterText + (saveText ? ' · ' + saveText : '') + roText;
-    if (state.ws && state.ws.readyState === 1 && state.selectedNodeId !== state.lastPresenceNodeId) sendPresence();
+    // Send our selection whenever the selected node OR its label changes, so the
+    // presence panel never lags behind the canvas (e.g. after creating/renaming).
+    if (state.ws && state.ws.readyState === 1) {
+      var ps = currentPresenceSelection();
+      if (presenceKey(ps) !== (state.lastPresenceKey || '')) sendPresence();
+    }
   }
 
   // ------------------------------ drawing ------------------------------
@@ -2791,7 +2796,7 @@
       try { state.ydoc.destroy(); } catch (e) {}
     }
     if (state.yUndo) { try { state.yUndo.destroy(); } catch (e) {} }
-    state.connId = null; state.wsStatus = 'offline'; state.remoteUsers = []; state.wsBackoff = 1000; state.lastWsMessageAt = 0; state.ySyncPending = false;
+    state.connId = null; state.wsStatus = 'offline'; state.remoteUsers = []; state.wsBackoff = 1000; state.lastWsMessageAt = 0; state.ySyncPending = false; state.lastPresenceKey = null;
     state.crdtActive = false; state.ydoc = null; state.yUndo = null; state.yWaiters = {}; state.yAckSeq = 0; state.yLastSent = 0;
     state.doc = null; state.layoutResult = null;
     state.previewVersion = null; state.previewStale = false; state.readOnly = false;
@@ -3385,7 +3390,7 @@
   // Called whenever the active socket is gone (real close, or abandoned by the
   // connect timeout). Clears presence state and schedules a retry.
   function onWsDown() {
-    state.wsStatus = 'offline'; state.remoteUsers = []; state.yWaiters = {}; state.ySyncPending = false;
+    state.wsStatus = 'offline'; state.remoteUsers = []; state.yWaiters = {}; state.ySyncPending = false; state.lastPresenceKey = null;
     if (state.crdtActive) state.saveStatus = 'offline';
     stopWsHeartbeat();
     renderPresence(); updateHUD();
@@ -3490,12 +3495,24 @@
       state.ws.send(JSON.stringify({ type: 'join', docId: state.docId, clientId: state.clientId, name: state.user ? state.user.username : state.clientName, color: state.clientColor }));
     }
   }
+  function currentPresenceSelection() {
+    var nid = state.selectedNodeId;
+    if (!nid || !state.doc || !state.doc.nodes[nid]) return { nodeId: null, text: null };
+    var t = state.doc.nodes[nid].text;
+    return { nodeId: nid, text: String(t == null ? '' : t) };
+  }
+  function presenceKey(sel) { return (sel && sel.nodeId) ? (sel.nodeId + '\u001f' + sel.text) : ''; }
   function sendPresence() {
     if (!state.ws || state.ws.readyState !== 1) return;
-    var nid = state.selectedNodeId;
-    var sel = (nid && state.doc && state.doc.nodes[nid]) ? { nodeId: nid, text: state.doc.nodes[nid].text } : null;
-    state.lastPresenceNodeId = nid;
-    try { state.ws.send(JSON.stringify({ type: 'presence', selection: sel })); } catch (e) {}
+    var sel = currentPresenceSelection();
+    var key = presenceKey(sel);
+    state.lastPresenceKey = key;
+    try {
+      state.ws.send(JSON.stringify({ type: 'presence', selection: sel.nodeId ? sel : null }));
+    } catch (e) {
+      // If the send failed, keep it "unsent" so the next update retries.
+      state.lastPresenceKey = null;
+    }
   }
   function handleWsMessage(msg) {
     if (!msg || !msg.type) return;
