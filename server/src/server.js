@@ -1006,7 +1006,8 @@ function computeStats(doc, parent) {
       if (!b) continue;
       if (a.text !== b.text || (a.post || '') !== (b.post || '') || a.parentId !== b.parentId ||
         JSON.stringify(a.children || []) !== JSON.stringify(b.children || []) ||
-        JSON.stringify(a.refs || []) !== JSON.stringify(b.refs || [])) changed++;
+        JSON.stringify(a.refs || []) !== JSON.stringify(b.refs || []) ||
+        JSON.stringify(a.tags || []) !== JSON.stringify(b.tags || [])) changed++;
     }
   }
   return { nodes: ids.length, posts, added, removed, changed };

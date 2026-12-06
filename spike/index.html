@@ -143,6 +143,69 @@
   .modal-results .result.disabled { color: var(--muted); cursor: not-allowed; background: #fafafa; }
   .modal-results .result .p { color: var(--muted); font-size: 11px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .modal-results .result .badge { float: right; font-size: 11px; color: #b91c1c; }
+  .modal-results .result-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .modal-results .result-tags .tag-chip { font-size: 11px; padding: 1px 7px; }
+  .tag-panel { width: 460px; }
+  .tag-section { margin-top: 12px; }
+  .tag-section-title { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  .tag-applied { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 34px; padding: 8px;
+    border: 1px dashed var(--line); border-radius: 8px; }
+  .tag-applied .tag-empty { color: var(--muted); font-size: 12px; }
+  .tag-chip { display: inline-flex; align-items: center; gap: 4px; background: #eff6ff; border: 1px solid #bfdbfe;
+    color: #1d4ed8; border-radius: 999px; padding: 2px 8px; font-size: 12px; line-height: 1.6; white-space: nowrap; }
+  .tag-chip .tag-remove { border: none; background: transparent; color: #1d4ed8; cursor: pointer; padding: 0 0 0 2px;
+    font-size: 13px; line-height: 1; }
+  .tag-chip .tag-remove:hover { color: #b91c1c; }
+  .tag-divider { height: 1px; background: var(--line); margin: 14px 0 2px; }
+  .tag-results { margin-top: 8px; max-height: 230px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .tag-results .tag-empty { padding: 14px; color: var(--muted); text-align: center; font-size: 12px; }
+  .tag-result { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid #f1f5f9; }
+  .tag-result:last-child { border-bottom: none; }
+  .tag-result:hover { background: #f8fafc; }
+  .tag-result .tag-result-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; font-size: 13px; }
+  .tag-result .tag-result-meta { flex: 0 0 auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .tag-result .tag-use { flex: 0 0 auto; padding: 2px 10px; font-size: 12px; }
+  .tag-result.new .tag-result-name { color: var(--accent); font-weight: 600; }
+  .tag-result.new .tag-use { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .modal-hint { color: var(--muted); font-size: 11px; line-height: 1.6; margin-top: 8px; }
+  .search-hint { color: var(--muted); font-size: 11px; line-height: 1.6; margin-top: 6px; }
+  .search-hint code { background: #f1f5f9; padding: 0 4px; border-radius: 4px; }
+  .search-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px;
+    font-size: 11px; color: var(--muted); }
+  .search-filters[hidden] { display: none; }
+  .search-filters .fchip { border-radius: 999px; padding: 1px 8px; background: #f1f5f9; color: #475569; }
+  .search-filters .fchip.include { background: #eff6ff; color: #1d4ed8; }
+  .search-filters .fchip.exclude { background: #fee2e2; color: #991b1b; }
+  .search-filters .fchip.keyword { background: #f1f5f9; color: #334155; }
+  .search-field-label { display: block; color: var(--muted); font-size: 12px; font-weight: 600; margin: 10px 0 4px; }
+  .search-tag-field { position: relative; }
+  .search-tag-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 38px; padding: 5px 8px;
+    border: 1px solid var(--line); border-radius: 8px; }
+  .search-tag-box:focus-within { border-color: var(--accent); }
+  .search-tag-box input { flex: 1 1 120px; min-width: 80px; border: none; outline: none; background: transparent;
+    padding: 3px 0; font: inherit; color: var(--ink); }
+  .search-tag-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .search-tag-chip { display: inline-flex; align-items: center; gap: 4px; background: #eff6ff; border: 1px solid #bfdbfe;
+    color: #1d4ed8; border-radius: 999px; padding: 2px 8px; font-size: 12px; line-height: 1.6; white-space: nowrap; }
+  .search-tag-chip.exclude { background: #fee2e2; border-color: #fecaca; color: #991b1b; }
+  .search-tag-chip .tag-remove { border: none; background: transparent; color: inherit; cursor: pointer;
+    padding: 0 0 0 2px; font-size: 13px; line-height: 1; }
+  .search-tag-chip .tag-remove:hover { color: #b91c1c; }
+  .search-tag-suggest { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 8;
+    max-height: 186px; overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 8px 20px rgba(15,23,42,.14); }
+  .search-tag-suggest[hidden] { display: none; }
+  .search-tag-suggest .tag-empty { padding: 10px; color: var(--muted); text-align: center; font-size: 12px; }
+  .search-tag-option { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid #f1f5f9; }
+  .search-tag-option:last-child { border-bottom: none; }
+  .search-tag-option:hover { background: #f8fafc; }
+  .search-tag-option .t-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; font-size: 13px; }
+  .search-tag-option .t-meta { flex: 0 0 auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .search-tag-option .t-pick { flex: 0 0 auto; padding: 1px 8px; font-size: 12px; }
+  .search-tag-option .t-pick.include { color: #1d4ed8; border-color: #bfdbfe; }
+  .search-tag-option .t-pick.exclude { color: #991b1b; border-color: #fecaca; }
   .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
   .visit { position: fixed; left: 12px; bottom: 12px; z-index: 30; width: 220px; max-height: 260px;
     display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line);
@@ -275,6 +338,7 @@
   .diff-stat.moved { background: #ffedd5; color: #9a3412; }
   .diff-stat.reordered { background: #f1f5f9; color: #475569; }
   .diff-stat.refs { background: #fce7f3; color: #9d174d; }
+  .diff-stat.tags { background: #e0f2fe; color: #0369a1; }
   .diff-body { flex: 1 1 auto; min-height: 0; display: flex; }
   .diff-list { width: 44%; min-width: 280px; overflow: auto; border-right: 1px solid var(--line); padding: 6px; }
   .diff-item { padding: 8px 10px; border-radius: 8px; border-bottom: 1px solid #f1f5f9; cursor: pointer; }
@@ -292,6 +356,7 @@
   .diff-badge.moved { background: #ffedd5; color: #9a3412; }
   .diff-badge.reordered { background: #f1f5f9; color: #475569; }
   .diff-badge.refs { background: #fce7f3; color: #9d174d; }
+  .diff-badge.tags { background: #e0f2fe; color: #0369a1; }
   .diff-detail { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 14px 18px; }
   .diff-empty { padding: 28px 12px; color: var(--muted); text-align: center; }
   .diff-detail h3 { margin: 0 0 4px; font-size: 15px; }
@@ -415,10 +480,41 @@
   <div id="searchModal" class="modal" hidden>
     <div class="modal-panel">
       <div class="modal-title">搜索定位</div>
-      <input id="searchInput" class="modal-input" placeholder="输入关键词搜索节点…" />
+      <label class="search-field-label" for="searchNameInput">名称</label>
+      <input id="searchNameInput" class="modal-input" placeholder="输入节点名称关键词，可空格分隔多个" />
+      <label class="search-field-label" for="searchTagInput">标签</label>
+      <div class="search-tag-field">
+        <div id="searchTagBox" class="search-tag-box">
+          <div id="searchTagChips" class="search-tag-chips"></div>
+          <input id="searchTagInput" placeholder="输入文字筛选已有标签…" autocomplete="off" />
+        </div>
+        <div id="searchTagSuggest" class="search-tag-suggest" hidden></div>
+      </div>
+      <div class="search-hint">名称与标签可同时使用；多个「包含」标签需同时满足，「不包含」标签不能出现。</div>
+      <div id="searchFilters" class="search-filters" hidden></div>
       <div id="searchResults" class="modal-results"></div>
       <div class="modal-actions">
+        <button id="searchClear">清空筛选</button>
         <button id="searchClose">关闭</button>
+      </div>
+    </div>
+  </div>
+  <div id="tagModal" class="modal" hidden>
+    <div class="modal-panel tag-panel">
+      <div id="tagTitle" class="modal-title">标签</div>
+      <div class="tag-section">
+        <div class="tag-section-title">已添加标签</div>
+        <div id="tagApplied" class="tag-applied"></div>
+      </div>
+      <div class="tag-divider"></div>
+      <div class="tag-section">
+        <div class="tag-section-title">添加标签</div>
+        <input id="tagInput" class="modal-input" placeholder="搜索已有标签，或输入新标签名称" maxlength="120" />
+        <div id="tagResults" class="tag-results"></div>
+      </div>
+      <div id="tagHint" class="modal-hint"></div>
+      <div class="modal-actions">
+        <button id="tagClose">完成</button>
       </div>
     </div>
   </div>
@@ -563,8 +659,8 @@
   </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./core.js?v=p2v3"></script>
-<script src="./vendor/crdt.js?v=p3v2"></script>
-<script src="./app.js?v=p4v32"></script>
+<script src="./core.js?v=p5v4"></script>
+<script src="./vendor/crdt.js?v=p5v4"></script>
+<script src="./app.js?v=p5v4"></script>
 </body>
 </html>

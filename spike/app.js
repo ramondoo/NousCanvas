@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p4v32';
+  var APP_VERSION = 'p5v4';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -39,6 +39,8 @@
     clientId: null, clientName: '', clientColor: '#2563eb',
     ws: null, wsStatus: 'offline', connId: null, remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceNodeId: null,
     postNodeId: null, postEditor: null, postBefore: null, postDirty: false, milkdownPromise: null,
+    tagNodeId: null, tagBefore: null, tagDirty: false, tagResults: [],
+    searchName: '', searchIncludeTags: [], searchExcludeTags: [], searchTagSuggestions: [],
     readOnly: false, previewVersion: null, previewStale: false,
     versions: [], versionsOpen: false, versionsBusy: false, aiOpen: false,
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
@@ -282,6 +284,17 @@
         ctx.textAlign = 'right';
         ctx.fillText('▤', p.x + p.w - 6, p.cy);
         ctx.textAlign = 'left';
+      }
+
+      var tagList = MM.nodeTags(node);
+      if (tagList.length) {
+        ctx.save();
+        ctx.font = '9px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+        ctx.fillStyle = isRef ? '#a855f7' : '#0ea5e9';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillText('#' + tagList.length, p.x + p.w - 5, p.y + 4);
+        ctx.restore();
       }
 
       if (V.hasHidden[iid]) {
@@ -548,6 +561,10 @@
       ro.push({ label: '只看这个分支', action: function () { setFocus(instanceId); } });
       if (home && home !== instanceId) ro.push({ label: '打开原始节点', action: function () { setFocus(home); } });
       if (node.post && String(node.post).trim()) ro.push({ label: '查看帖子…', action: function () { choose(); openPostEditor(nodeId); } });
+      var roTags = MM.nodeTags(node);
+      if (roTags.length) roTags = roTags.slice(0, 3).concat(roTags.length > 3 ? ['等 ' + roTags.length + ' 个'] : []);
+      if (roTags.length) ro.push({ label: '标签：' + roTags.join('、'), disabled: true });
+      else ro.push({ label: '标签：无', disabled: true });
       ro.push({ label: '复制节点文本', action: function () { copyText(node.text); } });
       if (state.focusInstanceId) ro.push({ label: '返回全部', action: function () { setFocus(null); } });
       ro.push({ sep: true });
@@ -562,6 +579,13 @@
     }
     items.push({ label: '重命名', action: function () { choose(); startRename(); } });
     items.push({ label: '编辑帖子…', action: function () { choose(); openPostEditor(nodeId); } });
+    var menuTags = MM.nodeTags(node);
+    var tagMenuLabel = '标签…';
+    if (menuTags.length) {
+      var shown = menuTags.slice(0, 3).join('、') + (menuTags.length > 3 ? ' 等' + menuTags.length + '个' : '');
+      tagMenuLabel = '标签：' + shown;
+    }
+    items.push({ label: tagMenuLabel, action: function () { choose(); openTagModal(nodeId); } });
     items.push({ sep: true });
     items.push({ label: '复制子树', action: function () { choose(); copySelected(); } });
     items.push({ label: '粘贴为子节点', action: function () { choose(); pasteIntoSelected(); } });
@@ -599,6 +623,10 @@
     if (e.isComposing || e.keyCode === 229) return; // ignore IME composition keys
     if (!document.getElementById('refModal').hidden) {
       if (e.key === 'Escape') { e.preventDefault(); closeRefModal(); }
+      return;
+    }
+    if (!document.getElementById('tagModal').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeTagModal(); }
       return;
     }
     if (!document.getElementById('searchModal').hidden) {
@@ -1040,21 +1068,317 @@
     updateHUD();
   }
 
-  // --------------------------- search (locate only) ---------------------------
-  function openSearchModal() {
+  // --------------------------- tag modal (P5) ---------------------------
+  function tagNode() { return state.tagNodeId && state.doc ? state.doc.nodes[state.tagNodeId] : null; }
+  function openTagModal(nodeId) {
+    nodeId = nodeId || state.selectedNodeId;
+    if (!nodeId || !state.doc || !state.doc.nodes[nodeId]) return;
     if (state.editingInput) state.editingInput.blur();
-    document.getElementById('searchInput').value = '';
-    renderSearchResults('');
-    document.getElementById('searchModal').hidden = false;
-    var inp = document.getElementById('searchInput');
-    inp.focus(); inp.select();
+    state.tagNodeId = nodeId;
+    state.tagBefore = state.readOnly ? null : MM.cloneDoc(state.doc);
+    state.tagDirty = false;
+    state.tagResults = [];
+    var node = state.doc.nodes[nodeId];
+    var title = document.getElementById('tagTitle');
+    if (title) title.textContent = '标签 · ' + (node.text || '节点');
+    var input = document.getElementById('tagInput');
+    if (input) { input.value = ''; input.disabled = !!state.readOnly; }
+    var hint = document.getElementById('tagHint');
+    if (hint) hint.textContent = state.readOnly
+      ? '只读预览，只能查看标签。'
+      : '从下方结果点「使用」把标签应用到当前节点；输入新名称可「添加标签并使用」。搜索时可用 #标签 包含、No 标签 排除。';
+    renderTagApplied();
+    renderTagResults('');
+    var modal = document.getElementById('tagModal');
+    if (modal) modal.hidden = false;
+    if (!state.readOnly && input) { try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); } }
   }
-  function closeSearchModal() { hideModal('searchModal'); }
-  function renderSearchResults(keyword) {
-    var box = document.getElementById('searchResults');
+  function closeTagModal() {
+    var modal = document.getElementById('tagModal');
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    var node = tagNode();
+    var changed = false;
+    if (state.tagDirty && state.tagBefore && node) {
+      var before = state.tagBefore.nodes[state.tagNodeId];
+      var beforeTags = before ? MM.normalizeTags(before.tags) : [];
+      var afterTags = MM.normalizeTags(node.tags);
+      if (JSON.stringify(beforeTags) !== JSON.stringify(afterTags)) changed = true;
+    }
+    if (changed) {
+      commitMutation(state.tagBefore);
+      recompute();
+    }
+    var input = document.getElementById('tagInput');
+    if (input) { input.value = ''; try { input.blur(); } catch (e) {} }
+    state.tagNodeId = null; state.tagBefore = null; state.tagDirty = false;
+    state.tagResults = [];
+    updateHUD();
+  }
+  function renderTagApplied() {
+    var box = document.getElementById('tagApplied');
     if (!box) return;
     box.innerHTML = '';
-    var list = MM.searchNodes(state.doc, keyword, 80);
+    var node = tagNode();
+    var tags = node ? MM.nodeTags(node) : [];
+    if (!tags.length) {
+      var empty = document.createElement('span');
+      empty.className = 'tag-empty';
+      empty.textContent = state.readOnly ? '暂无标签' : '还没有标签，可从下方选择或添加';
+      box.appendChild(empty);
+      return;
+    }
+    for (var i = 0; i < tags.length; i++) {
+      (function (tag) {
+        var chip = document.createElement('span');
+        chip.className = 'tag-chip';
+        var label = document.createElement('span');
+        label.className = 'tag-name';
+        label.textContent = tag;
+        chip.appendChild(label);
+        if (!state.readOnly) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'tag-remove';
+          btn.title = '删除标签「' + tag + '」';
+          btn.setAttribute('aria-label', '删除标签 ' + tag);
+          btn.textContent = '×';
+          btn.addEventListener('click', function (ev) { ev.stopPropagation(); removeTag(tag); });
+          chip.appendChild(btn);
+        }
+        box.appendChild(chip);
+      })(tags[i]);
+    }
+  }
+
+  // Results under the tag input. Existing tags are filtered by substring; a
+  // typed value that has no exact existing tag gets a first "new tag" row.
+  function renderTagResults(keyword) {
+    var box = document.getElementById('tagResults');
+    if (!box) return;
+    box.innerHTML = '';
+    state.tagResults = [];
+    if (!state.tagNodeId) return;
+    if (state.readOnly) {
+      var ro = document.createElement('div'); ro.className = 'tag-empty';
+      ro.textContent = '只读预览，只能查看已添加的标签';
+      box.appendChild(ro); return;
+    }
+    var found = MM.tagSuggestionsForNode(state.doc, state.tagNodeId, keyword, 12);
+    state.tagResults = found.results;
+    if (!state.tagResults.length) {
+      var empty = document.createElement('div'); empty.className = 'tag-empty';
+      if (found.keyword && found.exact) empty.textContent = '「' + found.keyword + '」已添加';
+      else if (found.keyword) empty.textContent = '没有匹配的标签';
+      else empty.textContent = '暂无其他标签，输入名称后可直接添加';
+      box.appendChild(empty); return;
+    }
+    for (var i = 0; i < state.tagResults.length; i++) {
+      (function (item) {
+        var row = document.createElement('div');
+        row.className = 'tag-result' + (item.isNew ? ' new' : '');
+        var name = document.createElement('span');
+        name.className = 'tag-result-name';
+        name.textContent = item.name;
+        var meta = document.createElement('span');
+        meta.className = 'tag-result-meta';
+        meta.textContent = item.isNew ? '新标签' : '已有 ' + item.count + ' 个节点';
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tag-use';
+        btn.textContent = item.isNew ? '添加标签并使用' : '使用';
+        btn.addEventListener('click', function () { useTag(item.name); });
+        row.appendChild(name); row.appendChild(meta); row.appendChild(btn);
+        box.appendChild(row);
+      })(state.tagResults[i]);
+    }
+  }
+  function useTag(name) {
+    if (state.readOnly || !state.tagNodeId) return;
+    if (MM.addNodeTag(state.doc, state.tagNodeId, name)) state.tagDirty = true;
+    var input = document.getElementById('tagInput');
+    if (input) input.value = '';
+    renderTagApplied();
+    renderTagResults('');
+    updateHUD();
+    if (input && !state.readOnly) { try { input.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function removeTag(tag) {
+    if (state.readOnly || !state.tagNodeId) return;
+    if (MM.removeNodeTag(state.doc, state.tagNodeId, tag)) {
+      state.tagDirty = true;
+      renderTagApplied();
+      var input = document.getElementById('tagInput');
+      renderTagResults(input ? input.value : '');
+      updateHUD();
+    }
+  }
+  function onTagInputKeydown(e) {
+    var input = document.getElementById('tagInput');
+    if (e.isComposing || e.keyCode === 229 || (input && input._composing)) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeTagModal(); return; }
+    if (e.key === 'Backspace' && input && !input.value) {
+      var node = tagNode();
+      var tags = node ? MM.nodeTags(node) : [];
+      if (tags.length) { e.preventDefault(); e.stopPropagation(); removeTag(tags[tags.length - 1]); }
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault(); e.stopPropagation();
+      if (input && !input.value.trim()) return;
+      var first = state.tagResults[0];
+      if (first) useTag(first.name);
+    }
+  }
+
+  // --------------------------- search (locate only) ---------------------------
+  function searchSelectedTagNames() { return state.searchIncludeTags.concat(state.searchExcludeTags); }
+  function hideSearchTagSuggest() {
+    var box = document.getElementById('searchTagSuggest');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+    state.searchTagSuggestions = [];
+  }
+  function renderSearchTagChips() {
+    var box = document.getElementById('searchTagChips');
+    if (!box) return;
+    box.innerHTML = '';
+    function addChip(name, exclude) {
+      var chip = document.createElement('span');
+      chip.className = 'search-tag-chip' + (exclude ? ' exclude' : '');
+      chip.title = exclude ? '不包含：' + name : '包含：' + name;
+      chip.setAttribute('aria-label', (exclude ? '不包含标签 ' : '包含标签 ') + name);
+      var label = document.createElement('span');
+      label.textContent = name;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tag-remove';
+      btn.title = '删除筛选条件';
+      btn.setAttribute('aria-label', '删除筛选条件 ' + name);
+      btn.textContent = '×';
+      btn.addEventListener('click', function () { removeSearchTag(name, exclude); });
+      chip.appendChild(label); chip.appendChild(btn);
+      box.appendChild(chip);
+    }
+    var i;
+    for (i = 0; i < state.searchIncludeTags.length; i++) addChip(state.searchIncludeTags[i], false);
+    for (i = 0; i < state.searchExcludeTags.length; i++) addChip(state.searchExcludeTags[i], true);
+  }
+  function resetSearchFilters() {
+    state.searchName = '';
+    state.searchIncludeTags = [];
+    state.searchExcludeTags = [];
+    state.searchTagSuggestions = [];
+    var name = document.getElementById('searchNameInput');
+    if (name) name.value = '';
+    var tag = document.getElementById('searchTagInput');
+    if (tag) tag.value = '';
+    hideSearchTagSuggest();
+    renderSearchTagChips();
+    renderSearchResults();
+  }
+  function openSearchModal() {
+    if (state.editingInput) state.editingInput.blur();
+    resetSearchFilters();
+    document.getElementById('searchModal').hidden = false;
+    var inp = document.getElementById('searchNameInput');
+    inp.focus(); inp.select();
+  }
+  function closeSearchModal() {
+    hideModal('searchModal');
+    hideSearchTagSuggest();
+  }
+  function renderSearchTagSuggestions(keyword) {
+    var box = document.getElementById('searchTagSuggest');
+    if (!box) return;
+    box.innerHTML = '';
+    state.searchTagSuggestions = [];
+    var raw = String(keyword == null ? '' : keyword).trim();
+    if (!raw) { box.hidden = true; return; }
+    state.searchTagSuggestions = MM.tagSuggestionsForSearch(state.doc, raw, searchSelectedTagNames(), 8);
+    if (!state.searchTagSuggestions.length) {
+      var empty = document.createElement('div');
+      empty.className = 'tag-empty';
+      empty.textContent = '没有匹配的标签';
+      box.appendChild(empty); box.hidden = false; return;
+    }
+    for (var i = 0; i < state.searchTagSuggestions.length; i++) {
+      (function (item) {
+        var row = document.createElement('div');
+        row.className = 'search-tag-option';
+        var name = document.createElement('span');
+        name.className = 't-name'; name.textContent = item.name;
+        var meta = document.createElement('span');
+        meta.className = 't-meta'; meta.textContent = '已有 ' + item.count + ' 个节点';
+        var inc = document.createElement('button');
+        inc.type = 'button'; inc.className = 't-pick include'; inc.textContent = '包含';
+        inc.addEventListener('click', function () { addSearchTag(item.name, false); });
+        var exc = document.createElement('button');
+        exc.type = 'button'; exc.className = 't-pick exclude'; exc.textContent = '不包含';
+        exc.addEventListener('click', function () { addSearchTag(item.name, true); });
+        row.appendChild(name); row.appendChild(meta); row.appendChild(inc); row.appendChild(exc);
+        box.appendChild(row);
+      })(state.searchTagSuggestions[i]);
+    }
+    box.hidden = false;
+  }
+  function addSearchTag(name, exclude) {
+    name = String(name == null ? '' : name).replace(/^[#＃]+/, '').trim();
+    if (!name) return;
+    var key = name.toLowerCase();
+    state.searchIncludeTags = state.searchIncludeTags.filter(function (x) { return x.toLowerCase() !== key; });
+    state.searchExcludeTags = state.searchExcludeTags.filter(function (x) { return x.toLowerCase() !== key; });
+    (exclude ? state.searchExcludeTags : state.searchIncludeTags).push(name);
+    var input = document.getElementById('searchTagInput');
+    if (input) input.value = '';
+    hideSearchTagSuggest();
+    renderSearchTagChips();
+    renderSearchResults();
+    if (input) { try { input.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function removeSearchTag(name, exclude) {
+    var key = String(name == null ? '' : name).toLowerCase();
+    var list = exclude ? state.searchExcludeTags : state.searchIncludeTags;
+    var keep = [];
+    for (var i = 0; i < list.length; i++) if (list[i].toLowerCase() !== key) keep.push(list[i]);
+    if (exclude) state.searchExcludeTags = keep; else state.searchIncludeTags = keep;
+    renderSearchTagChips();
+    var input = document.getElementById('searchTagInput');
+    renderSearchTagSuggestions(input ? input.value : '');
+    renderSearchResults();
+  }
+  function renderSearchFilters(found) {
+    var box = document.getElementById('searchFilters');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!found || (!found.keywords.length && !found.includeTags.length && !found.excludeTags.length)) {
+      box.hidden = true; return;
+    }
+    var any = false, i;
+    for (i = 0; i < found.keywords.length; i++) {
+      var kw = document.createElement('span'); kw.className = 'fchip keyword'; kw.textContent = '“' + found.keywords[i] + '”';
+      box.appendChild(kw); any = true;
+    }
+    for (i = 0; i < found.includeTags.length; i++) {
+      var inc = document.createElement('span'); inc.className = 'fchip include'; inc.textContent = '#' + found.includeTags[i];
+      box.appendChild(inc); any = true;
+    }
+    for (i = 0; i < found.excludeTags.length; i++) {
+      var exc = document.createElement('span'); exc.className = 'fchip exclude'; exc.textContent = 'No ' + found.excludeTags[i];
+      box.appendChild(exc); any = true;
+    }
+    box.hidden = !any;
+  }
+  function renderSearchResults() {
+    var box = document.getElementById('searchResults');
+    if (!box || !state.doc) return;
+    box.innerHTML = '';
+    var found = MM.searchNodesFiltered(state.doc, {
+      name: state.searchName,
+      includeTags: state.searchIncludeTags,
+      excludeTags: state.searchExcludeTags
+    }, 80);
+    renderSearchFilters(found);
+    var list = found.results;
     if (!list.length) {
       var e = document.createElement('div'); e.className = 'empty'; e.textContent = '没有匹配的节点'; box.appendChild(e); return;
     }
@@ -1062,8 +1386,17 @@
       (function (item) {
         var row = document.createElement('div'); row.className = 'result';
         var t = document.createElement('div'); t.className = 't'; t.textContent = item.text;
+        row.appendChild(t);
+        if (item.tags && item.tags.length) {
+          var tagBox = document.createElement('div'); tagBox.className = 'result-tags';
+          for (var ti = 0; ti < item.tags.length; ti++) {
+            var chip = document.createElement('span'); chip.className = 'tag-chip'; chip.textContent = '#' + item.tags[ti];
+            tagBox.appendChild(chip);
+          }
+          row.appendChild(tagBox);
+        }
         var p = document.createElement('div'); p.className = 'p'; p.textContent = homePathText(item.id);
-        row.appendChild(t); row.appendChild(p);
+        row.appendChild(p);
         row.addEventListener('click', function () { chooseSearchResult(item.id); });
         box.appendChild(row);
       })(list[i]);
@@ -1585,9 +1918,10 @@
     if (s.moved) badge('↕' + s.moved + ' 移动', 'moved');
     if (s.reordered) badge('↔' + s.reordered + ' 排序', 'reordered');
     if (s.refs) badge('↗' + s.refs + ' 引用', 'refs');
+    if (s.tags) badge('#' + s.tags + ' 标签', 'tags');
   }
   function diffKindLabel(kind) {
-    var m = { added: '+ 新增', removed: '- 删除', text: '~ 文本', post: '▤ 帖子', moved: '↕ 移动', reordered: '↔ 排序', refs: '↗ 引用' };
+    var m = { added: '+ 新增', removed: '- 删除', text: '~ 文本', post: '▤ 帖子', moved: '↕ 移动', reordered: '↔ 排序', refs: '↗ 引用', tags: '# 标签' };
     return m[kind] || kind;
   }
   function diffNodePath(doc, nodeId) {
@@ -1688,6 +2022,15 @@
       for (var rr = 0; rr < entry.refsRemoved.length; rr++) {
         var tr = state.diff.baseDoc.nodes[entry.refsRemoved[rr]];
         box.appendChild(diffEl('div', 'diff-text del', '- ' + (tr ? tr.text : entry.refsRemoved[rr])));
+      }
+    }
+    if (entry.kinds.indexOf('tags') >= 0) {
+      section('标签变化');
+      for (var tga = 0; tga < (entry.tagsAdded || []).length; tga++) {
+        box.appendChild(diffEl('div', 'diff-text add', '+ #' + entry.tagsAdded[tga]));
+      }
+      for (var tgr = 0; tgr < (entry.tagsRemoved || []).length; tgr++) {
+        box.appendChild(diffEl('div', 'diff-text del', '- #' + entry.tagsRemoved[tgr]));
       }
     }
     if (entry.postDiff) {
@@ -1802,16 +2145,62 @@
   document.getElementById('diffTarget').addEventListener('change', function (e) {
     state.diffTarget = e.target.value; runDiff();
   });
+  var searchNameEl = document.getElementById('searchNameInput');
+  var searchTagEl = document.getElementById('searchTagInput');
+  var searchTagSuggestEl = document.getElementById('searchTagSuggest');
   document.getElementById('searchClose').addEventListener('click', closeSearchModal);
-  document.getElementById('searchInput').addEventListener('input', function (e) { renderSearchResults(e.target.value); });
+  document.getElementById('searchClear').addEventListener('click', function () {
+    resetSearchFilters();
+    searchNameEl.focus();
+  });
   document.getElementById('searchModal').addEventListener('mousedown', function (e) { if (e.target === this) closeSearchModal(); });
-  document.getElementById('searchInput').addEventListener('keydown', function (e) {
+  searchNameEl.addEventListener('input', function (e) { state.searchName = e.target.value; renderSearchResults(); });
+  searchNameEl.addEventListener('keydown', function (e) {
     if (e.isComposing || e.keyCode === 229 || (e.target && e.target._composing)) return; // IME: Enter confirms composition
     if (e.key === 'Escape') { e.preventDefault(); closeSearchModal(); }
     else if (e.key === 'Enter') { e.preventDefault(); var first = document.querySelector('#searchResults .result'); if (first) first.click(); }
   });
+  bindComposition(searchNameEl);
+  bindComposition(searchTagEl);
+  searchTagEl.addEventListener('input', function () { renderSearchTagSuggestions(searchTagEl.value); });
+  searchTagEl.addEventListener('focus', function () { renderSearchTagSuggestions(searchTagEl.value); });
+  searchTagEl.addEventListener('blur', function () {
+    setTimeout(function () {
+      if (document.activeElement !== searchTagEl) hideSearchTagSuggest();
+    }, 120);
+  });
+  searchTagSuggestEl.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  searchTagEl.addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229 || searchTagEl._composing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      if (searchTagSuggestEl && !searchTagSuggestEl.hidden) hideSearchTagSuggest();
+      else closeSearchModal();
+      return;
+    }
+    if (e.key === 'Backspace' && !searchTagEl.value) {
+      if (state.searchExcludeTags.length) { e.preventDefault(); e.stopPropagation(); removeSearchTag(state.searchExcludeTags[state.searchExcludeTags.length - 1], true); }
+      else if (state.searchIncludeTags.length) { e.preventDefault(); e.stopPropagation(); removeSearchTag(state.searchIncludeTags[state.searchIncludeTags.length - 1], false); }
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault(); e.stopPropagation();
+      var first = state.searchTagSuggestions[0];
+      if (first) addSearchTag(first.name, false);
+    }
+  });
+  document.getElementById('searchTagBox').addEventListener('click', function (e) {
+    if (e.target === this || e.target.id === 'searchTagChips') searchTagEl.focus();
+  });
   bindComposition(document.getElementById('refSearch'));
-  bindComposition(document.getElementById('searchInput'));
+  document.getElementById('tagClose').addEventListener('click', closeTagModal);
+  document.getElementById('tagModal').addEventListener('mousedown', function (e) { if (e.target === this) closeTagModal(); });
+  var tagInputEl = document.getElementById('tagInput');
+  bindComposition(tagInputEl);
+  tagInputEl.addEventListener('input', function () { renderTagResults(tagInputEl.value); });
+  tagInputEl.addEventListener('focus', function () { renderTagResults(tagInputEl.value); });
+  tagInputEl.addEventListener('keydown', onTagInputKeydown);
+  document.getElementById('tagApplied').addEventListener('mousedown', function (e) { e.stopPropagation(); });
 
   // ------------------------------ loop ------------------------------
   var lastTs = 0, frames = 0, fpsT = 0;
@@ -2769,6 +3158,7 @@
       n.collapsed = !!n.collapsed;
       if (n.text == null) n.text = '';
       if (n.post == null) n.post = '';
+      n.tags = MM.normalizeTags(n.tags);
     }
     return { rootId: d.rootId, nodes: d.nodes };
   }

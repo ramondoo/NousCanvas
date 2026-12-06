@@ -181,6 +181,139 @@
   ok(!MM.canReference(sr, 'A1', 'A'), 'canReference A1<-A false (ancestor)');
   ok(!MM.canReference(sr, 'R', 'R'), 'canReference self false');
 
+  // ---- tags: normalize / mutate / collect ----
+  eq(MM.normalizeTags([' 前端 ', '前端', '', 'Backend', 'backend']).join('|'), '前端|Backend', 'normalizeTags trims and dedupes case-insensitively');
+  var tg = base();
+  ok(MM.addNodeTag(tg, 'A', ' 标签A '), 'add first tag');
+  ok(MM.addNodeTag(tg, 'A', '#标签B'), 'add tag strips leading #');
+  ok(!MM.addNodeTag(tg, 'A', '标签a'), 'duplicate tag (case-insensitive) rejected');
+  eq(MM.nodeTags(tg.nodes.A).join(','), '标签A,标签B', 'node tags stored in order');
+  ok(MM.addNodeTag(tg, 'B', '标签A'), 'tag A on B');
+  ok(MM.addNodeTag(tg, 'B', '标签C'), 'tag C on B');
+  ok(MM.addNodeTag(tg, 'A1', '标签B'), 'tag B on A1');
+  var ctags = MM.collectTags(tg);
+  eq(ctags.length, 3, 'collectTags unique tag count');
+  eq(ctags[0].name, '标签A', 'collectTags most used first (tie alphabetical)');
+  eq(ctags[0].count, 2, 'collectTags counts nodes per tag');
+
+  // ---- tag picker results (used by the tag modal) ----
+  var tp = base();
+  MM.addNodeTag(tp, 'A', '标签A'); MM.addNodeTag(tp, 'A', '标签B');
+  MM.addNodeTag(tp, 'B', '标签A'); MM.addNodeTag(tp, 'B', '标签C');
+  MM.addNodeTag(tp, 'A1', '标签B');
+  var sugEmpty = MM.tagSuggestionsForNode(tp, 'A', '', 12);
+  eq(sugEmpty.results.map(function (x) { return x.name; }).join(','), '标签C', 'picker lists existing tags not already applied');
+  eq(sugEmpty.exact, false, 'empty keyword has no exact match');
+  var sugNew = MM.tagSuggestionsForNode(tp, 'A', '新标签', 12);
+  eq(sugNew.exact, false, 'new tag keyword is not exact');
+  eq(sugNew.results[0].isNew, true, 'new tag row is first');
+  eq(sugNew.results[0].name, '新标签', 'new tag row keeps typed name');
+  var sugPartial = MM.tagSuggestionsForNode(tp, 'A', '标', 12);
+  eq(sugPartial.results[0].isNew, true, 'partial keyword still gets a new-tag row first');
+  eq(sugPartial.results.map(function (x) { return x.name; }).join(','), '标,标签C', 'partial keyword filters existing tags');
+  var sugExact = MM.tagSuggestionsForNode(tp, 'A', '标签C', 12);
+  eq(sugExact.exact, true, 'exact keyword detected');
+  eq(sugExact.results.length, 1, 'exact keyword returns only the existing tag');
+  eq(sugExact.results[0].isNew, false, 'exact keyword does not create a new-tag row');
+  eq(sugExact.results[0].name, '标签C', 'exact keyword returns canonical tag name');
+  var sugApplied = MM.tagSuggestionsForNode(tp, 'A', '标签A', 12);
+  eq(sugApplied.exact, true, 'already-applied exact tag is still exact');
+  eq(sugApplied.results.length, 0, 'already-applied exact tag is not offered again');
+  var sugCase = (function () {
+    var d = base();
+    MM.addNodeTag(d, 'A', 'Work');
+    MM.addNodeTag(d, 'B', 'workshop');
+    return MM.tagSuggestionsForNode(d, 'A', 'work', 12);
+  })();
+  eq(sugCase.exact, true, 'picker match is case-insensitive');
+  eq(sugCase.results[0].name, 'workshop', 'picker uses canonical spelling (applied tag excluded)');
+  eq(sugCase.results[0].isNew, false, 'case-insensitive exact match is not a new tag');
+
+  ok(MM.removeNodeTag(tg, 'A', '标签a'), 'removeNodeTag case-insensitive');
+  eq(MM.nodeTags(tg.nodes.A).join(','), '标签B', 'removeNodeTag leaves other tags');
+  ok(!MM.removeNodeTag(tg, 'A', '不存在'), 'remove missing tag returns false');
+  var tgClone = MM.cloneDoc(tg);
+  eq(MM.nodeTags(tgClone.nodes.B).join(','), '标签A,标签C', 'clone preserves tags');
+  var tgSnap = MM.serializeSubtree(tg, 'B');
+  eq((tgSnap.tags || []).join(','), '标签A,标签C', 'serialize preserves tags');
+  var tgNew = MM.insertSerialized(tg, 'A', tgSnap);
+  eq(MM.nodeTags(tg.nodes[tgNew]).join(','), '标签A,标签C', 'paste preserves tags');
+  var tgPaste = MM.pasteSubtree(tg, 'A', 'A1');
+  eq(MM.nodeTags(tg.nodes[tgPaste]).join(','), '标签B', 'pasteSubtree preserves tags');
+
+  // ---- tag-aware search: include AND, exclude, keywords ----
+  var ts = base();
+  MM.addNodeTag(ts, 'A', '标签A'); MM.addNodeTag(ts, 'A', '标签B');
+  MM.addNodeTag(ts, 'B', '标签A'); MM.addNodeTag(ts, 'B', '标签C');
+  MM.addNodeTag(ts, 'A1', '标签B');
+  var found1 = MM.searchNodesAdvanced(ts, '标签A');
+  eq(found1.results.map(function (x) { return x.id; }).sort().join(','), 'A,B', 'search bare tag name includes matching nodes');
+  eq(found1.parsed.includeTags.join(','), '标签A', 'bare known tag parsed as tag filter');
+  var found2 = MM.searchNodesAdvanced(ts, '标签A 标签B');
+  eq(found2.results.map(function (x) { return x.id; }).sort().join(','), 'A', 'multiple tags are ANDed');
+  var found3 = MM.searchNodesAdvanced(ts, '标签A No 标签C');
+  eq(found3.results.map(function (x) { return x.id; }).sort().join(','), 'A', 'No tag excludes nodes with that tag');
+  eq(found3.parsed.excludeTags.join(','), '标签C', 'No prefix parsed as exclusion');
+  var found4 = MM.searchNodesAdvanced(ts, 'No 标签C');
+  eq(found4.results.length, Object.keys(ts.nodes).length - 1, 'exclusion alone filters out tag C nodes');
+  var found5 = MM.searchNodesAdvanced(ts, '#标签B');
+  eq(found5.results.map(function (x) { return x.id; }).sort().join(','), 'A,A1', 'explicit #tag filter works');
+  var found6 = MM.searchNodesAdvanced(ts, '#标签B A1');
+  eq(found6.results.map(function (x) { return x.id; }).join(','), 'A1', 'tag + keyword combine with AND');
+  eq(found6.parsed.keywords.join(','), 'A1', 'non-tag term treated as name keyword');
+  var found7 = MM.searchNodesAdvanced(ts, '标签A -标签C');
+  eq(found7.results.map(function (x) { return x.id; }).sort().join(','), 'A', '-tag exclusion works');
+  var found8 = MM.searchNodesAdvanced(ts, '-标签B');
+  eq(found8.results.length, Object.keys(ts.nodes).length - 2, 'exclude tag B');
+  var found9 = MM.searchNodesAdvanced(ts, '"No 标签C"');
+  eq(found9.parsed.excludeTags.join(','), '标签C', 'quoted phrase keeps No exclusion');
+  eq(MM.searchNodesAdvanced(ts, '标签ZZZ').results.length, 0, 'unknown bare term stays a name keyword');
+  eq(MM.searchNodesAdvanced(ts, '').results.length, Object.keys(ts.nodes).length, 'empty query returns every node');
+  var tgCase = base();
+  MM.addNodeTag(tgCase, 'A', 'Work');
+  eq(MM.searchNodesAdvanced(tgCase, '#work').results.map(function (x) { return x.id; }).join(','), 'A', 'tag search is case-insensitive');
+
+  // ---- two-field search: name + include/exclude tag filters ----
+  var ffName = MM.searchNodesFiltered(ts, { name: 'A1' }, 80);
+  eq(ffName.results.map(function (x) { return x.id; }).sort().join(','), 'A1,A1x', 'name field matches node text/id');
+  var ffWords = MM.searchNodesFiltered(ts, { name: 'A 1' }, 80);
+  eq(ffWords.results.map(function (x) { return x.id; }).sort().join(','), 'A1,A1x', 'name keywords are ANDed');
+  var ffTag = MM.searchNodesFiltered(ts, { includeTags: ['标签A'] }, 80);
+  eq(ffTag.results.map(function (x) { return x.id; }).sort().join(','), 'A,B', 'include tag filters nodes');
+  var ffTags = MM.searchNodesFiltered(ts, { includeTags: ['标签A', '标签B'] }, 80);
+  eq(ffTags.results.map(function (x) { return x.id; }).sort().join(','), 'A', 'multiple included tags are ANDed');
+  var ffExclude = MM.searchNodesFiltered(ts, { includeTags: ['标签A'], excludeTags: ['标签C'] }, 80);
+  eq(ffExclude.results.map(function (x) { return x.id; }).sort().join(','), 'A', 'excluded tag removes matches');
+  var ffBoth = MM.searchNodesFiltered(ts, { name: 'A', includeTags: ['标签A', '标签B'] }, 80);
+  eq(ffBoth.results.map(function (x) { return x.id; }).sort().join(','), 'A', 'name and tag fields combine with AND');
+  var ffEmpty = MM.searchNodesFiltered(ts, {}, 80);
+  eq(ffEmpty.results.length, Object.keys(ts.nodes).length, 'empty two-field search returns all nodes');
+  // Regression: generated node ids contain UUID letters (often "c"). Name search
+  // must only look at node text, never at the internal id.
+  var idDoc = base();
+  idDoc.nodes.nc123 = { id: 'nc123', parentId: 'R', text: 'b1', children: [], refs: [], collapsed: false };
+  idDoc.nodes.R.children.push('nc123');
+  eq(MM.searchNodesFiltered(idDoc, { name: 'c' }, 80).results.length, 0, 'name search ignores internal node id');
+  eq(MM.searchNodesFiltered(idDoc, { name: 'b1' }, 80).results.map(function (x) { return x.id; }).sort().join(','), 'B1,nc123', 'name search still matches node text');
+  eq(MM.searchNodes(idDoc, 'c').length, 0, 'basic name search ignores internal node id');
+  eq(MM.searchNodesAdvanced(idDoc, 'c').results.length, 0, 'legacy name search ignores internal node id');
+
+  var fsAll = MM.tagSuggestionsForSearch(ts, '标', [], 8);
+  eq(fsAll.map(function (x) { return x.name; }).join(','), '标签A,标签B,标签C', 'search tag suggestions list matching existing tags');
+  var fsSelected = MM.tagSuggestionsForSearch(ts, '标', ['标签A', '标签C'], 8);
+  eq(fsSelected.map(function (x) { return x.name; }).join(','), '标签B', 'search tag suggestions hide selected tags');
+  eq(MM.tagSuggestionsForSearch(ts, '', [], 8).length, 0, 'search tag suggestions stay hidden for empty input');
+  eq(MM.tagSuggestionsForSearch(ts, '标签a', [], 8).map(function (x) { return x.name; }).join(',').indexOf('标签A') >= 0, true, 'search tag suggestions are case-insensitive');
+
+  // ---- tags participate in version diff ----
+  var tgBase = MM.cloneDoc(ts);
+  var tgNext = MM.cloneDoc(ts);
+  tgNext.nodes.A.tags = ['标签B', '新标签'];
+  var tgDiff = MM.diffDocuments(tgBase, tgNext);
+  eq(tgDiff.stats.tags, 1, 'diff counts tag changes');
+  eq(tgDiff.entries[0].tagsAdded.join(','), '新标签', 'diff reports added tags');
+  eq(tgDiff.entries[0].tagsRemoved.join(','), '标签A', 'diff reports removed tags');
+
   // ---- P2 diff: post lines + structure ----
   var pd0 = MM.diffPostLines('a\nb\nc', 'a\nx\nc');
   eq(pd0.baseLines, 3, 'post diff baseLines');

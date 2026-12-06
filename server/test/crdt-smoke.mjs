@@ -10,8 +10,8 @@ function makeDoc() {
   return {
     rootId: 'r',
     nodes: {
-      r: { id: 'r', parentId: null, text: 'Root', children: ['a'], refs: [], collapsed: false, post: '' },
-      a: { id: 'a', parentId: 'r', text: 'A', children: [], refs: [], collapsed: false, post: 'line1\nline2' }
+      r: { id: 'r', parentId: null, text: 'Root', children: ['a'], refs: [], collapsed: false, post: '', tags: [] },
+      a: { id: 'a', parentId: 'r', text: 'A', children: [], refs: [], collapsed: false, post: 'line1\nline2', tags: ['smoke', '标签A'] }
     }
   };
 }
@@ -170,9 +170,11 @@ const out = {
   afterA,
   aSeesBText: pA.nodes.a && pA.nodes.a.text,
   aSeesC: !!(pA.nodes.a && pA.nodes.c),
+  tags: res.content && res.content.nodes.a ? (res.content.nodes.a.tags || []) : null,
   serverNodes,
   versionNodes: detail.doc ? Object.keys(detail.doc.nodes).length : -1,
   versionText: detail.doc && detail.doc.nodes.a ? detail.doc.nodes.a.text : null,
+  versionTags: detail.doc && detail.doc.nodes.a ? (detail.doc.nodes.a.tags || []) : null,
   concurrent
 };
 console.log(JSON.stringify(out));
@@ -181,5 +183,6 @@ const ok = afterA === 2 && out.aSeesBText === 'A from B' && out.aSeesC && server
   concurrent.serverNodes === 4 && concurrent.serverAText === 'A concurrent' &&
   concurrent.serverCText === 'C from B concurrent' && concurrent.serverD &&
   concurrent.aCText === 'C from B concurrent' && concurrent.bAText === 'A concurrent' && concurrent.sameNodes &&
+  (out.tags || []).join(',') === 'smoke,标签A' && (out.versionTags || []).join(',') === 'smoke,标签A' &&
   out.versionNodes === 4 && out.versionText === 'A concurrent';
 process.exit(ok ? 0 : 1);

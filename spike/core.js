@@ -23,7 +23,7 @@ var MM = (function () {
   // Node.children : normal child ids (owned; child.parentId === node.id)
   // Node.refs     : reference child ids (reuse an existing node/subtree; does NOT reparent it)
   function makeNode(id, parentId, text) {
-    return { id: id, parentId: parentId || null, text: text, post: '', children: [], refs: [], collapsed: false };
+    return { id: id, parentId: parentId || null, text: text, post: '', tags: [], children: [], refs: [], collapsed: false };
   }
   function makeDoc(rootId, nodes) { return { rootId: rootId, nodes: nodes }; }
 
@@ -68,12 +68,252 @@ var MM = (function () {
     var lim = limit || 200, out = [];
     for (var id in doc.nodes) {
       var n = doc.nodes[id];
-      if (kw && n.text.toLowerCase().indexOf(kw) < 0 && id.toLowerCase().indexOf(kw) < 0) continue;
-      out.push({ id: id, text: n.text, parentId: n.parentId });
+      if (kw && n.text.toLowerCase().indexOf(kw) < 0) continue;
+      out.push({ id: id, text: n.text, parentId: n.parentId, tags: nodeTags(n) });
       if (out.length >= lim) break;
     }
     return out;
   }
+  // ------------------------------- Tags ---------------------------------
+  // Tags are short labels attached to a node. They are compared case-
+  // insensitively but keep the original spelling for display.
+  function normalizeTags(tags) {
+    var out = [], seen = {};
+    if (tags == null) return out;
+    if (!Array.isArray(tags)) tags = String(tags).split(/[,，]/);
+    for (var i = 0; i < tags.length; i++) {
+      var t = String(tags[i] == null ? '' : tags[i]).trim();
+      if (!t) continue;
+      var key = t.toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = true; out.push(t);
+    }
+    return out;
+  }
+  function nodeTags(node) { return normalizeTags(node && node.tags); }
+  // All tags in the document, most used first, then alphabetical. Used both
+  // for autocomplete and to recognize bare tag names inside a search query.
+  function collectTags(doc) {
+    var byKey = {}, list = [], nodes = (doc && doc.nodes) || {};
+    for (var id in nodes) {
+      var tags = nodeTags(nodes[id]);
+      for (var i = 0; i < tags.length; i++) {
+        var key = tags[i].toLowerCase();
+        if (!byKey[key]) { byKey[key] = { name: tags[i], count: 0 }; list.push(byKey[key]); }
+        byKey[key].count++;
+      }
+    }
+    list.sort(function (a, b) {
+      if (b.count !== a.count) return b.count - a.count;
+      if (a.name < b.name) return -1;
+      if (a.name > b.name) return 1;
+      return 0;
+    });
+    return list;
+  }
+  // Results for the tag picker under the input: matching existing tags plus,
+  // when the typed value has no exact existing tag, a first "new tag" row.
+  function tagSuggestionsForNode(doc, nodeId, keyword, limit) {
+    var node = doc && doc.nodes ? doc.nodes[nodeId] : null;
+    if (!node) return { keyword: '', exact: false, results: [] };
+    var applied = {}, tags = nodeTags(node), i;
+    for (i = 0; i < tags.length; i++) applied[tags[i].toLowerCase()] = true;
+    var raw = String(keyword == null ? '' : keyword).replace(/^[#＃]+/, '').trim();
+    var kw = raw.toLowerCase();
+    var all = collectTags(doc);
+    var exact = false, matches = [];
+    for (i = 0; i < all.length; i++) {
+      var key = all[i].name.toLowerCase();
+      if (kw && key === kw) exact = true;
+      if (applied[key]) continue;
+      if (kw && key.indexOf(kw) < 0) continue;
+      matches.push(all[i]);
+    }
+    var results = [];
+    if (kw && !exact) results.push({ name: raw, count: 0, isNew: true });
+    var lim = limit || 12;
+    for (i = 0; i < matches.length && results.length < lim; i++) {
+      results.push({ name: matches[i].name, count: matches[i].count, isNew: false });
+    }
+    return { keyword: raw, exact: exact, results: results };
+  }
+  function setNodeTags(doc, nodeId, tags) {
+    var n = doc.nodes[nodeId]; if (!n) return false;
+    n.tags = normalizeTags(tags); return true;
+  }
+  function addNodeTag(doc, nodeId, tag) {
+    var n = doc.nodes[nodeId]; if (!n) return false;
+    var t = String(tag == null ? '' : tag).trim().replace(/^[#＃]+/, '').trim();
+    if (!t) return false;
+    var tags = nodeTags(n), key = t.toLowerCase();
+    for (var i = 0; i < tags.length; i++) if (tags[i].toLowerCase() === key) return false;
+    tags.push(t); n.tags = tags; return true;
+  }
+  function removeNodeTag(doc, nodeId, tag) {
+    var n = doc.nodes[nodeId]; if (!n) return false;
+    var key = String(tag == null ? '' : tag).trim().toLowerCase();
+    var tags = nodeTags(n), keep = [], removed = false;
+    for (var i = 0; i < tags.length; i++) {
+      if (tags[i].toLowerCase() === key) removed = true;
+      else keep.push(tags[i]);
+    }
+    if (!removed) return false;
+    n.tags = keep; return true;
+  }
+  // --------------------------- Tag-aware search -------------------------
+  // Query syntax (terms are separated by whitespace, double quotes group):
+  //   keyword          name/id substring
+  //   #tag / tag       include a tag (a bare term that exactly matches an
+  //                    existing tag is treated as a tag, otherwise keyword)
+  //   No tag / -tag / !tag   exclude a tag
+  // Multiple includes are ANDed; multiple excludes remove matches.
+  function tokenizeSearchQuery(query) {
+    var s = String(query == null ? '' : query), out = [], buf = '', quoted = false;
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      if (ch === '"') { quoted = !quoted; continue; }
+      if (!quoted && /\s/.test(ch)) {
+        if (buf) { out.push(buf); buf = ''; }
+        continue;
+      }
+      buf += ch;
+    }
+    if (buf) out.push(buf);
+    return out;
+  }
+  function parseSearchQuery(query, knownTags) {
+    var tokens = tokenizeSearchQuery(query);
+    var lookup = {};
+    for (var i = 0; i < (knownTags || []).length; i++) {
+      var kt = knownTags[i];
+      var name = typeof kt === 'string' ? kt : (kt && kt.name);
+      if (name) lookup[String(name).toLowerCase()] = String(name);
+    }
+    var parsed = { includeTags: [], excludeTags: [], keywords: [] };
+    var pendingNo = false;
+    function addTag(name, neg) {
+      name = String(name == null ? '' : name).trim();
+      if (!name) return;
+      var known = lookup[name.toLowerCase()];
+      var value = known || name;
+      var list = neg ? parsed.excludeTags : parsed.includeTags;
+      for (var j = 0; j < list.length; j++) if (list[j].toLowerCase() === value.toLowerCase()) return;
+      list.push(value);
+    }
+    for (var t = 0; t < tokens.length; t++) {
+      var tok = tokens[t], neg = pendingNo; pendingNo = false;
+      var m = /^(?:no|not)\s+(.+)$/i.exec(tok);
+      if (m) { neg = !neg; tok = m[1].trim(); }
+      if (/^(?:no|not)$/i.test(tok)) { pendingNo = true; continue; }
+      var guard = 0;
+      while (tok && guard++ < 4 && (tok.charAt(0) === '-' || tok.charAt(0) === '!')) {
+        neg = !neg; tok = tok.slice(1).trim();
+      }
+      if (/^(?:no|not)$/i.test(tok)) { pendingNo = true; continue; }
+      if (!tok) continue;
+      var explicitTag = tok.charAt(0) === '#' || tok.charAt(0) === '＃';
+      if (explicitTag) tok = tok.slice(1).trim();
+      if (!tok) continue;
+      if (explicitTag || lookup[tok.toLowerCase()] || neg) { addTag(tok, neg); continue; }
+      parsed.keywords.push(tok);
+    }
+    return parsed;
+  }
+  function matchesSearchQuery(node, parsed) {
+    if (!node || !parsed) return false;
+    var tags = nodeTags(node), i, keys = [];
+    for (i = 0; i < tags.length; i++) keys.push(tags[i].toLowerCase());
+    for (i = 0; i < parsed.includeTags.length; i++) {
+      if (keys.indexOf(parsed.includeTags[i].toLowerCase()) < 0) return false;
+    }
+    for (i = 0; i < parsed.excludeTags.length; i++) {
+      if (keys.indexOf(parsed.excludeTags[i].toLowerCase()) >= 0) return false;
+    }
+    if (parsed.keywords.length) {
+      var hay = String(node.text == null ? '' : node.text).toLowerCase();
+      for (i = 0; i < parsed.keywords.length; i++) {
+        if (hay.indexOf(parsed.keywords[i].toLowerCase()) < 0) return false;
+      }
+    }
+    return true;
+  }
+  function searchNodesAdvanced(doc, query, limit) {
+    var knownTags = collectTags(doc);
+    var parsed = parseSearchQuery(query, knownTags);
+    var lim = limit || 200, out = [];
+    for (var id in doc.nodes) {
+      var n = doc.nodes[id];
+      if (!matchesSearchQuery(n, parsed)) continue;
+      out.push({ id: id, text: n.text, parentId: n.parentId, tags: nodeTags(n) });
+      if (out.length >= lim) break;
+    }
+    return { results: out, parsed: parsed, knownTags: knownTags };
+  }
+
+  // Search used by the two-field dialog: name keywords AND included tags,
+  // minus any excluded tags. All conditions are ANDed; an empty field is
+  // simply ignored.
+  function nameKeywords(name) {
+    var s = String(name == null ? '' : name).trim();
+    return s ? s.split(/\s+/).filter(Boolean) : [];
+  }
+  function searchNodesFiltered(doc, opts, limit) {
+    opts = opts || {};
+    var keywords = nameKeywords(opts.name);
+    var includeTags = normalizeTags(opts.includeTags);
+    var excludeTags = normalizeTags(opts.excludeTags);
+    var incKeys = [], excKeys = [], i;
+    for (i = 0; i < includeTags.length; i++) incKeys.push(includeTags[i].toLowerCase());
+    for (i = 0; i < excludeTags.length; i++) excKeys.push(excludeTags[i].toLowerCase());
+    var lim = limit || 200, out = [];
+    if (!doc || !doc.nodes) return { results: out, keywords: keywords, includeTags: includeTags, excludeTags: excludeTags };
+    for (var id in doc.nodes) {
+      var n = doc.nodes[id];
+      if (keywords.length) {
+        var hay = String(n.text == null ? '' : n.text).toLowerCase();
+        var okName = true;
+        for (i = 0; i < keywords.length; i++) {
+          if (hay.indexOf(keywords[i].toLowerCase()) < 0) { okName = false; break; }
+        }
+        if (!okName) continue;
+      }
+      var tags = nodeTags(n), tagKeys = [];
+      for (i = 0; i < tags.length; i++) tagKeys.push(tags[i].toLowerCase());
+      var okTags = true;
+      for (i = 0; i < incKeys.length; i++) {
+        if (tagKeys.indexOf(incKeys[i]) < 0) { okTags = false; break; }
+      }
+      if (okTags) {
+        for (i = 0; i < excKeys.length; i++) {
+          if (tagKeys.indexOf(excKeys[i]) >= 0) { okTags = false; break; }
+        }
+      }
+      if (!okTags) continue;
+      out.push({ id: id, text: n.text, parentId: n.parentId, tags: tags });
+      if (out.length >= lim) break;
+    }
+    return { results: out, keywords: keywords, includeTags: includeTags, excludeTags: excludeTags };
+  }
+  // Tag candidates for the search dialog: existing tags matching the typed
+  // fragment, minus tags already selected (included or excluded).
+  function tagSuggestionsForSearch(doc, keyword, selectedTags, limit) {
+    var raw = String(keyword == null ? '' : keyword).replace(/^[#＃]+/, '').trim();
+    if (!raw) return [];
+    var kw = raw.toLowerCase(), selected = {}, i;
+    for (i = 0; i < (selectedTags || []).length; i++) {
+      selected[String(selectedTags[i]).toLowerCase()] = true;
+    }
+    var all = collectTags(doc), out = [];
+    var lim = limit || 8;
+    for (i = 0; i < all.length && out.length < lim; i++) {
+      var key = all[i].name.toLowerCase();
+      if (selected[key]) continue;
+      if (key.indexOf(kw) < 0) continue;
+      out.push({ name: all[i].name, count: all[i].count });
+    }
+    return out;
+  }
+
   function canReference(doc, parentNodeId, targetNodeId) {
     if (!doc.nodes[parentNodeId] || !doc.nodes[targetNodeId]) return false;
     return !wouldCreateCycle(doc, parentNodeId, targetNodeId);
@@ -200,7 +440,7 @@ var MM = (function () {
     var nodes = {};
     for (var id in doc.nodes) {
       var n = doc.nodes[id];
-      nodes[id] = { id: n.id, parentId: n.parentId, text: n.text, post: n.post || '', children: n.children.slice(), refs: n.refs.slice(), collapsed: !!n.collapsed };
+      nodes[id] = { id: n.id, parentId: n.parentId, text: n.text, post: n.post || '', tags: normalizeTags(n.tags), children: n.children.slice(), refs: n.refs.slice(), collapsed: !!n.collapsed };
     }
     return { rootId: doc.rootId, nodes: nodes };
   }
@@ -269,6 +509,7 @@ var MM = (function () {
       var id = genId();
       var n = makeNode(id, parentId, s.text);
       n.collapsed = !!s.collapsed;
+      n.tags = normalizeTags(s.tags);
       n.refs = s.refs.slice();
       doc.nodes[id] = n;
       for (var j = 0; j < s.children.length; j++) n.children.push(copyNode(doc.nodes[s.children[j]], id));
@@ -283,7 +524,7 @@ var MM = (function () {
   function serializeSubtree(doc, nodeId) {
     var n = doc.nodes[nodeId]; if (!n) return null;
     function ser(x) {
-      return { text: x.text, post: x.post || '', collapsed: !!x.collapsed, refs: x.refs.slice(), children: x.children.map(function (cid) { return ser(doc.nodes[cid]); }) };
+      return { text: x.text, post: x.post || '', tags: normalizeTags(x.tags), collapsed: !!x.collapsed, refs: x.refs.slice(), children: x.children.map(function (cid) { return ser(doc.nodes[cid]); }) };
     }
     return ser(n);
   }
@@ -294,6 +535,7 @@ var MM = (function () {
       var n = makeNode(id, parentId, d.text);
       n.collapsed = !!d.collapsed;
       n.post = d.post || '';
+      n.tags = normalizeTags(d.tags);
       n.refs = (d.refs || []).filter(function (t) { return !!doc.nodes[t]; });
       doc.nodes[id] = n;
       for (var i = 0; i < (d.children || []).length; i++) n.children.push(build(d.children[i], id));
@@ -490,7 +732,7 @@ var MM = (function () {
     for (id in bn) { if (!seen[id]) { seen[id] = true; order.push(id); } }
     var orderMap = {};
     for (i = 0; i < order.length; i++) orderMap[order[i]] = i;
-    var stats = { added: 0, removed: 0, text: 0, post: 0, moved: 0, reordered: 0, refs: 0, total: 0 };
+    var stats = { added: 0, removed: 0, text: 0, post: 0, moved: 0, reordered: 0, refs: 0, tags: 0, total: 0 };
     function addKind(e, kind) {
       if (e.kinds.indexOf(kind) < 0) { e.kinds.push(kind); stats[kind]++; }
     }
@@ -507,6 +749,10 @@ var MM = (function () {
         targetParentId: t ? t.parentId : null,
         basePost: b ? String(b.post || '') : '',
         targetPost: t ? String(t.post || '') : '',
+        baseTags: b ? normalizeTags(b.tags) : [],
+        targetTags: t ? normalizeTags(t.tags) : [],
+        tagsAdded: [],
+        tagsRemoved: [],
         postDiff: null,
         refsAdded: [],
         refsRemoved: [],
@@ -543,6 +789,19 @@ var MM = (function () {
         addKind(ef, 'refs');
         ef.refsAdded = rd.added;
         ef.refsRemoved = rd.removed;
+      }
+      var bTags = normalizeTags(b.tags), tTags = normalizeTags(t.tags);
+      var bTagKeys = {}, tTagKeys = {}, ti;
+      for (ti = 0; ti < bTags.length; ti++) bTagKeys[bTags[ti].toLowerCase()] = bTags[ti];
+      for (ti = 0; ti < tTags.length; ti++) tTagKeys[tTags[ti].toLowerCase()] = tTags[ti];
+      var tagsAdded = [], tagsRemoved = [];
+      for (ti = 0; ti < tTags.length; ti++) if (!bTagKeys[tTags[ti].toLowerCase()]) tagsAdded.push(tTags[ti]);
+      for (ti = 0; ti < bTags.length; ti++) if (!tTagKeys[bTags[ti].toLowerCase()]) tagsRemoved.push(bTags[ti]);
+      if (tagsAdded.length || tagsRemoved.length) {
+        var et = ensure(id);
+        addKind(et, 'tags');
+        et.tagsAdded = tagsAdded;
+        et.tagsRemoved = tagsRemoved;
       }
     }
     // Children order within the same parent: mark nodes not in the LCS as reordered.
@@ -594,7 +853,14 @@ var MM = (function () {
     measure: measure, approxMeasure: approxMeasure, setMeasurer: setMeasurer,
     makeDoc: makeDoc, makeNode: makeNode, generateTree: generateTree,
     addReference: addReference, wouldCreateCycle: wouldCreateCycle, normalSubtreeSize: normalSubtreeSize,
-    searchNodes: searchNodes, canReference: canReference,
+    searchNodes: searchNodes, searchNodesAdvanced: searchNodesAdvanced,
+    searchNodesFiltered: searchNodesFiltered,
+    tagSuggestionsForSearch: tagSuggestionsForSearch,
+    parseSearchQuery: parseSearchQuery, matchesSearchQuery: matchesSearchQuery,
+    normalizeTags: normalizeTags, nodeTags: nodeTags, collectTags: collectTags,
+    tagSuggestionsForNode: tagSuggestionsForNode,
+    setNodeTags: setNodeTags, addNodeTag: addNodeTag, removeNodeTag: removeNodeTag,
+    canReference: canReference,
     buildInstanceTree: buildInstanceTree, applyView: applyView, computeBreadcrumb: computeBreadcrumb,
     findHomeInstance: findHomeInstance,
     cloneDoc: cloneDoc, History: History,

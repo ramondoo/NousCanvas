@@ -4,7 +4,26 @@
 // Schema:
 //   meta:  Y.Map { rootId }
 //   nodes: Y.Map<nodeId, Y.Map { id, parentId, text:Y.Text, post:Y.Text,
-//                               children:Y.Array<string>, refs:Y.Array<string>, collapsed }>
+//                               tags:Y.Array<string>, children:Y.Array<string>,
+//                               refs:Y.Array<string>, collapsed }>
+
+// Tags are a plain list of short labels. Trim, drop empties and remove
+// case-insensitive duplicates so a node never shows the same tag twice.
+export function normalizeTagArray(raw) {
+  const out = [];
+  const seen = new Set();
+  if (raw == null) return out;
+  const list = Array.isArray(raw) ? raw : String(raw).split(/[,，]/);
+  for (const item of list) {
+    const tag = String(item == null ? '' : item).trim();
+    if (!tag) continue;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out;
+}
 
 export function createYDoc(Y, content) {
   const ydoc = new Y.Doc();
@@ -30,6 +49,10 @@ export function hydrateYDoc(Y, ydoc, content) {
       const post = new Y.Text();
       if (n.post) post.insert(0, String(n.post));
       m.set('post', post);
+      const tags = new Y.Array();
+      const tagValues = normalizeTagArray(n.tags);
+      if (tagValues.length) tags.insert(0, tagValues);
+      m.set('tags', tags);
       const children = new Y.Array();
       if (Array.isArray(n.children) && n.children.length) children.insert(0, n.children.map(String));
       m.set('children', children);
@@ -49,6 +72,7 @@ export function projectYDoc(ydoc) {
     if (!m || typeof m.get !== 'function') return;
     const text = m.get('text');
     const post = m.get('post');
+    const tags = m.get('tags');
     const children = m.get('children');
     const refs = m.get('refs');
     nodes[id] = {
@@ -56,6 +80,7 @@ export function projectYDoc(ydoc) {
       parentId: m.get('parentId') == null ? null : m.get('parentId'),
       text: text && typeof text.toString === 'function' ? text.toString() : '',
       post: post && typeof post.toString === 'function' ? post.toString() : '',
+      tags: tags && typeof tags.toArray === 'function' ? normalizeTagArray(tags.toArray()) : [],
       children: children && typeof children.toArray === 'function' ? children.toArray() : [],
       refs: refs && typeof refs.toArray === 'function' ? refs.toArray() : [],
       collapsed: !!m.get('collapsed')
@@ -140,6 +165,7 @@ export function syncDocToY(Y, ydoc, doc, origin) {
         m.set('collapsed', false);
         m.set('text', new Y.Text());
         m.set('post', new Y.Text());
+        m.set('tags', new Y.Array());
         m.set('children', new Y.Array());
         m.set('refs', new Y.Array());
         nodesMap.set(id, m);
@@ -153,6 +179,9 @@ export function syncDocToY(Y, ydoc, doc, origin) {
       let post = m.get('post');
       if (!post || typeof post.toString !== 'function') { post = new Y.Text(); m.set('post', post); }
       applyTextToYText(post, n.post == null ? '' : n.post);
+      let tags = m.get('tags');
+      if (!tags || typeof tags.toArray !== 'function') { tags = new Y.Array(); m.set('tags', tags); }
+      applyStringArray(Y, tags, normalizeTagArray(n.tags));
       let children = m.get('children');
       if (!children || typeof children.toArray !== 'function') { children = new Y.Array(); m.set('children', children); }
       applyStringArray(Y, children, n.children || []);
