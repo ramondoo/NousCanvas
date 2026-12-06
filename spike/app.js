@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v17';
+  var APP_VERSION = 'p5v18';
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
@@ -692,6 +692,7 @@
     }
     var items = [];
     items.push({ label: '新增子节点', action: function () { choose(); addChildToSelected(); } });
+    items.push({ label: '新增引用子节点', action: function () { choose(); openRefModal(); } });
     if (nodeId !== state.doc.rootId) {
       items.push({ label: '新增同级节点', action: function () { choose(); addSiblingToSelected(); } });
       items.push({ label: '删除节点', action: function () { choose(); deleteSelected(); } });
