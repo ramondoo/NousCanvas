@@ -1,4 +1,4 @@
-# MyMind · M0 Spike
+# Nous Canvas · M0 Spike
 
 零依赖技术验证：**编辑器内核布局（S1）** + **可见性投影 / 聚焦 / 层级（S2）** + **Canvas 大图渲染与性能观测（S3）** + **引用子节点（复用/防环）**。
 无需 Node/npm。
@@ -44,6 +44,7 @@ cd ../server && npm start
 ## 文件
 - `core.js` — 纯逻辑内核：模型（普通子 + 引用子）、生成、实例树、视图投影、面包屑、防环、tidy-tree 布局、命中测试；挂到全局 `MM`。
 - `app.js` — Canvas 渲染、缩放平移、聚焦/层级/面包屑、引用虚线渲染、FPS 与布局耗时 HUD。
+- `i18n.js` — 界面语言：按浏览器语言（`navigator.languages`）自动选择中文或英文，也可以用 `?lang=zh` / `?lang=en` 或「帮助 → 语言」切换；中文为源文案，缺翻译时回退原文。
 - `index.html` — 页面与工具栏。
 - `tests/core-tests.js` — 逻辑断言 + 性能打点。
 - `run-tests.sh` — 用 JXA 跑逻辑自测。

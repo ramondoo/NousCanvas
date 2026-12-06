@@ -46,8 +46,8 @@ export MYMIND_SMTP_PORT=587
 export MYMIND_SMTP_SECURE=0          # 465 时设为 1
 export MYMIND_SMTP_USER=no-reply@example.com
 export MYMIND_SMTP_PASS=...
-export MYMIND_SMTP_FROM="MyMind <no-reply@example.com>"
-export MYMIND_PUBLIC_URL=https://mymind.example.com
+export MYMIND_SMTP_FROM="Nous Canvas <no-reply@nouscanvas.com>"
+export MYMIND_PUBLIC_URL=https://nouscanvas.com
 ```
 
 - 开启验证、未配置 SMTP 且非 production：**开发模式**把确认链接写入 `server/data/outbox/` 并打印到日志，注册响应带 `devVerificationUrl`，前端显示可点击链接。

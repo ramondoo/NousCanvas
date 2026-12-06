@@ -1,0 +1,497 @@
+/*
+ * MyMind UI i18n (classic script -> window.T / window.MMI18N).
+ *
+ * The UI is written in Chinese; `T('source string', vars)` returns the source
+ * string for the Chinese UI and the English translation when the browser (or
+ * the saved preference) asks for English. Unknown strings fall back to the
+ * source text, so a missing translation can never blank out the interface.
+ *
+ * Language resolution order:
+ *   1. ?lang=zh|en  (also remembered in localStorage)
+ *   2. localStorage 'mymind.lang'
+ *   3. navigator.languages / navigator.language: any zh-* -> Chinese,
+ *      anything else -> English
+ *
+ * Static markup is translated through data attributes:
+ *   data-i18n="..."             -> textContent
+ *   data-i18n-title="..."       -> title
+ *   data-i18n-placeholder="..." -> placeholder
+ *   data-i18n-aria="..."        -> aria-label
+ */
+(function () {
+  'use strict';
+
+  var EN = {};
+  Object.assign(EN, {
+    /* ---------------- top bar / chrome ---------------- */
+    '文件': 'File',
+    '文件：新建、我的文档、分享当前文档': 'File: new document, my documents, share current document',
+    '文件 · {title}': 'File · {title}',
+    '编辑': 'Edit',
+    '编辑菜单：⌘F 搜索 / Tab 新增子节点 / Shift+Tab 新增引用子节点 / Enter 新增同级节点 / F2 重命名 / Delete 删除':
+      'Edit menu: ⌘F search / Tab add child / Shift+Tab add reference child / Enter add sibling / F2 rename / Delete delete',
+    'AI：生成报告 / 修改当前文档': 'AI: generate a report / edit the current document',
+    '历史': 'History',
+    '历史：保存版本 / 查看版本历史': 'History: save a version / view version history',
+    '显示': 'Display',
+    '显示：布局、层级、适配视图': 'Display: layout, depth, fit to view',
+    '帮助': 'Help',
+    '帮助：演示 / 样例、反馈问题': 'Help: demo / samples, send feedback',
+    '退出': 'Sign out',
+    '退出登录': 'Sign out',
+    '系统状态（调试信息）': 'System status (debug info)',
+    '准备中…': 'Preparing…',
+
+    /* ---------------- canvas / hud ---------------- */
+    '中心主题': 'Central topic',
+    '{mode} · 可见实例 {vis}/{inst} · 节点 {nodes} · 引用 {refs} · 选中 {sel} · 在线 {online} · 布局 {ms}ms · {fps} fps · v{version}':
+      '{mode} · visible {vis}/{inst} · nodes {nodes} · refs {refs} · selected {sel} · online {online} · layout {ms}ms · {fps} fps · v{version}',
+    ' · 只读预览': ' · read-only preview',
+    ' · 标签过滤 {n}': ' · tag filter {n}',
+    '未保存': 'Unsaved',
+    '保存中…': 'Saving…',
+    '已保存': 'Saved',
+    '保存失败': 'Save failed',
+    '离线': 'Offline',
+    '画布': 'Canvas',
+    '适配视图': 'Fit to view',
+    '新节点': 'New node',
+    '未命名': 'Untitled',
+    '节点': 'Node',
+    '帖子': 'Post',
+
+    /* ---------------- node context menu ---------------- */
+    '只看这个分支': 'Focus this branch',
+    '打开原始节点': 'Open original node',
+    '查看帖子…': 'View post…',
+    '等 {n} 个': 'and {n} more',
+    '标签：{tags}': 'Tags: {tags}',
+    '标签：无': 'Tags: none',
+    '复制节点文本': 'Copy node text',
+    '返回全部': 'Back to all',
+    '返回当前文档': 'Back to current document',
+    '新增子节点 (Tab)': 'Add child (Tab)',
+    '新增引用子节点 (Shift+Tab)': 'Add reference child (Shift+Tab)',
+    '新增同级节点 (Enter)': 'Add sibling (Enter)',
+    '删除节点 (Delete)': 'Delete node (Delete)',
+    '重命名 (F2)': 'Rename (F2)',
+    '编辑详情…': 'Edit details…',
+    '标签…': 'Tags…',
+    '复制子树 (⌘C)': 'Copy subtree (⌘C)',
+    '粘贴为子节点 (⌘V)': 'Paste as child (⌘V)',
+    '剪切子树 (⌘X)': 'Cut subtree (⌘X)',
+    '展开子树': 'Expand subtree',
+    '折叠子树': 'Collapse subtree',
+    '将删除 {n} 个节点，且不可恢复。建议先保存一个版本。继续？':
+      'This deletes {n} nodes and cannot be undone. Save a version first? Continue?',
+    '生成样例会覆盖当前文档，且不可恢复。建议先保存一个版本。继续？':
+      'Generating the sample overwrites the current document and cannot be undone. Save a version first? Continue?'
+  });
+  Object.assign(EN, {
+    /* ---------------- reference / search ---------------- */
+    '添加引用节点': 'Add reference node',
+    '添加引用节点 · 挂到「{parent}」': 'Add reference node · under “{parent}”',
+    '输入关键词搜索节点…': 'Type keywords to search nodes…',
+    '没有匹配的节点': 'No matching nodes',
+    '不可引用': 'cannot reference',
+    '根': 'Root',
+    '取消': 'Cancel',
+    '确认加为引用': 'Add as reference',
+    '搜索定位': 'Search & locate',
+    '名称': 'Name',
+    '标签': 'Tags',
+    '输入节点名称关键词，可空格分隔多个': 'Node name keywords; separate several with spaces',
+    '输入文字筛选已有标签…': 'Type to filter existing tags…',
+    '名称与标签可同时使用；多个「包含」标签需同时满足，「不包含」标签不能出现。':
+      'Name and tags combine; every “include” tag must match and “exclude” tags must not appear.',
+    '清空筛选': 'Clear filters',
+    '关闭': 'Close',
+    '完成': 'Done',
+    '包含': 'Include',
+    '不包含': 'Exclude',
+    '包含：{name}': 'Include: {name}',
+    '不包含：{name}': 'Exclude: {name}',
+    '包含标签 {name}': 'Include tag {name}',
+    '不包含标签 {name}': 'Exclude tag {name}',
+    '删除筛选条件': 'Remove filter',
+    '删除筛选条件 {name}': 'Remove filter {name}',
+    '已有 {n} 个节点': ['{n} nodes', '{n} node'],
+    '“{kw}”': '“{kw}”',
+
+    /* ---------------- tag modal ---------------- */
+    '标签 · {name}': 'Tags · {name}',
+    '已添加标签': 'Applied tags',
+    '添加标签': 'Add tag',
+    '搜索已有标签，或输入新标签名称': 'Search existing tags or type a new tag name',
+    '只读预览，只能查看标签。': 'Read-only preview: tags can only be viewed.',
+    '从下方结果点「使用」把标签应用到当前节点；输入新名称可「添加标签并使用」。搜索时可用 #标签 包含、No 标签 排除。':
+      'Pick “Use” below to apply a tag to this node; a new name becomes “Add tag and use”. Searching supports #tag to include and No tag to exclude.',
+    '暂无标签': 'No tags',
+    '还没有标签，可从下方选择或添加': 'No tags yet; pick one below or add a new one',
+    '删除标签「{tag}」': 'Remove tag “{tag}”',
+    '删除标签 {tag}': 'Remove tag {tag}',
+    '只读预览，只能查看已添加的标签': 'Read-only preview: only applied tags can be viewed',
+    '「{kw}」已添加': '“{kw}” is already applied',
+    '没有匹配的标签': 'No matching tags',
+    '暂无其他标签，输入名称后可直接添加': 'No other tags; type a name to add one',
+    '新标签': 'New tag',
+    '添加标签并使用': 'Add tag and use',
+    '使用': 'Use',
+
+    /* ---------------- canvas tag filter ---------------- */
+    '标签过滤': 'Tag filter',
+    '按标签过滤画布': 'Filter canvas by tag',
+    '包含的标签需同时满足；不包含的标签不能出现。被过滤掉的节点及其整棵子树会从画布隐藏。':
+      'Included tags must all match and excluded tags must not appear. Filtered-out nodes and their whole subtree are hidden from the canvas.',
+    '清除过滤': 'Clear filter',
+    '清除标签过滤': 'Clear tag filter',
+    '按标签过滤…': 'Filter by tag…',
+    '按标签过滤…（已启用）': 'Filter by tag… (active)',
+
+    /* ---------------- visit / presence ---------------- */
+    '访问历史': 'Visit history',
+    '访问历史：点条目快速回退': 'Visit history: click an entry to jump back',
+    '返回上一个访问的节点': 'Back to the previously visited node',
+    '清空': 'Clear',
+    '清空访问历史': 'Clear visit history',
+    '暂无访问记录': 'No visits yet',
+    '在线': 'Online',
+    '暂无其他在线': 'No one else online',
+    '连接中…': 'Connecting…',
+    '未连接': 'Not connected',
+    '（我）': ' (me)',
+    '访客': 'Guest',
+    '访客-{id}': 'Guest-{id}',
+    '有他人更新了文档': 'Someone else updated this document',
+    '刷新': 'Refresh',
+
+    /* ---------------- post editor / versions ---------------- */
+    '用 Markdown 写点什么…': 'Write something in Markdown…',
+    '只读预览': 'Read-only preview',
+    '自动保存中…': 'Auto-saving…',
+    '已自动保存': 'Auto-saved',
+    '版本历史': 'Version history',
+    '这次改了什么？': 'What changed?',
+    '保存版本': 'Save version',
+    '只读历史 · 不支持恢复/导出': 'Read-only history · restore/export not supported',
+    '还没有版本。保存一个当前状态作为起点。': 'No versions yet. Save the current state as a starting point.',
+    '基线 · 节点 {nodes} · 帖子 {posts}': 'Baseline · {nodes} nodes · {posts} posts',
+    '节点 {nodes} · {parts}': ['{nodes} nodes · {parts}', '{nodes} node · {parts}'],
+    '无结构变化': 'no structural change',
+    '预览': 'Preview',
+    '对比': 'Diff',
+    '只读预览此版本': 'Read-only preview of this version',
+    '与当前工作区或另一个版本对比': 'Diff against the working copy or another version',
+    '正在保存版本…': 'Saving version…',
+    '已保存 v{seq} · 只读历史': 'Saved v{seq} · read-only history',
+    '保存失败：{msg}': 'Save failed: {msg}',
+    '预览失败：{msg}': 'Preview failed: {msg}',
+    '版本快照无效': 'Invalid version snapshot',
+    '只读预览 v{seq} · {msg}': 'Read-only preview v{seq} · {msg}',
+    ' · 工作区已更新': ' · working copy updated',
+    '返回当前': 'Back to current',
+    '未知错误': 'Unknown error'
+  });
+  Object.assign(EN, {
+    /* ---------------- version diff ---------------- */
+    '版本对比': 'Version diff',
+    '基准': 'Base',
+    '目标': 'Target',
+    '当前工作区': 'Working copy',
+    '加载中…': 'Loading…',
+    '对比失败：{msg}': 'Diff failed: {msg}',
+    '当前文档无效': 'Invalid current document',
+    '两个快照没有结构 / 文本差异': 'The two snapshots have no structural or text differences',
+    '共 {n} 个节点有变化': ['{n} nodes changed', '{n} node changed'],
+    '+{n} 新增': '+{n} added',
+    '-{n} 删除': '-{n} removed',
+    '~{n} 文本': '~{n} text',
+    '▤{n} 帖子': '▤{n} posts',
+    '↕{n} 移动': '↕{n} moved',
+    '↔{n} 排序': '↔{n} reordered',
+    '↗{n} 引用': '↗{n} refs',
+    '#{n} 标签': '#{n} tags',
+    '+ 新增': '+ added',
+    '- 删除': '- removed',
+    '~ 文本': '~ text',
+    '▤ 帖子': '▤ post',
+    '排序': 'Reordered',
+    '↕ 移动': '↕ moved',
+    '↔ 排序': '↔ reordered',
+    '↗ 引用': '↗ refs',
+    '# 标签': '# tags',
+    '没有变更': 'No changes',
+    '（空节点）': '(empty node)',
+    '（根）': '(root)',
+    '（空帖子）': '(empty post)',
+    '定位到画布': 'Locate on canvas',
+    '定位到基准版本的该节点': 'Locate this node in the base version',
+    '定位到目标版本的该节点': 'Locate this node in the target version',
+    '选择左侧变更查看详情；帖子变更会显示行级 diff。': 'Pick a change on the left for details; post changes show a line-level diff.',
+    '文本变化（旧 → 新）': 'Text change (old → new)',
+    '新增节点文本': 'Added node text',
+    '删除节点文本': 'Removed node text',
+    '移动（父节点变化）': 'Moved (parent changed)',
+    '旧：{path}': 'Old: {path}',
+    '新：{path}': 'New: {path}',
+    '同一父节点下的 children 顺序发生变化（已用 LCS 标出被移动的节点）。':
+      'Child order under the same parent changed (moved nodes are marked via LCS).',
+    '引用变化': 'Reference changes',
+    '标签变化': 'Tag changes',
+    '帖子 diff · +{added} / -{removed}': 'Post diff · +{added} / -{removed}',
+
+    /* ---------------- menus ---------------- */
+    '新建': 'New',
+    '我的文档': 'My documents',
+    '分享当前文档': 'Share current document',
+    '搜索定位 (⌘F)': 'Search & locate (⌘F)',
+    '撤销 (⌘Z)': 'Undo (⌘Z)',
+    '重做 (⇧⌘Z)': 'Redo (⇧⌘Z)',
+    '演示 / 样例': 'Demo / samples',
+    '生成 300 节点样例': 'Generate 300-node sample',
+    '生成 1000 节点样例': 'Generate 1000-node sample',
+    '生成 2000 节点样例': 'Generate 2000-node sample',
+    '反馈问题': 'Send feedback',
+    'AI 总结当前文档': 'AI summary of this document',
+    '文字生成思维图': 'Text to mind map',
+    '布局': 'Layout',
+    '逻辑图': 'Logic chart',
+    '平衡图': 'Balanced',
+    '层级': 'Depth',
+    '全部': 'All',
+    '{n} 层': ['{n} levels', '{n} level'],
+    '主题': 'Topic',
+    '新想法': 'New idea',
+    '再一个': 'Another one',
+    '灵感 A': 'Idea A',
+    'MyMind 思维导图 · 演示': 'MyMind mind map · demo',
+    '选中「中心主题」': 'Select “Central topic”',
+    'Tab 添加子节点「新想法」': 'Tab adds child “New idea”',
+    'Enter 添加同级「再一个」': 'Enter adds sibling “Another one”',
+    'F2 重命名 → 灵感 A': 'F2 rename → Idea A',
+    '切换「平衡图」布局': 'Switch to “Balanced” layout',
+    '加入引用节点（虚线 ↗）': 'Add a reference node (dashed ↗)',
+    '双击节点：只看该分支': 'Double-click a node: focus that branch',
+    '退出分支聚焦，返回完整视图': 'Leave branch focus, back to the full view'
+  });
+  Object.assign(EN, {
+    /* ---------------- auth ---------------- */
+    '用邮箱创建账号，一个账号可以拥有多个思维导图。': 'Create an account with your email; one account can hold several mind maps.',
+    '登录': 'Sign in',
+    '注册': 'Sign up',
+    '邮箱': 'Email',
+    '用户名': 'Username',
+    '显示名称': 'Display name',
+    '密码': 'Password',
+    '至少 8 位': 'At least 8 characters',
+    '确认密码': 'Confirm password',
+    '再输入一次密码': 'Enter the password again',
+    '重新发送确认邮件': 'Resend verification email',
+    '注册后即可开始使用；若服务端开启邮箱验证（MYMIND_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。':
+      'Sign up to get started. When the server enables email verification (MYMIND_EMAIL_VERIFICATION=1) you must click the confirmation link in the email first. Passwords are stored salted with scrypt.',
+    '打开确认链接': 'Open confirmation link',
+    '邮箱已验证，请使用刚才的邮箱和密码登录。': 'Email verified. Sign in with that email and password.',
+    '确认链接无效或已过期，请重新发送确认邮件。': 'The confirmation link is invalid or expired; resend the email.',
+    '发送失败': 'Send failed',
+    '发送失败：{msg}': 'Send failed: {msg}',
+    '开发模式确认链接：': 'Dev-mode confirmation link:',
+    '如果账号存在且未验证，新的确认邮件已发送。': 'If the account exists and is unverified, a new confirmation email was sent.',
+    '两次输入的密码不一致': 'The two passwords do not match',
+    '邮箱还未验证，请点击邮件中的确认链接。': 'Email not verified yet; click the confirmation link in the email.',
+    '开发模式：点击打开确认链接。': 'Dev mode: click to open the confirmation link.',
+    '确认邮件已发送，请点击邮件中的链接后再登录。': 'Confirmation email sent; click the link in it before signing in.',
+    '注册成功，正在进入…': 'Signed up, entering…',
+    '请求失败': 'Request failed',
+
+    /* ---------------- documents / sharing ---------------- */
+    '点击文档打开；新建文档请使用「文件 → 新建」。': 'Click a document to open it; create one with “File → New”.',
+    '还没有文档，请使用「文件 → 新建」创建。': 'No documents yet; create one with “File → New”.',
+    '新建文档': 'New document',
+    '文档标题': 'Document title',
+    '例如：产品规划': 'e.g. Product plan',
+    '新文档': 'New document',
+    '创建文档': 'Create document',
+    '创建中…': 'Creating…',
+    '创建失败': 'Create failed',
+    '创建失败：{msg}': 'Create failed: {msg}',
+    '删除失败': 'Delete failed',
+    '删除失败：{msg}': 'Delete failed: {msg}',
+    '确定删除「{name}」？此操作不可恢复，会同时删除版本、成员和附件。':
+      'Delete “{name}”? This cannot be undone and also removes versions, members and attachments.',
+    '删除': 'Delete',
+    '删除文档': 'Delete document',
+    '拥有者': 'Owner',
+    '成员': 'Member',
+    '可编辑': 'Can edit',
+    '待注册/登录后加入': 'Joins after signing up/in',
+    '暂无成员信息': 'No members yet',
+    '当前文档：': 'Current document:',
+    '邀请成员的邮箱': 'Email of the member to invite',
+    '邀请': 'Invite',
+    '邀请中…': 'Inviting…',
+    '邀请失败': 'Invite failed',
+    '邀请失败：{msg}': 'Invite failed: {msg}',
+    '已加入文档': 'Added to the document',
+    '已记录邀请，对方注册/登录后自动加入': 'Invite recorded; they join after signing up/in',
+    '邀请需对方先注册或登录后自动加入。': 'Invitees join automatically after they sign up or sign in.',
+    '只有文档拥有者可以邀请成员。': 'Only the document owner can invite members.',
+    '正在加载成员…': 'Loading members…',
+
+    /* ---------------- feedback ---------------- */
+    '描述遇到的问题或建议；提交时会附带当前账号和正在查看的文档信息。':
+      'Describe the problem or suggestion; your account and current document are attached automatically.',
+    '例如：点击某个节点后出现异常…': 'e.g. clicking a node throws an error…',
+    '提交反馈': 'Submit feedback',
+    '请先描述遇到的问题': 'Please describe the problem first',
+    '提交中…': 'Submitting…',
+    '提交失败': 'Submit failed',
+    '提交失败：{msg}': 'Submit failed: {msg}',
+    '反馈已提交，谢谢！': 'Feedback submitted, thanks!',
+    '已提交': 'Submitted',
+    '快捷键：⌘Enter 提交': 'Shortcut: ⌘Enter to submit',
+
+    /* ---------------- AI ---------------- */
+    'AI 助手': 'AI assistant',
+    '输入总结重点或修改要求。报告会完整提取节点、帖子、引用、标签等图中信息；生成报告不会改动文档，修改会直接应用到当前思维图，可用撤销恢复。':
+      'Say what to summarize or change. Reports extract nodes, posts, references and tags; generating a report never edits the document, while edits apply to the current map and can be undone.',
+    '例如：总结当前文档并生成报告；或把功能节点整理成三组并补充帖子…':
+      'e.g. summarize this document into a report; or group the feature nodes into three groups and add posts…',
+    '生成报告': 'Generate report',
+    '修改当前文档': 'Edit current document',
+    '快捷键：⌘Enter 修改当前文档': 'Shortcut: ⌘Enter to edit the current document',
+    '复制': 'Copy',
+    '生成的 Markdown 报告会显示在这里。': 'The generated Markdown report appears here.',
+    '正在生成 Markdown 报告…': 'Generating the Markdown report…',
+    'AI 正在整理报告…': 'AI is preparing the report…',
+    '生成报告失败': 'Report generation failed',
+    '生成报告失败：{msg}': 'Report generation failed: {msg}',
+    '报告为空': 'The report is empty',
+    'AI 已生成 Markdown 报告': 'AI generated the Markdown report',
+    '已生成本地 Markdown 报告': 'Generated a local Markdown report',
+    'AI 修改失败': 'AI edit failed',
+    'AI 返回的思维图无效': 'AI returned an invalid mind map',
+    '请先输入修改要求': 'Please describe the change first',
+    '修改中…': 'Applying…',
+    'AI 正在修改当前思维图…': 'AI is editing the current mind map…',
+    '修改已应用，可用撤销恢复': 'Changes applied; use undo to revert',
+    '修改已应用': 'Changes applied',
+    '修改失败：{msg}': 'Edit failed: {msg}',
+    'AI 总结': 'AI summary',
+    '正在总结…': 'Summarizing…',
+    '复制总结': 'Copy summary',
+    '没有生成总结': 'No summary generated',
+    'AI 生成': 'AI generated',
+    '本地整理': 'Local summary',
+    '总结失败': 'Summary failed',
+    '总结失败：{msg}': 'Summary failed: {msg}',
+    '输入文字，AI 会在当前思维导图上自动完成新增、删除、引用和帖子内容更新。修改可直接撤销。':
+      'Type text; AI adds, removes and references nodes and updates posts on the current map. Changes can be undone.',
+    '例如：把功能节点整理成三组，并给用户节点补充一段帖子…':
+      'e.g. group the feature nodes into three groups and add a post to the user node…',
+    '应用修改': 'Apply changes',
+    '快捷键：⌘Enter 应用': 'Shortcut: ⌘Enter to apply',
+    '语言：English': '语言：English',
+    'Language: 中文': 'Language: 中文',
+    'Markdown 报告': 'Markdown report',
+    '删除过滤条件': 'Remove filter',
+    '删除过滤条件 {name}': 'Remove filter {name}'
+  });
+  var STORAGE_KEY = 'mymind.lang';
+  var HTML_LANG = { zh: 'zh-CN', en: 'en' };
+
+  function normalize(code) {
+    if (!code) return null;
+    var c = String(code).toLowerCase();
+    if (c === 'zh' || c.indexOf('zh-') === 0 || c.indexOf('zh_') === 0) return 'zh';
+    if (c === 'en' || c.indexOf('en-') === 0 || c.indexOf('en_') === 0) return 'en';
+    return null;
+  }
+
+  function remember(lang) {
+    try { localStorage.setItem(STORAGE_KEY, lang); } catch (e) {}
+    return lang;
+  }
+
+  // Resolve the UI language from the URL, the saved choice, then the browser.
+  function detect() {
+    var fromQuery = null;
+    try { fromQuery = new URLSearchParams(location.search).get('lang'); } catch (e) { fromQuery = null; }
+    var q = normalize(fromQuery);
+    if (q) return remember(q);
+    var saved = null;
+    try { saved = localStorage.getItem(STORAGE_KEY); } catch (e) { saved = null; }
+    if (saved === 'zh' || saved === 'en') return saved;
+    var list = (navigator.languages && navigator.languages.length)
+      ? navigator.languages
+      : [navigator.language || navigator.userLanguage || ''];
+    for (var i = 0; i < list.length; i++) {
+      var hit = normalize(list[i]);
+      if (hit) return hit;
+    }
+    // Any other browser language gets the English interface.
+    return 'en';
+  }
+
+  var lang = detect();
+  var DICT = lang === 'en' ? EN : null;
+
+  function interpolate(text, vars) {
+    if (!vars) return text;
+    return String(text).replace(/\{(\w+)\}/g, function (m, key) {
+      return Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : m;
+    });
+  }
+
+  // Translate one source string. Missing entries fall back to the source.
+  // A value may be an array [plural, singular]; the singular form is used when
+  // the caller passes { n: 1 } (English "1 node" vs "2 nodes").
+  function T(text, vars) {
+    if (text == null) return '';
+    var out = text;
+    if (DICT && Object.prototype.hasOwnProperty.call(DICT, text)) {
+      out = DICT[text];
+      if (Array.isArray(out)) {
+        var count = vars ? Number(vars.n) : NaN;
+        out = (count === 1) ? out[1] : out[0];
+      }
+    }
+    return interpolate(out, vars);
+  }
+
+  // Translate the static markup once at load. Elements carry their Chinese
+  // source text in data attributes so no separate key list is needed.
+  function apply(root) {
+    root = root || document;
+    var els = root.querySelectorAll('[data-i18n]');
+    for (var i = 0; i < els.length; i++) els[i].textContent = T(els[i].getAttribute('data-i18n'));
+    els = root.querySelectorAll('[data-i18n-title]');
+    for (var j = 0; j < els.length; j++) els[j].title = T(els[j].getAttribute('data-i18n-title'));
+    els = root.querySelectorAll('[data-i18n-placeholder]');
+    for (var k = 0; k < els.length; k++) els[k].placeholder = T(els[k].getAttribute('data-i18n-placeholder'));
+    els = root.querySelectorAll('[data-i18n-aria]');
+    for (var n = 0; n < els.length; n++) els[n].setAttribute('aria-label', T(els[n].getAttribute('data-i18n-aria')));
+  }
+
+  function setLanguage(next) {
+    if (next !== 'zh' && next !== 'en') return;
+    if (next === lang) return;
+    remember(next);
+    location.reload();
+  }
+
+  document.documentElement.lang = HTML_LANG[lang] || lang;
+  window.MMI18N = {
+    lang: lang,
+    t: T,
+    apply: apply,
+    setLanguage: setLanguage,
+    toggle: function () { setLanguage(lang === 'en' ? 'zh' : 'en'); }
+  };
+  window.T = T;
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { apply(document); });
+  } else {
+    apply(document);
+  }
+})();

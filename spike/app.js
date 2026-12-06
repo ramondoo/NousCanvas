@@ -1,7 +1,13 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v19';
+  var APP_VERSION = 'p5v20';
+  // UI language: i18n.js resolves Chinese/English from the browser or the
+  // saved preference and exposes T(source, vars). Missing strings fall back to
+  // the Chinese source text.
+  var T = window.T || function (s) { return s; };
+  // List separator for tag summaries: Chinese uses 、, English uses a comma.
+  var TAG_SEP = (window.MMI18N && window.MMI18N.lang === 'en') ? ', ' : '、';
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
@@ -296,7 +302,7 @@
     function sep() { var s = document.createElement('span'); s.className = 'sep'; s.textContent = '›'; crumbEl.appendChild(s); }
     if (!state.focusInstanceId) {
       var root = state.doc && state.doc.nodes ? state.doc.nodes[state.doc.rootId] : null;
-      if (root) seg(root.text || '中心主题', 'cur');
+      if (root) seg(root.text || T('中心主题'), 'cur');
       return;
     }
     var path = MM.computeBreadcrumb(state.doc, state.instTree, state.focusInstanceId);
@@ -316,12 +322,15 @@
     var total = state.doc ? Object.keys(state.doc.nodes).length : 0;
     var selCount = (state.selectedIid ? 1 : 0) + Object.keys(state.multiSel || {}).length;
     var online = state.remoteUsers ? state.remoteUsers.length : 0;
-    var saveMap = { idle: '未保存', saving: '保存中…', saved: '已保存', error: '保存失败', offline: '离线' };
+    var saveMap = { idle: T('未保存'), saving: T('保存中…'), saved: T('已保存'), error: T('保存失败'), offline: T('离线') };
     var saveText = state.readOnly ? '' : (saveMap[state.saveStatus] || '');
-    var roText = state.readOnly ? ' · 只读预览' + (state.previewVersion ? ' v' + state.previewVersion.seq : '') : '';
-    var filterText = tagFilterActive() ? ' · 标签过滤 ' + (state.tagFilterInclude.length + state.tagFilterExclude.length) : '';
-    hudEl.textContent = state.mode + ' · 可见实例 ' + vis + '/' + inst + ' · 节点 ' + total +
-      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 在线 ' + online + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps · v' + APP_VERSION + filterText + (saveText ? ' · ' + saveText : '') + roText;
+    var roText = state.readOnly ? T(' · 只读预览') + (state.previewVersion ? ' v' + state.previewVersion.seq : '') : '';
+    var filterText = tagFilterActive() ? T(' · 标签过滤 {n}', { n: state.tagFilterInclude.length + state.tagFilterExclude.length }) : '';
+    var modeText = state.mode === 'balanced' ? T('平衡图') : T('逻辑图');
+    hudEl.textContent = T('{mode} · 可见实例 {vis}/{inst} · 节点 {nodes} · 引用 {refs} · 选中 {sel} · 在线 {online} · 布局 {ms}ms · {fps} fps · v{version}', {
+      mode: modeText, vis: vis, inst: inst, nodes: total, refs: state.refCount,
+      sel: selCount, online: online, ms: state.layoutMs.toFixed(1), fps: fps, version: APP_VERSION
+    }) + filterText + (saveText ? ' · ' + saveText : '') + roText;
     // Send our selection whenever the selected node OR its label changes, so the
     // presence panel never lags behind the canvas (e.g. after creating/renaming).
     if (state.ws && state.ws.readyState === 1) {
@@ -677,49 +686,49 @@
     function choose() { setSelOnly(instanceId); }
     if (state.readOnly) {
       var ro = [];
-      ro.push({ label: '只看这个分支', action: function () { setFocus(instanceId); } });
-      if (home && home !== instanceId) ro.push({ label: '打开原始节点', action: function () { setFocus(home); } });
-      if (node.post && String(node.post).trim()) ro.push({ label: '查看帖子…', action: function () { choose(); openPostEditor(nodeId); } });
+      ro.push({ label: T('只看这个分支'), action: function () { setFocus(instanceId); } });
+      if (home && home !== instanceId) ro.push({ label: T('打开原始节点'), action: function () { setFocus(home); } });
+      if (node.post && String(node.post).trim()) ro.push({ label: T('查看帖子…'), action: function () { choose(); openPostEditor(nodeId); } });
       var roTags = MM.nodeTags(node);
-      if (roTags.length) roTags = roTags.slice(0, 3).concat(roTags.length > 3 ? ['等 ' + roTags.length + ' 个'] : []);
-      if (roTags.length) ro.push({ label: '标签：' + roTags.join('、'), disabled: true });
-      else ro.push({ label: '标签：无', disabled: true });
-      ro.push({ label: '复制节点文本', action: function () { copyText(node.text); } });
-      if (state.focusInstanceId) ro.push({ label: '返回全部', action: function () { setFocus(null); } });
+      if (roTags.length) roTags = roTags.slice(0, 3).concat(roTags.length > 3 ? [T('等 {n} 个', { n: roTags.length })] : []);
+      if (roTags.length) ro.push({ label: T('标签：{tags}', { tags: roTags.join(TAG_SEP) }), disabled: true });
+      else ro.push({ label: T('标签：无'), disabled: true });
+      ro.push({ label: T('复制节点文本'), action: function () { copyText(node.text); } });
+      if (state.focusInstanceId) ro.push({ label: T('返回全部'), action: function () { setFocus(null); } });
       ro.push({ sep: true });
-      ro.push({ label: '返回当前文档', action: exitPreview });
+      ro.push({ label: T('返回当前文档'), action: exitPreview });
       return ro;
     }
     var items = [];
-    items.push({ label: '新增子节点 (Tab)', action: function () { choose(); addChildToSelected(); } });
-    items.push({ label: '新增引用子节点 (Shift+Tab)', action: function () { choose(); openRefModal(); } });
+    items.push({ label: T('新增子节点 (Tab)'), action: function () { choose(); addChildToSelected(); } });
+    items.push({ label: T('新增引用子节点 (Shift+Tab)'), action: function () { choose(); openRefModal(); } });
     if (nodeId !== state.doc.rootId) {
-      items.push({ label: '新增同级节点 (Enter)', action: function () { choose(); addSiblingToSelected(); } });
-      items.push({ label: '删除节点 (Delete)', action: function () { choose(); deleteSelected(); } });
+      items.push({ label: T('新增同级节点 (Enter)'), action: function () { choose(); addSiblingToSelected(); } });
+      items.push({ label: T('删除节点 (Delete)'), action: function () { choose(); deleteSelected(); } });
     }
-    items.push({ label: '重命名 (F2)', action: function () { choose(); startRename(); } });
-    items.push({ label: '编辑详情…', action: function () { choose(); openPostEditor(nodeId); } });
+    items.push({ label: T('重命名 (F2)'), action: function () { choose(); startRename(); } });
+    items.push({ label: T('编辑详情…'), action: function () { choose(); openPostEditor(nodeId); } });
     var menuTags = MM.nodeTags(node);
-    var tagMenuLabel = '标签…';
+    var tagMenuLabel = T('标签…');
     if (menuTags.length) {
-      var shown = menuTags.slice(0, 3).join('、') + (menuTags.length > 3 ? ' 等' + menuTags.length + '个' : '');
-      tagMenuLabel = '标签：' + shown;
+      var shown = menuTags.slice(0, 3).join(TAG_SEP) + (menuTags.length > 3 ? T('等 {n} 个', { n: menuTags.length }) : '');
+      tagMenuLabel = T('标签：{tags}', { tags: shown });
     }
     items.push({ label: tagMenuLabel, action: function () { choose(); openTagModal(nodeId); } });
     items.push({ sep: true });
-    items.push({ label: '复制子树 (⌘C)', action: function () { choose(); copySelected(); } });
-    items.push({ label: '粘贴为子节点 (⌘V)', disabled: !state.clipboardData, action: function () { choose(); pasteIntoSelected(); } });
-    if (nodeId !== state.doc.rootId) items.push({ label: '剪切子树 (⌘X)', action: function () { choose(); cutSelected(); } });
+    items.push({ label: T('复制子树 (⌘C)'), action: function () { choose(); copySelected(); } });
+    items.push({ label: T('粘贴为子节点 (⌘V)'), disabled: !state.clipboardData, action: function () { choose(); pasteIntoSelected(); } });
+    if (nodeId !== state.doc.rootId) items.push({ label: T('剪切子树 (⌘X)'), action: function () { choose(); cutSelected(); } });
     items.push({ sep: true });
-    items.push({ label: '只看这个分支', action: function () { setFocus(instanceId); } });
-    items.push({ label: node.collapsed ? '展开子树' : '折叠子树', action: function () { var before = MM.cloneDoc(state.doc); node.collapsed = !node.collapsed; commitMutation(before); recompute(); } });
+    items.push({ label: T('只看这个分支'), action: function () { setFocus(instanceId); } });
+    items.push({ label: node.collapsed ? T('展开子树') : T('折叠子树'), action: function () { var before = MM.cloneDoc(state.doc); node.collapsed = !node.collapsed; commitMutation(before); recompute(); } });
     if (home && home !== instanceId) {
       items.push({ sep: true });
-      items.push({ label: '打开原始节点', action: function () { setFocus(home); } });
+      items.push({ label: T('打开原始节点'), action: function () { setFocus(home); } });
     }
     if (state.focusInstanceId) {
       items.push({ sep: true });
-      items.push({ label: '返回全部', action: function () { setFocus(null); } });
+      items.push({ label: T('返回全部'), action: function () { setFocus(null); } });
     }
     return items;
   }
@@ -732,9 +741,9 @@
       setSelOnly(hit); updateHUD();
       showMenu(e.clientX, e.clientY, buildNodeMenu(hit));
     } else {
-      var items = [{ header: true, label: '画布' }, { label: '适配视图', action: fitView }];
-      if (state.focusInstanceId) items.push({ label: '返回全部', action: function () { setFocus(null); } });
-      if (state.readOnly) items.push({ label: '返回当前文档', action: exitPreview });
+      var items = [{ header: true, label: T('画布') }, { label: T('适配视图'), action: fitView }];
+      if (state.focusInstanceId) items.push({ label: T('返回全部'), action: function () { setFocus(null); } });
+      if (state.readOnly) items.push({ label: T('返回当前文档'), action: exitPreview });
       showMenu(e.clientX, e.clientY, items);
     }
   });
@@ -892,7 +901,7 @@
     var parentIid = state.selectedIid || state.view.rootId;
     var parentNodeId = state.selectedIid ? state.selectedNodeId : (state.view.nodeOf[state.view.rootId] || state.doc.rootId);
     var before = MM.cloneDoc(state.doc);
-    var newId = MM.addChild(state.doc, parentNodeId, '新节点');
+    var newId = MM.addChild(state.doc, parentNodeId, T('新节点'));
     if (!newId) return;
     commitMutation(before);
     recompute();
@@ -905,7 +914,7 @@
     var selIid = state.selectedIid;
     var parentIid = (selIid && state.instTree.instances[selIid]) ? state.instTree.instances[selIid].parentIid : null;
     var before = MM.cloneDoc(state.doc);
-    var newId = MM.addSibling(state.doc, nodeId, '新节点');
+    var newId = MM.addSibling(state.doc, nodeId, T('新节点'));
     if (!newId) return;
     commitMutation(before);
     recompute();
@@ -918,7 +927,7 @@
     if (!keys.length) return;
     var delCount = 0;
     for (var d = 0; d < keys.length; d++) if (keys[d] !== state.doc.rootId) delCount++;
-    if (delCount >= 20 && !window.confirm('将删除 ' + delCount + ' 个节点，且不可恢复。建议先保存一个版本。继续？')) return;
+    if (delCount >= 20 && !window.confirm(T('将删除 {n} 个节点，且不可恢复。建议先保存一个版本。继续？', { n: delCount }))) return;
     var before = MM.cloneDoc(state.doc), any = false;
     for (var i = 0; i < keys.length; i++) {
       if (keys[i] === state.doc.rootId) continue;
@@ -1024,7 +1033,7 @@
         var before = MM.cloneDoc(state.doc);
         MM.setText(state.doc, nodeId, val);
         if (nodeId === state.doc.rootId) {
-          state.docTitle = String(val || '').trim() || '未命名';
+          state.docTitle = String(val || '').trim() || T('未命名');
           updateDocChrome();
         }
         commitMutation(before);
@@ -1061,7 +1070,7 @@
     list.innerHTML = '';
     var h = state.visitHistory;
     if (!h.length) {
-      var e = document.createElement('div'); e.className = 'visit-empty'; e.textContent = '暂无访问记录'; list.appendChild(e); return;
+      var e = document.createElement('div'); e.className = 'visit-empty'; e.textContent = T('暂无访问记录'); list.appendChild(e); return;
     }
     var curNode = state.selectedNodeId;
     for (var i = 0; i < h.length; i++) {
@@ -1122,7 +1131,7 @@
     state.refParentNodeId = refParentNow();
     state.refPendingTargetId = null;
     var parent = state.doc.nodes[state.refParentNodeId];
-    document.getElementById('refTitle').textContent = '添加引用节点 · 挂到「' + (parent ? parent.text : '根') + '」';
+    document.getElementById('refTitle').textContent = T('添加引用节点 · 挂到「{parent}」', { parent: parent ? parent.text : T('根') });
     document.getElementById('refSearch').value = '';
     renderRefResults('');
     document.getElementById('refModal').hidden = false;
@@ -1140,7 +1149,7 @@
     var parent = state.refParentNodeId;
     var list = MM.searchNodes(state.doc, keyword, 80);
     if (!list.length) {
-      var e = document.createElement('div'); e.className = 'empty'; e.textContent = '没有匹配的节点'; box.appendChild(e);
+      var e = document.createElement('div'); e.className = 'empty'; e.textContent = T('没有匹配的节点'); box.appendChild(e);
     }
     for (var i = 0; i < list.length; i++) {
       (function (item) {
@@ -1148,7 +1157,7 @@
         var row = document.createElement('div');
         row.className = 'result' + (ok ? '' : ' disabled') + (state.refPendingTargetId === item.id ? ' active' : '');
         var t = document.createElement('div'); t.className = 't'; t.textContent = item.text;
-        if (!ok) { var b = document.createElement('span'); b.className = 'badge'; b.textContent = '不可引用'; t.appendChild(b); }
+        if (!ok) { var b = document.createElement('span'); b.className = 'badge'; b.textContent = T('不可引用'); t.appendChild(b); }
         var p = document.createElement('div'); p.className = 'p'; p.textContent = homePathText(item.id);
         row.appendChild(t); row.appendChild(p);
         if (ok) row.addEventListener('click', function () { chooseRefTarget(item.id); });
@@ -1204,13 +1213,13 @@
     state.tagResults = [];
     var node = state.doc.nodes[nodeId];
     var title = document.getElementById('tagTitle');
-    if (title) title.textContent = '标签 · ' + (node.text || '节点');
+    if (title) title.textContent = T('标签 · {name}', { name: node.text || T('节点') });
     var input = document.getElementById('tagInput');
     if (input) { input.value = ''; input.disabled = !!state.readOnly; }
     var hint = document.getElementById('tagHint');
     if (hint) hint.textContent = state.readOnly
-      ? '只读预览，只能查看标签。'
-      : '从下方结果点「使用」把标签应用到当前节点；输入新名称可「添加标签并使用」。搜索时可用 #标签 包含、No 标签 排除。';
+      ? T('只读预览，只能查看标签。')
+      : T('从下方结果点「使用」把标签应用到当前节点；输入新名称可「添加标签并使用」。搜索时可用 #标签 包含、No 标签 排除。');
     renderTagApplied();
     renderTagResults('');
     var modal = document.getElementById('tagModal');
@@ -1248,7 +1257,7 @@
     if (!tags.length) {
       var empty = document.createElement('span');
       empty.className = 'tag-empty';
-      empty.textContent = state.readOnly ? '暂无标签' : '还没有标签，可从下方选择或添加';
+      empty.textContent = state.readOnly ? T('暂无标签') : T('还没有标签，可从下方选择或添加');
       box.appendChild(empty);
       return;
     }
@@ -1264,8 +1273,8 @@
           var btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'tag-remove';
-          btn.title = '删除标签「' + tag + '」';
-          btn.setAttribute('aria-label', '删除标签 ' + tag);
+          btn.title = T('删除标签「{tag}」', { tag: tag });
+          btn.setAttribute('aria-label', T('删除标签 {tag}', { tag: tag }));
           btn.textContent = '×';
           btn.addEventListener('click', function (ev) { ev.stopPropagation(); removeTag(tag); });
           chip.appendChild(btn);
@@ -1285,16 +1294,16 @@
     if (!state.tagNodeId) return;
     if (state.readOnly) {
       var ro = document.createElement('div'); ro.className = 'tag-empty';
-      ro.textContent = '只读预览，只能查看已添加的标签';
+      ro.textContent = T('只读预览，只能查看已添加的标签');
       box.appendChild(ro); return;
     }
     var found = MM.tagSuggestionsForNode(state.doc, state.tagNodeId, keyword, 12);
     state.tagResults = found.results;
     if (!state.tagResults.length) {
       var empty = document.createElement('div'); empty.className = 'tag-empty';
-      if (found.keyword && found.exact) empty.textContent = '「' + found.keyword + '」已添加';
-      else if (found.keyword) empty.textContent = '没有匹配的标签';
-      else empty.textContent = '暂无其他标签，输入名称后可直接添加';
+      if (found.keyword && found.exact) empty.textContent = T('「{kw}」已添加', { kw: found.keyword });
+      else if (found.keyword) empty.textContent = T('没有匹配的标签');
+      else empty.textContent = T('暂无其他标签，输入名称后可直接添加');
       box.appendChild(empty); return;
     }
     for (var i = 0; i < state.tagResults.length; i++) {
@@ -1306,11 +1315,11 @@
         name.textContent = item.name;
         var meta = document.createElement('span');
         meta.className = 'tag-result-meta';
-        meta.textContent = item.isNew ? '新标签' : '已有 ' + item.count + ' 个节点';
+        meta.textContent = item.isNew ? T('新标签') : T('已有 {n} 个节点', { n: item.count });
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'tag-use';
-        btn.textContent = item.isNew ? '添加标签并使用' : '使用';
+        btn.textContent = item.isNew ? T('添加标签并使用') : T('使用');
         btn.addEventListener('click', function () { useTag(item.name); });
         row.appendChild(name); row.appendChild(meta); row.appendChild(btn);
         box.appendChild(row);
@@ -1369,15 +1378,15 @@
     function addChip(name, exclude) {
       var chip = document.createElement('span');
       chip.className = 'search-tag-chip' + (exclude ? ' exclude' : '');
-      chip.title = exclude ? '不包含：' + name : '包含：' + name;
-      chip.setAttribute('aria-label', (exclude ? '不包含标签 ' : '包含标签 ') + name);
+      chip.title = exclude ? T('不包含：{name}', { name: name }) : T('包含：{name}', { name: name });
+      chip.setAttribute('aria-label', exclude ? T('不包含标签 {name}', { name: name }) : T('包含标签 {name}', { name: name }));
       var label = document.createElement('span');
       label.textContent = name;
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tag-remove';
-      btn.title = '删除筛选条件';
-      btn.setAttribute('aria-label', '删除筛选条件 ' + name);
+      btn.title = T('删除筛选条件');
+      btn.setAttribute('aria-label', T('删除筛选条件 {name}', { name: name }));
       btn.textContent = '×';
       btn.addEventListener('click', function () { removeSearchTag(name, exclude); });
       chip.appendChild(label); chip.appendChild(btn);
@@ -1422,7 +1431,7 @@
     if (!state.searchTagSuggestions.length) {
       var empty = document.createElement('div');
       empty.className = 'tag-empty';
-      empty.textContent = '没有匹配的标签';
+      empty.textContent = T('没有匹配的标签');
       box.appendChild(empty); box.hidden = false; return;
     }
     for (var i = 0; i < state.searchTagSuggestions.length; i++) {
@@ -1432,12 +1441,12 @@
         var name = document.createElement('span');
         name.className = 't-name'; name.textContent = item.name;
         var meta = document.createElement('span');
-        meta.className = 't-meta'; meta.textContent = '已有 ' + item.count + ' 个节点';
+        meta.className = 't-meta'; meta.textContent = T('已有 {n} 个节点', { n: item.count });
         var inc = document.createElement('button');
-        inc.type = 'button'; inc.className = 't-pick include'; inc.textContent = '包含';
+        inc.type = 'button'; inc.className = 't-pick include'; inc.textContent = T('包含');
         inc.addEventListener('click', function () { addSearchTag(item.name, false); });
         var exc = document.createElement('button');
-        exc.type = 'button'; exc.className = 't-pick exclude'; exc.textContent = '不包含';
+        exc.type = 'button'; exc.className = 't-pick exclude'; exc.textContent = T('不包含');
         exc.addEventListener('click', function () { addSearchTag(item.name, true); });
         row.appendChild(name); row.appendChild(meta); row.appendChild(inc); row.appendChild(exc);
         box.appendChild(row);
@@ -1479,7 +1488,7 @@
     }
     var any = false, i;
     for (i = 0; i < found.keywords.length; i++) {
-      var kw = document.createElement('span'); kw.className = 'fchip keyword'; kw.textContent = '“' + found.keywords[i] + '”';
+      var kw = document.createElement('span'); kw.className = 'fchip keyword'; kw.textContent = T('“{kw}”', { kw: found.keywords[i] });
       box.appendChild(kw); any = true;
     }
     for (i = 0; i < found.includeTags.length; i++) {
@@ -1504,7 +1513,7 @@
     renderSearchFilters(found);
     var list = found.results;
     if (!list.length) {
-      var e = document.createElement('div'); e.className = 'empty'; e.textContent = '没有匹配的节点'; box.appendChild(e); return;
+      var e = document.createElement('div'); e.className = 'empty'; e.textContent = T('没有匹配的节点'); box.appendChild(e); return;
     }
     for (var i = 0; i < list.length; i++) {
       (function (item) {
@@ -1544,12 +1553,12 @@
     function addChip(name, exclude) {
       var chip = document.createElement('span');
       chip.className = 'search-tag-chip' + (exclude ? ' exclude' : '');
-      chip.title = exclude ? '不包含：' + name : '包含：' + name;
+      chip.title = exclude ? T('不包含：{name}', { name: name }) : T('包含：{name}', { name: name });
       var label = document.createElement('span');
       label.textContent = name;
       var btn = document.createElement('button');
-      btn.type = 'button'; btn.className = 'tag-remove'; btn.title = '删除过滤条件';
-      btn.setAttribute('aria-label', '删除过滤条件 ' + name);
+      btn.type = 'button'; btn.className = 'tag-remove'; btn.title = T('删除过滤条件');
+      btn.setAttribute('aria-label', T('删除过滤条件 {name}', { name: name }));
       btn.textContent = '×';
       btn.addEventListener('click', function () { removeTagFilter(name, exclude, true); });
       chip.appendChild(label); chip.appendChild(btn);
@@ -1566,17 +1575,17 @@
     if (!tagFilterActive()) { bar.hidden = true; return; }
     var label = document.createElement('span');
     label.className = 'tag-filter-label';
-    label.textContent = '标签过滤';
+    label.textContent = T('标签过滤');
     bar.appendChild(label);
     function addChip(name, exclude) {
       var chip = document.createElement('span');
       chip.className = 'search-tag-chip' + (exclude ? ' exclude' : '');
-      chip.title = exclude ? '不包含：' + name : '包含：' + name;
+      chip.title = exclude ? T('不包含：{name}', { name: name }) : T('包含：{name}', { name: name });
       var text = document.createElement('span');
       text.textContent = name;
       var btn = document.createElement('button');
-      btn.type = 'button'; btn.className = 'tag-remove'; btn.title = '删除过滤条件';
-      btn.setAttribute('aria-label', '删除过滤条件 ' + name);
+      btn.type = 'button'; btn.className = 'tag-remove'; btn.title = T('删除过滤条件');
+      btn.setAttribute('aria-label', T('删除过滤条件 {name}', { name: name }));
       btn.textContent = '×';
       btn.addEventListener('click', function () { removeTagFilter(name, exclude, true); });
       chip.appendChild(text); chip.appendChild(btn);
@@ -1621,7 +1630,7 @@
     if (!list.length) {
       var empty = document.createElement('div');
       empty.className = 'tag-empty';
-      empty.textContent = '没有匹配的标签';
+      empty.textContent = T('没有匹配的标签');
       box.appendChild(empty); box.hidden = false; return;
     }
     for (var i = 0; i < list.length; i++) {
@@ -1631,12 +1640,12 @@
         var name = document.createElement('span');
         name.className = 't-name'; name.textContent = item.name;
         var meta = document.createElement('span');
-        meta.className = 't-meta'; meta.textContent = '已有 ' + item.count + ' 个节点';
+        meta.className = 't-meta'; meta.textContent = T('已有 {n} 个节点', { n: item.count });
         var inc = document.createElement('button');
-        inc.type = 'button'; inc.className = 't-pick include'; inc.textContent = '包含';
+        inc.type = 'button'; inc.className = 't-pick include'; inc.textContent = T('包含');
         inc.addEventListener('click', function () { addTagFilter(item.name, false); });
         var exc = document.createElement('button');
-        exc.type = 'button'; exc.className = 't-pick exclude'; exc.textContent = '不包含';
+        exc.type = 'button'; exc.className = 't-pick exclude'; exc.textContent = T('不包含');
         exc.addEventListener('click', function () { addTagFilter(item.name, true); });
         row.appendChild(name); row.appendChild(meta); row.appendChild(inc); row.appendChild(exc);
         box.appendChild(row);
@@ -1737,8 +1746,8 @@
     state.postBefore = MM.cloneDoc(state.doc);
     state.postDirty = false;
     var node = state.doc.nodes[nodeId];
-    document.getElementById('postTitle').textContent = node.text || '帖子';
-    document.getElementById('postStatus').textContent = state.readOnly ? '只读预览' : '';
+    document.getElementById('postTitle').textContent = node.text || T('帖子');
+    document.getElementById('postStatus').textContent = state.readOnly ? T('只读预览') : '';
     document.getElementById('postFallback').value = node.post || '';
     document.getElementById('postPage').classList.toggle('readonly', state.readOnly);
     document.getElementById('postPage').hidden = false;
@@ -1784,9 +1793,9 @@
     var node = state.doc.nodes[state.postNodeId]; if (!node) return;
     node.post = md;
     state.postDirty = true;
-    var st = document.getElementById('postStatus'); if (st) st.textContent = '自动保存中…';
+    var st = document.getElementById('postStatus'); if (st) st.textContent = T('自动保存中…');
     if (state.crdtActive) crdtSyncLocal(); else scheduleSave();
-    setTimeout(function () { var s2 = document.getElementById('postStatus'); if (s2 && state.postNodeId) s2.textContent = '已自动保存'; }, 600);
+    setTimeout(function () { var s2 = document.getElementById('postStatus'); if (s2 && state.postNodeId) s2.textContent = T('已自动保存'); }, 600);
   }
   function closePostEditor() {
     var page = document.getElementById('postPage');
@@ -1814,13 +1823,13 @@
   }
   function versionStatsText(v) {
     var s = v.stats || {};
-    if (!v.parentId) return '基线 · 节点 ' + (s.nodes || 0) + ' · 帖子 ' + (s.posts || 0);
+    if (!v.parentId) return T('基线 · 节点 {nodes} · 帖子 {posts}', { nodes: s.nodes || 0, posts: s.posts || 0, n: s.nodes || 0 });
     var parts = [];
     if (s.added) parts.push('+' + s.added);
     if (s.removed) parts.push('-' + s.removed);
     if (s.changed) parts.push('~' + s.changed);
-    if (!parts.length) parts.push('无结构变化');
-    return '节点 ' + (s.nodes || 0) + ' · ' + parts.join(' / ');
+    if (!parts.length) parts.push(T('无结构变化'));
+    return T('节点 {nodes} · {parts}', { nodes: s.nodes || 0, parts: parts.join(' / '), n: s.nodes || 0 });
   }
   function openVersionsPanel() {
     if (!state.doc) return;
@@ -1853,7 +1862,7 @@
     box.innerHTML = '';
     if (!state.versions.length) {
       var e = document.createElement('div'); e.className = 'versions-empty';
-      e.textContent = '还没有版本。保存一个当前状态作为起点。';
+      e.textContent = T('还没有版本。保存一个当前状态作为起点。');
       box.appendChild(e); return;
     }
     for (var i = 0; i < state.versions.length; i++) {
@@ -1865,11 +1874,11 @@
         var msg = document.createElement('span'); msg.className = 'v-msg'; msg.textContent = v.message; msg.title = v.message;
         top.appendChild(seq); top.appendChild(msg);
         var meta = document.createElement('div'); meta.className = 'v-meta';
-        meta.textContent = (v.authorName || '访客') + ' · ' + fmtVersionTime(v.createdAt) + ' · ' + versionStatsText(v);
+        meta.textContent = (v.authorName || T('访客')) + ' · ' + fmtVersionTime(v.createdAt) + ' · ' + versionStatsText(v);
         var actions = document.createElement('div'); actions.className = 'v-actions';
-        var prev = document.createElement('button'); prev.textContent = '预览'; prev.title = '只读预览此版本';
+        var prev = document.createElement('button'); prev.textContent = T('预览'); prev.title = T('只读预览此版本');
         prev.addEventListener('click', function () { previewVersion(v); });
-        var diff = document.createElement('button'); diff.textContent = '对比'; diff.title = '与当前工作区或另一个版本对比';
+        var diff = document.createElement('button'); diff.textContent = T('对比'); diff.title = T('与当前工作区或另一个版本对比');
         diff.addEventListener('click', function () { openDiff(v.id); });
         actions.appendChild(prev); actions.appendChild(diff);
         row.appendChild(top); row.appendChild(meta); row.appendChild(actions);
@@ -1885,26 +1894,26 @@
     var btn = document.getElementById('versionCommit');
     var hint = document.getElementById('versionsHint');
     state.versionsBusy = true; if (btn) btn.disabled = true;
-    if (hint) hint.textContent = '正在保存版本…';
+    if (hint) hint.textContent = T('正在保存版本…');
     flushPendingSave().then(function () {
       return apiJson(docApi() + '/versions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Client-Id': state.clientId || '' },
-        body: JSON.stringify({ message: msg, authorName: state.clientName || '访客' })
+        body: JSON.stringify({ message: msg, authorName: state.clientName || T('访客') })
       });
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || ('http ' + res.status));
       return res.j;
     }).then(function (v) {
       if (inp) inp.value = '';
-      if (hint) hint.textContent = '已保存 v' + (v && v.seq ? v.seq : '') + ' · 只读历史';
+      if (hint) hint.textContent = T('已保存 v{seq} · 只读历史', { seq: (v && v.seq ? v.seq : '') });
       return loadVersions();
     }).catch(function (err) {
-      if (hint) hint.textContent = '保存失败：' + (err && err.message ? err.message : '未知错误');
+      if (hint) hint.textContent = T('保存失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
     }).then(function () {
       state.versionsBusy = false;
       if (btn) btn.disabled = state.readOnly;
-      setTimeout(function () { if (hint) hint.textContent = '只读历史 · 不支持恢复/导出'; }, 4000);
+      setTimeout(function () { if (hint) hint.textContent = T('只读历史 · 不支持恢复/导出'); }, 4000);
     });
   }
   function previewVersion(v, locateNodeId) {
@@ -1917,7 +1926,7 @@
       return r.json();
     }).then(function (res) {
       var d = normalizeDoc(res && res.doc);
-      if (!d) throw new Error('版本快照无效');
+      if (!d) throw new Error(T('版本快照无效'));
       state.previewVersion = { id: res.id, seq: res.seq, message: res.message, createdAt: res.createdAt };
       state.previewStale = false;
       state.readOnly = true;
@@ -1934,7 +1943,7 @@
       if (locateNodeId) locateNodeInCurrent(locateNodeId);
     }).catch(function (err) {
       var hint = document.getElementById('versionsHint');
-      if (hint) hint.textContent = '预览失败：' + (err && err.message ? err.message : '未知错误');
+      if (hint) hint.textContent = T('预览失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
     });
   }
   function exitPreview() {
@@ -1961,7 +1970,7 @@
     b.hidden = !state.readOnly;
     var t = document.getElementById('previewText');
     if (t && state.readOnly && state.previewVersion) {
-      t.textContent = '只读预览 v' + state.previewVersion.seq + ' · ' + state.previewVersion.message + (state.previewStale ? ' · 工作区已更新' : '');
+      t.textContent = T('只读预览 v{seq} · {msg}', { seq: state.previewVersion.seq, msg: state.previewVersion.message }) + (state.previewStale ? T(' · 工作区已更新') : '');
     }
   }
   function setReadOnlyUI() {
@@ -1976,7 +1985,7 @@
   function canRedoNow() { return !state.readOnly && undoState().canRedo; }
   function generateSample(n) {
     if (state.readOnly) return;
-    if (Object.keys(state.doc.nodes).length > 1 && !window.confirm('生成样例会覆盖当前文档，且不可恢复。建议先保存一个版本。继续？')) return;
+    if (Object.keys(state.doc.nodes).length > 1 && !window.confirm(T('生成样例会覆盖当前文档，且不可恢复。建议先保存一个版本。继续？'))) return;
     state.doc = MM.generateTree({ count: n, depth: 7 });
     state.focusInstanceId = null; state.selectedIid = null; state.selectedNodeId = null;
     state.visitHistory = [];
@@ -1984,10 +1993,10 @@
   }
   function openFileMenu(btn) {
     var items = [
-      { label: '新建', action: openNewDocModal },
-      { label: '我的文档', action: openDocsModal },
+      { label: T('新建'), action: openNewDocModal },
+      { label: T('我的文档'), action: openDocsModal },
       { sep: true },
-      { label: '分享当前文档', disabled: !state.docId, action: openShareModal }
+      { label: T('分享当前文档'), disabled: !state.docId, action: openShareModal }
     ];
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
@@ -2000,36 +2009,38 @@
     var canDelete = false;
     for (var k in ids) if (k !== state.doc.rootId) canDelete = true;
     var items = [];
-    items.push({ label: '搜索定位 (⌘F)', action: openSearchModal });
+    items.push({ label: T('搜索定位 (⌘F)'), action: openSearchModal });
     items.push({ sep: true });
-    items.push({ label: '新增子节点 (Tab)', action: addChildToSelected });
-    items.push({ label: '新增引用子节点 (Shift+Tab)', action: openRefModal });
-    items.push({ label: '新增同级节点 (Enter)', disabled: !hasSel || isRoot, action: addSiblingToSelected });
-    items.push({ label: '重命名 (F2)', disabled: !hasSel, action: startRename });
-    items.push({ label: '删除节点 (Delete)', disabled: !canDelete, action: deleteSelected });
+    items.push({ label: T('新增子节点 (Tab)'), action: addChildToSelected });
+    items.push({ label: T('新增引用子节点 (Shift+Tab)'), action: openRefModal });
+    items.push({ label: T('新增同级节点 (Enter)'), disabled: !hasSel || isRoot, action: addSiblingToSelected });
+    items.push({ label: T('重命名 (F2)'), disabled: !hasSel, action: startRename });
+    items.push({ label: T('删除节点 (Delete)'), disabled: !canDelete, action: deleteSelected });
     items.push({ sep: true });
-    items.push({ label: '撤销 (⌘Z)', disabled: !canUndoNow(), action: undo });
-    items.push({ label: '重做 (⇧⌘Z)', disabled: !canRedoNow(), action: redo });
+    items.push({ label: T('撤销 (⌘Z)'), disabled: !canUndoNow(), action: undo });
+    items.push({ label: T('重做 (⇧⌘Z)'), disabled: !canRedoNow(), action: redo });
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
   }
   function openHelpMenu(btn) {
     var canDemo = !!state.doc && !state.readOnly;
     var items = [
-      { header: true, label: '演示 / 样例' },
-      { label: '生成 300 节点样例', disabled: !canDemo, action: function () { generateSample(300); } },
-      { label: '生成 1000 节点样例', disabled: !canDemo, action: function () { generateSample(1000); } },
-      { label: '生成 2000 节点样例', disabled: !canDemo, action: function () { generateSample(2000); } },
+      { header: true, label: T('演示 / 样例') },
+      { label: T('生成 300 节点样例'), disabled: !canDemo, action: function () { generateSample(300); } },
+      { label: T('生成 1000 节点样例'), disabled: !canDemo, action: function () { generateSample(1000); } },
+      { label: T('生成 2000 节点样例'), disabled: !canDemo, action: function () { generateSample(2000); } },
       { sep: true },
-      { label: '反馈问题', action: openFeedbackModal }
+      { label: T('反馈问题'), action: openFeedbackModal },
+      { sep: true },
+      { label: window.MMI18N && window.MMI18N.lang === 'en' ? '语言：中文' : 'Language: English', action: function () { if (window.MMI18N) window.MMI18N.toggle(); } }
     ];
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
   }
   function openAIMenu(btn) {
     var items = [
-      { label: 'AI 总结当前文档', disabled: !state.doc, action: openAISummary },
-      { label: '文字生成思维图', disabled: !state.doc || state.readOnly, action: openAIMindmap }
+      { label: T('AI 总结当前文档'), disabled: !state.doc, action: openAISummary },
+      { label: T('文字生成思维图'), disabled: !state.doc || state.readOnly, action: openAIMindmap }
     ];
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
@@ -2045,24 +2056,24 @@
   function openDisplayMenu(btn) {
     if (!state.doc) return;
     var items = [
-      { header: true, label: '布局' },
-      { label: '逻辑图', checked: state.mode !== 'balanced', action: function () { setLayoutMode('right'); } },
-      { label: '平衡图', checked: state.mode === 'balanced', action: function () { setLayoutMode('balanced'); } },
+      { header: true, label: T('布局') },
+      { label: T('逻辑图'), checked: state.mode !== 'balanced', action: function () { setLayoutMode('right'); } },
+      { label: T('平衡图'), checked: state.mode === 'balanced', action: function () { setLayoutMode('balanced'); } },
       { sep: true },
-      { header: true, label: '层级' }
+      { header: true, label: T('层级') }
     ];
     var depths = [0, 1, 2, 3, 4, 5];
     for (var i = 0; i < depths.length; i++) {
       (function (d) {
-        items.push({ label: d === 0 ? '全部' : d + ' 层', checked: state.depthLimit === d, action: function () { setDepthLimit(d); } });
+        items.push({ label: d === 0 ? T('全部') : T('{n} 层', { n: d }), checked: state.depthLimit === d, action: function () { setDepthLimit(d); } });
       })(depths[i]);
     }
     items.push({ sep: true });
-    items.push({ header: true, label: '标签过滤' });
-    items.push({ label: tagFilterActive() ? '按标签过滤…（已启用）' : '按标签过滤…', action: openTagFilterModal });
-    items.push({ label: '清除标签过滤', disabled: !tagFilterActive(), action: function () { clearTagFilter(true); } });
+    items.push({ header: true, label: T('标签过滤') });
+    items.push({ label: tagFilterActive() ? T('按标签过滤…（已启用）') : T('按标签过滤…'), action: openTagFilterModal });
+    items.push({ label: T('清除标签过滤'), disabled: !tagFilterActive(), action: function () { clearTagFilter(true); } });
     items.push({ sep: true });
-    items.push({ label: '适配视图', action: fitView });
+    items.push({ label: T('适配视图'), action: fitView });
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
   }
@@ -2101,9 +2112,9 @@
     var base = document.getElementById('diffBase'), target = document.getElementById('diffTarget');
     if (!base || !target) return;
     base.innerHTML = ''; target.innerHTML = '';
-    var ob = diffEl('option', '', '当前工作区');
+    var ob = diffEl('option', '', T('当前工作区'));
     ob.value = DIFF_CURRENT; base.appendChild(ob);
-    var ot = diffEl('option', '', '当前工作区');
+    var ot = diffEl('option', '', T('当前工作区'));
     ot.value = DIFF_CURRENT; target.appendChild(ot);
     for (var i = 0; i < state.versions.length; i++) {
       var v = state.versions[i];
@@ -2126,7 +2137,7 @@
       if (!state.readOnly && state.doc) return Promise.resolve(state.doc);
       return fetchDocContent().then(function (res) {
         var d = normalizeDoc(res && res.content);
-        if (!d) throw new Error('当前文档无效');
+        if (!d) throw new Error(T('当前文档无效'));
         return d;
       });
     }
@@ -2136,7 +2147,7 @@
       return r.json();
     }).then(function (res) {
       var d = normalizeDoc(res && res.doc);
-      if (!d) throw new Error('版本快照无效');
+      if (!d) throw new Error(T('版本快照无效'));
       state.diffSnapshots[id] = d;
       return d;
     });
@@ -2151,7 +2162,7 @@
     if ((state.diffBase !== DIFF_CURRENT && !baseV) || (state.diffTarget !== DIFF_CURRENT && !targetV)) return;
     state.diffSelectedNode = null;
     var summary = document.getElementById('diffSummary'), list = document.getElementById('diffList'), detail = document.getElementById('diffDetail');
-    if (summary) summary.textContent = '加载中…';
+    if (summary) summary.textContent = T('加载中…');
     if (list) list.innerHTML = '';
     if (detail) detail.innerHTML = '';
     var token = ++state.diffRun;
@@ -2170,7 +2181,7 @@
       renderDiffDetail(null);
     }).catch(function (err) {
       if (token !== state.diffRun) return;
-      if (summary) summary.textContent = '对比失败：' + (err && err.message ? err.message : '未知错误');
+      if (summary) summary.textContent = T('对比失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
     });
   }
   function renderDiffSummary() {
@@ -2179,22 +2190,22 @@
     box.innerHTML = '';
     var res = state.diff.result, s = res.stats;
     if (!res.entries.length) {
-      box.appendChild(diffEl('span', 'diff-empty', '两个快照没有结构 / 文本差异'));
+      box.appendChild(diffEl('span', 'diff-empty', T('两个快照没有结构 / 文本差异')));
       return;
     }
-    box.appendChild(diffEl('span', '', '共 ' + s.total + ' 个节点有变化'));
+    box.appendChild(diffEl('span', '', T('共 {n} 个节点有变化', { n: s.total })));
     function badge(label, cls) { box.appendChild(diffEl('span', 'diff-stat ' + cls, label)); }
-    if (s.added) badge('+' + s.added + ' 新增', 'add');
-    if (s.removed) badge('-' + s.removed + ' 删除', 'removed');
-    if (s.text) badge('~' + s.text + ' 文本', 'text');
-    if (s.post) badge('▤' + s.post + ' 帖子', 'post');
-    if (s.moved) badge('↕' + s.moved + ' 移动', 'moved');
-    if (s.reordered) badge('↔' + s.reordered + ' 排序', 'reordered');
-    if (s.refs) badge('↗' + s.refs + ' 引用', 'refs');
-    if (s.tags) badge('#' + s.tags + ' 标签', 'tags');
+    if (s.added) badge(T('+{n} 新增', { n: s.added }), 'add');
+    if (s.removed) badge(T('-{n} 删除', { n: s.removed }), 'removed');
+    if (s.text) badge(T('~{n} 文本', { n: s.text }), 'text');
+    if (s.post) badge(T('▤{n} 帖子', { n: s.post }), 'post');
+    if (s.moved) badge(T('↕{n} 移动', { n: s.moved }), 'moved');
+    if (s.reordered) badge(T('↔{n} 排序', { n: s.reordered }), 'reordered');
+    if (s.refs) badge(T('↗{n} 引用', { n: s.refs }), 'refs');
+    if (s.tags) badge(T('#{n} 标签', { n: s.tags }), 'tags');
   }
   function diffKindLabel(kind) {
-    var m = { added: '+ 新增', removed: '- 删除', text: '~ 文本', post: '▤ 帖子', moved: '↕ 移动', reordered: '↔ 排序', refs: '↗ 引用', tags: '# 标签' };
+    var m = { added: T('+ 新增'), removed: T('- 删除'), text: T('~ 文本'), post: T('▤ 帖子'), moved: T('↕ 移动'), reordered: T('↔ 排序'), refs: T('↗ 引用'), tags: T('# 标签') };
     return m[kind] || kind;
   }
   function diffNodePath(doc, nodeId) {
@@ -2218,14 +2229,14 @@
     if (!state.diff) return;
     var entries = state.diff.result.entries;
     if (!entries.length) {
-      list.appendChild(diffEl('div', 'diff-empty', '没有变更'));
+      list.appendChild(diffEl('div', 'diff-empty', T('没有变更')));
       return;
     }
     for (var i = 0; i < entries.length; i++) {
       (function (entry) {
         var row = diffEl('div', 'diff-item' + (state.diffSelectedNode === entry.nodeId ? ' active' : ''));
         var top = diffEl('div', 'd-top');
-        top.appendChild(diffEl('span', 'd-text', entry.text || '（空节点）'));
+        top.appendChild(diffEl('span', 'd-text', entry.text || T('（空节点）')));
         row.appendChild(top);
         row.appendChild(diffEl('div', 'd-meta', diffNodePath(diffEntrySideDoc(entry), entry.nodeId)));
         var badges = diffEl('div', 'diff-badges');
@@ -2248,16 +2259,16 @@
     if (!box) return;
     box.innerHTML = '';
     if (!entry || !state.diff) {
-      box.appendChild(diffEl('div', 'diff-empty', '选择左侧变更查看详情；帖子变更会显示行级 diff。'));
+      box.appendChild(diffEl('div', 'diff-empty', T('选择左侧变更查看详情；帖子变更会显示行级 diff。')));
       return;
     }
     var sideDoc = diffEntrySideDoc(entry);
-    box.appendChild(diffEl('h3', '', entry.text || '（空节点）'));
+    box.appendChild(diffEl('h3', '', entry.text || T('（空节点）')));
     box.appendChild(diffEl('div', 'path', diffNodePath(sideDoc, entry.nodeId)));
     var actions = diffEl('div', 'diff-actions');
     if (sideDoc && sideDoc.nodes && sideDoc.nodes[entry.nodeId]) {
-      var locateBtn = diffEl('button', 'primary', '定位到画布');
-      locateBtn.title = entry.side === 'base' ? '定位到基准版本的该节点' : '定位到目标版本的该节点';
+      var locateBtn = diffEl('button', 'primary', T('定位到画布'));
+      locateBtn.title = entry.side === 'base' ? T('定位到基准版本的该节点') : T('定位到目标版本的该节点');
       locateBtn.addEventListener('click', function () { locateDiff(entry); });
       actions.appendChild(locateBtn);
     }
@@ -2267,27 +2278,27 @@
       return box;
     }
     if (entry.kinds.indexOf('text') >= 0) {
-      section('文本变化（旧 → 新）');
+      section(T('文本变化（旧 → 新）'));
       box.appendChild(diffEl('pre', 'diff-pre diff-text del', entry.baseText == null ? '' : entry.baseText));
       box.appendChild(diffEl('pre', 'diff-pre diff-text add', entry.targetText == null ? '' : entry.targetText));
     } else if (entry.kinds.indexOf('added') >= 0) {
-      section('新增节点文本');
+      section(T('新增节点文本'));
       box.appendChild(diffEl('pre', 'diff-pre diff-text add', entry.targetText == null ? '' : entry.targetText));
     } else if (entry.kinds.indexOf('removed') >= 0) {
-      section('删除节点文本');
+      section(T('删除节点文本'));
       box.appendChild(diffEl('pre', 'diff-pre diff-text del', entry.baseText == null ? '' : entry.baseText));
     }
     if (entry.kinds.indexOf('moved') >= 0) {
-      section('移动（父节点变化）');
-      box.appendChild(diffEl('div', 'diff-text del', '旧：' + (diffNodePath(state.diff.baseDoc, entry.baseParentId) || '（根）')));
-      box.appendChild(diffEl('div', 'diff-text add', '新：' + (diffNodePath(state.diff.targetDoc, entry.targetParentId) || '（根）')));
+      section(T('移动（父节点变化）'));
+      box.appendChild(diffEl('div', 'diff-text del', T('旧：{path}', { path: (diffNodePath(state.diff.baseDoc, entry.baseParentId) || T('（根）')) })));
+      box.appendChild(diffEl('div', 'diff-text add', T('新：{path}', { path: (diffNodePath(state.diff.targetDoc, entry.targetParentId) || T('（根）')) })));
     }
     if (entry.kinds.indexOf('reordered') >= 0) {
-      section('排序');
-      box.appendChild(diffEl('div', 'diff-text', '同一父节点下的 children 顺序发生变化（已用 LCS 标出被移动的节点）。'));
+      section(T('排序'));
+      box.appendChild(diffEl('div', 'diff-text', T('同一父节点下的 children 顺序发生变化（已用 LCS 标出被移动的节点）。')));
     }
     if (entry.kinds.indexOf('refs') >= 0) {
-      section('引用变化');
+      section(T('引用变化'));
       for (var ra = 0; ra < entry.refsAdded.length; ra++) {
         var ta = state.diff.targetDoc.nodes[entry.refsAdded[ra]];
         box.appendChild(diffEl('div', 'diff-text add', '+ ' + (ta ? ta.text : entry.refsAdded[ra])));
@@ -2298,7 +2309,7 @@
       }
     }
     if (entry.kinds.indexOf('tags') >= 0) {
-      section('标签变化');
+      section(T('标签变化'));
       for (var tga = 0; tga < (entry.tagsAdded || []).length; tga++) {
         box.appendChild(diffEl('div', 'diff-text add', '+ #' + entry.tagsAdded[tga]));
       }
@@ -2307,7 +2318,7 @@
       }
     }
     if (entry.postDiff) {
-      section('帖子 diff · +' + entry.postDiff.addedLines + ' / -' + entry.postDiff.removedLines);
+      section(T('帖子 diff · +{added} / -{removed}', { added: entry.postDiff.addedLines, removed: entry.postDiff.removedLines }));
       renderPostDiffSection(box, entry.postDiff);
     }
   }
@@ -2322,7 +2333,7 @@
       row.appendChild(diffEl('span', 'txt', op.text === '' ? ' ' : op.text));
       wrap.appendChild(row);
     }
-    if (!pd.ops.length) wrap.appendChild(diffEl('div', 'diff-empty', '（空帖子）'));
+    if (!pd.ops.length) wrap.appendChild(diffEl('div', 'diff-empty', T('（空帖子）')));
     host.appendChild(wrap);
   }
   function locateDiff(entry) {
@@ -2548,25 +2559,25 @@
     recompute(); centerOnRoot(0.9);
     var t = 0;
     function step(delay, caption, fn) { t += delay; setTimeout(function () { demoSetCaption(caption); if (fn) fn(); }, t); }
-    step(500, 'MyMind 思维导图 · 演示', null);
-    step(900, '选中「中心主题」', function () {
+    step(500, T('MyMind 思维导图 · 演示'), null);
+    step(900, T('选中「中心主题」'), function () {
       state.selectedIid = 'root'; state.selectedNodeId = state.doc.rootId;
       centerOnRoot(0.9); updateHUD(); recordVisit(state.doc.rootId, 'root');
     });
-    step(900, 'Tab 添加子节点「新想法」', function () {
-      var id = MM.addChild(state.doc, state.doc.rootId, '新想法'); recompute(); demoSelectNode(id); recordVisit(id, state.selectedIid);
+    step(900, T('Tab 添加子节点「新想法」'), function () {
+      var id = MM.addChild(state.doc, state.doc.rootId, T('新想法')); recompute(); demoSelectNode(id); recordVisit(id, state.selectedIid);
     });
-    step(900, 'Enter 添加同级「再一个」', function () {
-      var id = MM.addSibling(state.doc, state.selectedNodeId, '再一个'); recompute(); demoSelectNode(id); recordVisit(id, state.selectedIid);
+    step(900, T('Enter 添加同级「再一个」'), function () {
+      var id = MM.addSibling(state.doc, state.selectedNodeId, T('再一个')); recompute(); demoSelectNode(id); recordVisit(id, state.selectedIid);
     });
-    step(900, 'F2 重命名 → 灵感 A', function () {
-      MM.setText(state.doc, state.selectedNodeId, '灵感 A'); recompute(); demoSelectNode(state.selectedNodeId);
+    step(900, T('F2 重命名 → 灵感 A'), function () {
+      MM.setText(state.doc, state.selectedNodeId, T('灵感 A')); recompute(); demoSelectNode(state.selectedNodeId);
     });
-    step(1000, '切换「平衡图」布局', function () {
+    step(1000, T('切换「平衡图」布局'), function () {
       state.mode = 'balanced';
       recompute(); fitView();
     });
-    step(1100, '加入引用节点（虚线 ↗）', function () {
+    step(1100, T('加入引用节点（虚线 ↗）'), function () {
       var kids = state.instTree.instances['root'].children;
       if (kids.length >= 3) {
         var tn = state.instTree.instances[kids[1]].nodeId;
@@ -2574,14 +2585,14 @@
         if (MM.addReference(state.doc, pn, tn)) { recompute(); fitView(); }
       }
     });
-    step(1200, '双击节点：只看该分支', function () {
+    step(1200, T('双击节点：只看该分支'), function () {
       var kids = state.instTree.instances['root'].children;
       if (kids.length) setFocus(kids[0]);
     });
-    step(1200, '访问历史：点条目快速回退', function () {
+    step(1200, T('访问历史：点条目快速回退'), function () {
       if (state.visitHistory.length > 1) gotoVisit(state.visitHistory[state.visitHistory.length - 1]);
     });
-    step(1200, '退出分支聚焦，返回完整视图', function () { setFocus(null); });
+    step(1200, T('退出分支聚焦，返回完整视图'), function () { setFocus(null); });
     step(1200, '', function () { demoSetCaption(''); });
   }
 
@@ -2604,11 +2615,11 @@
     var h = 0;
     for (var i = 0; i < state.clientId.length; i++) h = (h * 31 + state.clientId.charCodeAt(i)) >>> 0;
     state.clientColor = colors[h % colors.length];
-    state.clientName = '访客-' + (state.clientId.length > 8 ? state.clientId.slice(-4) : state.clientId);
+    state.clientName = T('访客-{id}', { id: (state.clientId.length > 8 ? state.clientId.slice(-4) : state.clientId) });
   }
   function updateDocChrome() {
     var b = document.getElementById('fileBtn');
-    if (b) b.title = state.docTitle ? ('文件 · ' + state.docTitle) : '文件';
+    if (b) b.title = state.docTitle ? T('文件 · {title}', { title: state.docTitle }) : T('文件');
     var hb = document.getElementById('historyBtn');
     if (hb) hb.disabled = !state.doc;
     var u = document.getElementById('userName');
@@ -2639,7 +2650,7 @@
     if (link && isHttpUrl(link)) {
       if (text) n.appendChild(document.createTextNode(' '));
       var a = document.createElement('a');
-      a.href = link; a.textContent = '打开确认链接'; a.target = '_self';
+      a.href = link; a.textContent = T('打开确认链接'); a.target = '_self';
       a.rel = 'noopener';
       n.appendChild(a);
     }
@@ -2663,12 +2674,12 @@
         state.lastAuthEmail = email;
         var inp = document.getElementById('authEmail'); if (inp) inp.value = email;
       }
-      showAuthNotice('邮箱已验证，请使用刚才的邮箱和密码登录。', null);
+      showAuthNotice(T('邮箱已验证，请使用刚才的邮箱和密码登录。'), null);
       setAuthMode('login');
     } else if (p.get('verify') === 'invalid') {
       showAuth(true);
       var err = document.getElementById('authError');
-      if (err) err.textContent = '确认链接无效或已过期，请重新发送确认邮件。';
+      if (err) err.textContent = T('确认链接无效或已过期，请重新发送确认邮件。');
     }
   }
   function setAuthMode(mode) {
@@ -2679,7 +2690,7 @@
     var cwrap = document.getElementById('authPasswordConfirmWrap');
     if (cwrap) cwrap.hidden = state.authMode !== 'register';
     var btn = document.getElementById('authSubmit');
-    if (btn) btn.textContent = state.authMode === 'register' ? '注册' : '登录';
+    if (btn) btn.textContent = state.authMode === 'register' ? T('注册') : T('登录');
     var resend = document.getElementById('authResend');
     if (resend && state.authMode !== 'login') resend.hidden = true;
     var err = document.getElementById('authError'); if (err) err.textContent = '';
@@ -2694,10 +2705,10 @@
     apiJson('/api/auth/resend-verification', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
     }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || '发送失败');
-      showAuthNotice(res.j.devVerificationUrl ? '开发模式确认链接：' : '如果账号存在且未验证，新的确认邮件已发送。', res.j.devVerificationUrl || null);
+      if (!res.ok) throw new Error((res.j && res.j.error) || T('发送失败'));
+      showAuthNotice(res.j.devVerificationUrl ? T('开发模式确认链接：') : T('如果账号存在且未验证，新的确认邮件已发送。'), res.j.devVerificationUrl || null);
     }).catch(function (e) {
-      if (err) err.textContent = '发送失败：' + (e && e.message ? e.message : '未知错误');
+      if (err) err.textContent = T('发送失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
     }).then(function () { if (resend) resend.disabled = false; });
   }
   function submitAuth(e) {
@@ -2716,7 +2727,7 @@
     if (errEl) errEl.textContent = '';
     if (notice) notice.innerHTML = '';
     if (state.authMode === 'register' && password !== passwordConfirm) {
-      if (errEl) errEl.textContent = '两次输入的密码不一致';
+      if (errEl) errEl.textContent = T('两次输入的密码不一致');
       state.authBusy = false; if (btn) btn.disabled = false;
       return;
     }
@@ -2728,23 +2739,23 @@
     }).then(function (res) {
       if (!res.ok) {
         if (res.j && res.j.code === 'email_not_verified') {
-          if (errEl) errEl.textContent = '邮箱还未验证，请点击邮件中的确认链接。';
+          if (errEl) errEl.textContent = T('邮箱还未验证，请点击邮件中的确认链接。');
           if (resend) resend.hidden = false;
           return;
         }
         throw new Error((res.j && res.j.error) || 'request failed');
       }
       if (res.j && res.j.verification_required) {
-        if (res.j.devVerificationUrl) showAuthNotice('开发模式：点击打开确认链接。', res.j.devVerificationUrl);
-        else showAuthNotice('确认邮件已发送，请点击邮件中的链接后再登录。', null);
+        if (res.j.devVerificationUrl) showAuthNotice(T('开发模式：点击打开确认链接。'), res.j.devVerificationUrl);
+        else showAuthNotice(T('确认邮件已发送，请点击邮件中的链接后再登录。'), null);
         if (resend) resend.hidden = false;
         return;
       }
       // Registration signs in immediately when email verification is off.
-      if (state.authMode === 'register' && btn) btn.textContent = '注册成功，正在进入…';
+      if (state.authMode === 'register' && btn) btn.textContent = T('注册成功，正在进入…');
       location.reload();
     }).catch(function (err) {
-      if (errEl) errEl.textContent = err && err.message ? err.message : '请求失败';
+      if (errEl) errEl.textContent = err && err.message ? err.message : T('请求失败');
     }).then(function () {
       state.authBusy = false; if (btn) btn.disabled = false;
     });
@@ -2817,16 +2828,16 @@
       var url = new URL(location.href); url.searchParams.delete('doc'); history.replaceState(null, '', url.toString());
     } catch (e) {}
     updateDocChrome(); setReadOnlyUI(); renderPreviewBanner(); renderPresence(); renderVisit();
-    var hud = document.getElementById('hud'); if (hud) hud.textContent = '准备中…';
+    var hud = document.getElementById('hud'); if (hud) hud.textContent = T('准备中…');
   }
   function deleteDocument(doc) {
     if (!doc || doc.role !== 'owner' || !doc.id) return;
     if (state.deletingDoc === doc.id) return;
-    var name = doc.title || '未命名';
-    if (!window.confirm('确定删除「' + name + '」？此操作不可恢复，会同时删除版本、成员和附件。')) return;
+    var name = doc.title || T('未命名');
+    if (!window.confirm(T('确定删除「{name}」？此操作不可恢复，会同时删除版本、成员和附件。', { name: name }))) return;
     state.deletingDoc = doc.id;
     apiJson('/api/documents/' + encodeURIComponent(doc.id), { method: 'DELETE' }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || '删除失败');
+      if (!res.ok) throw new Error((res.j && res.j.error) || T('删除失败'));
       state.deletingDoc = null;
       state.documents = (res.j && res.j.documents) || state.documents.filter(function (d) { return d.id !== doc.id; });
       if (state.docId === doc.id) {
@@ -2841,7 +2852,7 @@
     }).catch(function (e) {
       state.deletingDoc = null;
       if (state.docsOpen) renderDocsList();
-      window.alert('删除失败：' + (e && e.message ? e.message : '未知错误'));
+      window.alert(T('删除失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) }));
     });
   }
   function handleDocDeleted(docId) {
@@ -2930,8 +2941,8 @@
     var status = document.getElementById('feedbackStatus');
     var btn = document.getElementById('feedbackSubmit');
     if (text) text.value = '';
-    if (status) { status.textContent = '快捷键：⌘Enter 提交'; status.className = 'feedback-status'; }
-    if (btn) { btn.disabled = false; btn.textContent = '提交反馈'; }
+    if (status) { status.textContent = T('快捷键：⌘Enter 提交'); status.className = 'feedback-status'; }
+    if (btn) { btn.disabled = false; btn.textContent = T('提交反馈'); }
     if (text) setTimeout(function () { text.focus(); }, 0);
   }
   function closeFeedbackModal() { hideModal('feedbackModal'); }
@@ -2942,12 +2953,12 @@
     var btn = document.getElementById('feedbackSubmit');
     var message = text ? text.value.trim() : '';
     if (message.length < 2) {
-      if (status) { status.textContent = '请先描述遇到的问题'; status.className = 'feedback-status error'; }
+      if (status) { status.textContent = T('请先描述遇到的问题'); status.className = 'feedback-status error'; }
       if (text) text.focus();
       return;
     }
     if (btn && btn.disabled) return;
-    if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+    if (btn) { btn.disabled = true; btn.textContent = T('提交中…'); }
     if (status) { status.textContent = ''; status.className = 'feedback-status'; }
     apiJson('/api/feedback', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2958,13 +2969,13 @@
         page: location.href
       })
     }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || '提交失败');
-      if (status) status.textContent = '反馈已提交，谢谢！';
-      if (btn) btn.textContent = '已提交';
+      if (!res.ok) throw new Error((res.j && res.j.error) || T('提交失败'));
+      if (status) status.textContent = T('反馈已提交，谢谢！');
+      if (btn) btn.textContent = T('已提交');
       setTimeout(closeFeedbackModal, 900);
     }).catch(function (e) {
-      if (status) { status.textContent = '提交失败：' + (e && e.message ? e.message : '未知错误'); status.className = 'feedback-status error'; }
-      if (btn) { btn.disabled = false; btn.textContent = '提交反馈'; }
+      if (status) { status.textContent = T('提交失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) }); status.className = 'feedback-status error'; }
+      if (btn) { btn.disabled = false; btn.textContent = T('提交反馈'); }
     });
   }
   function openShareModal() {
@@ -2976,7 +2987,7 @@
     var st = document.getElementById('shareTitle');
     if (st) st.textContent = state.docTitle || '';
     var status = document.getElementById('inviteStatus');
-    if (status) status.textContent = '正在加载成员…';
+    if (status) status.textContent = T('正在加载成员…');
     loadMembers();
   }
   function loadDocuments() {
@@ -2993,17 +3004,17 @@
     if (!box) return;
     box.innerHTML = '';
     if (!state.documents.length) {
-      box.appendChild(diffEl('div', 'docs-empty', '还没有文档，请使用「文件 → 新建」创建。'));
+      box.appendChild(diffEl('div', 'docs-empty', T('还没有文档，请使用「文件 → 新建」创建。')));
     }
     for (var i = 0; i < state.documents.length; i++) {
       (function (d) {
         var row = diffEl('div', 'doc-row' + (state.docId === d.id ? ' current' : ''));
-        row.appendChild(diffEl('span', 'd-title', d.title || '未命名'));
-        row.appendChild(diffEl('span', 'd-meta', (d.role === 'owner' ? '拥有者' : '成员') + ' · ' + fmtVersionTime(d.updatedAt)));
+        row.appendChild(diffEl('span', 'd-title', d.title || T('未命名')));
+        row.appendChild(diffEl('span', 'd-meta', (d.role === 'owner' ? T('拥有者') : T('成员')) + ' · ' + fmtVersionTime(d.updatedAt)));
         if (d.role === 'owner') {
-          var del = diffEl('button', 'd-del', '删除');
+          var del = diffEl('button', 'd-del', T('删除'));
           del.type = 'button';
-          del.title = '删除文档';
+          del.title = T('删除文档');
           del.addEventListener('click', function (e) { e.stopPropagation(); deleteDocument(d); });
           row.appendChild(del);
         }
@@ -3036,19 +3047,19 @@
       var row = diffEl('div', 'member-row');
       row.appendChild(diffEl('span', 'm-name', m.username || m.email));
       row.appendChild(diffEl('span', 'm-email', m.email || ''));
-      row.appendChild(diffEl('span', 'm-role', m.role === 'owner' ? '拥有者' : '可编辑'));
+      row.appendChild(diffEl('span', 'm-role', m.role === 'owner' ? T('拥有者') : T('可编辑')));
       box.appendChild(row);
     }
     for (var j = 0; j < state.invites.length; j++) {
       var inv = state.invites[j];
       var r2 = diffEl('div', 'member-row pending');
       r2.appendChild(diffEl('span', 'm-name', inv.email));
-      r2.appendChild(diffEl('span', 'm-role', '待注册/登录后加入'));
+      r2.appendChild(diffEl('span', 'm-role', T('待注册/登录后加入')));
       box.appendChild(r2);
     }
-    if (!state.members.length && !state.invites.length) box.appendChild(diffEl('div', 'docs-empty', '暂无成员信息'));
+    if (!state.members.length && !state.invites.length) box.appendChild(diffEl('div', 'docs-empty', T('暂无成员信息')));
     if (inviteBox) inviteBox.hidden = state.role !== 'owner';
-    if (status) status.textContent = state.role === 'owner' ? '邀请需对方先注册或登录后自动加入。' : '只有文档拥有者可以邀请成员。';
+    if (status) status.textContent = state.role === 'owner' ? T('邀请需对方先注册或登录后自动加入。') : T('只有文档拥有者可以邀请成员。');
   }
   function inviteMember() {
     if (!state.docId || state.role !== 'owner') return;
@@ -3056,16 +3067,16 @@
     var status = document.getElementById('inviteStatus');
     var email = input ? input.value.trim() : '';
     if (!email) return;
-    if (status) status.textContent = '邀请中…';
+    if (status) status.textContent = T('邀请中…');
     apiJson(docApi() + '/invites', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
     }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || '邀请失败');
+      if (!res.ok) throw new Error((res.j && res.j.error) || T('邀请失败'));
       if (input) input.value = '';
-      if (status) status.textContent = res.j.status === 'added' ? '已加入文档' : '已记录邀请，对方注册/登录后自动加入';
+      if (status) status.textContent = res.j.status === 'added' ? T('已加入文档') : T('已记录邀请，对方注册/登录后自动加入');
       return loadMembers();
     }).catch(function (e) {
-      if (status) status.textContent = '邀请失败：' + (e && e.message ? e.message : '未知错误');
+      if (status) status.textContent = T('邀请失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
     });
   }
   function createDocFromUI() {
@@ -3074,12 +3085,12 @@
     var button = document.getElementById('newDocCreate');
     var status = document.getElementById('newDocStatus');
     if (button && button.disabled) return;
-    if (button) { button.disabled = true; button.textContent = '创建中…'; }
+    if (button) { button.disabled = true; button.textContent = T('创建中…'); }
     if (status) { status.textContent = ''; status.className = 'newdoc-status'; }
     apiJson('/api/documents', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title || '新文档' })
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title || T('新文档') })
     }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || '创建失败');
+      if (!res.ok) throw new Error((res.j && res.j.error) || T('创建失败'));
       if (input) input.value = '';
       closeNewDocModal();
       return loadDocuments().then(function () {
@@ -3088,11 +3099,11 @@
       });
     }).catch(function (e) {
       if (status) {
-        status.textContent = '创建失败：' + (e && e.message ? e.message : '未知错误');
+        status.textContent = T('创建失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
         status.className = 'newdoc-status error';
       }
     }).then(function () {
-      if (button) { button.disabled = false; button.textContent = '创建文档'; }
+      if (button) { button.disabled = false; button.textContent = T('创建文档'); }
     });
   }
   function updateAIPanelButtons() {
@@ -3110,7 +3121,7 @@
     if (p) p.hidden = false;
     updateAIPanelButtons();
     var status = document.getElementById('aiPanelStatus');
-    if (status && !status.textContent) status.textContent = '快捷键：⌘Enter 修改当前文档';
+    if (status && !status.textContent) status.textContent = T('快捷键：⌘Enter 修改当前文档');
     var input = document.getElementById('aiPanelInput');
     if (input) setTimeout(function () { input.focus(); }, 0);
   }
@@ -3132,24 +3143,24 @@
     var reportBtn = document.getElementById('aiPanelReport');
     var applyBtn = document.getElementById('aiPanelApply');
     var instruction = input ? input.value.trim() : '';
-    if (output) output.textContent = '正在生成 Markdown 报告…';
+    if (output) output.textContent = T('正在生成 Markdown 报告…');
     if (copy) copy.disabled = true;
     if (reportBtn) reportBtn.disabled = true;
     if (applyBtn) applyBtn.disabled = true;
-    aiPanelSetStatus('AI 正在整理报告…');
+    aiPanelSetStatus(T('AI 正在整理报告…'));
     apiJson('/api/ai/report', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: state.docTitle || '', content: state.doc, instruction: instruction })
     }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || '生成报告失败');
+      if (!res.ok) throw new Error((res.j && res.j.error) || T('生成报告失败'));
       var report = res.j && res.j.report ? String(res.j.report) : '';
-      if (!report) throw new Error('报告为空');
+      if (!report) throw new Error(T('报告为空'));
       if (output) output.textContent = report;
       if (copy) copy.disabled = false;
-      aiPanelSetStatus(res.j.source === 'ai' ? 'AI 已生成 Markdown 报告' : '已生成本地 Markdown 报告');
+      aiPanelSetStatus(res.j.source === 'ai' ? T('AI 已生成 Markdown 报告') : T('已生成本地 Markdown 报告'));
     }).catch(function (e) {
-      if (output) output.textContent = '生成报告失败：' + (e && e.message ? e.message : '未知错误');
-      aiPanelSetStatus('生成报告失败', true);
+      if (output) output.textContent = T('生成报告失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
+      aiPanelSetStatus(T('生成报告失败'), true);
     }).then(function () { updateAIPanelButtons(); });
   }
   // Apply an AI-returned document and register it on the undo stack. Shared by
@@ -3169,9 +3180,9 @@
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content: state.doc, instruction: instruction, title: state.docTitle || '' })
     }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || 'AI 修改失败');
+      if (!res.ok) throw new Error((res.j && res.j.error) || T('AI 修改失败'));
       var next = normalizeDoc(res.j && res.j.content);
-      if (!next) throw new Error('AI 返回的思维图无效');
+      if (!next) throw new Error(T('AI 返回的思维图无效'));
       applyAIEditResult(next, before);
       return next;
     });
@@ -3181,7 +3192,7 @@
     var input = document.getElementById('aiPanelInput');
     var instruction = input ? input.value.trim() : '';
     if (instruction.length < 2) {
-      aiPanelSetStatus('请先输入修改要求', true);
+      aiPanelSetStatus(T('请先输入修改要求'), true);
       if (input) input.focus();
       return;
     }
@@ -3189,14 +3200,14 @@
     var applyBtn = document.getElementById('aiPanelApply');
     if (applyBtn && applyBtn.disabled) return;
     if (reportBtn) reportBtn.disabled = true;
-    if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = '修改中…'; }
-    aiPanelSetStatus('AI 正在修改当前思维图…');
+    if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = T('修改中…'); }
+    aiPanelSetStatus(T('AI 正在修改当前思维图…'));
     requestAIEdit(instruction).then(function () {
-      aiPanelSetStatus('修改已应用，可用撤销恢复');
+      aiPanelSetStatus(T('修改已应用，可用撤销恢复'));
     }).catch(function (e) {
-      aiPanelSetStatus('修改失败：' + (e && e.message ? e.message : '未知错误'), true);
+      aiPanelSetStatus(T('修改失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) }), true);
     }).then(function () {
-      if (applyBtn) applyBtn.textContent = '修改当前文档';
+      if (applyBtn) applyBtn.textContent = T('修改当前文档');
       updateAIPanelButtons();
     });
   }
@@ -3207,19 +3218,19 @@
     var source = document.getElementById('aiSummarySource');
     var copy = document.getElementById('aiSummaryCopy');
     if (m) m.hidden = false;
-    if (text) text.textContent = '正在总结…';
+    if (text) text.textContent = T('正在总结…');
     if (source) source.textContent = '';
     if (copy) copy.disabled = true;
     apiJson('/api/ai/summary', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: state.docTitle || '', content: state.doc })
     }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || '总结失败');
-      if (text) text.textContent = res.j.summary || '没有生成总结';
-      if (source) source.textContent = res.j.source === 'ai' ? 'AI 生成' : '本地整理';
+      if (!res.ok) throw new Error((res.j && res.j.error) || T('总结失败'));
+      if (text) text.textContent = res.j.summary || T('没有生成总结');
+      if (source) source.textContent = res.j.source === 'ai' ? T('AI 生成') : T('本地整理');
       if (copy) copy.disabled = false;
     }).catch(function (e) {
-      if (text) text.textContent = '总结失败：' + (e && e.message ? e.message : '未知错误');
+      if (text) text.textContent = T('总结失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
       if (source) source.textContent = '';
     });
   }
@@ -3233,8 +3244,8 @@
     var status = document.getElementById('aiMindmapStatus');
     var btn = document.getElementById('aiMindmapGenerate');
     if (text) text.value = '';
-    if (status) { status.textContent = '快捷键：⌘Enter 应用'; status.className = 'ai-status'; }
-    if (btn) { btn.disabled = false; btn.textContent = '应用修改'; }
+    if (status) { status.textContent = T('快捷键：⌘Enter 应用'); status.className = 'ai-status'; }
+    if (btn) { btn.disabled = false; btn.textContent = T('应用修改'); }
     if (text) setTimeout(function () { text.focus(); }, 0);
   }
   function closeAIMindmap() { hideModal('aiMindmapModal'); }
@@ -3245,19 +3256,19 @@
     var btn = document.getElementById('aiMindmapGenerate');
     var instruction = textEl ? textEl.value.trim() : '';
     if (instruction.length < 2) {
-      if (status) { status.textContent = '请先输入修改要求'; status.className = 'ai-status error'; }
+      if (status) { status.textContent = T('请先输入修改要求'); status.className = 'ai-status error'; }
       if (textEl) textEl.focus();
       return;
     }
     if (btn && btn.disabled) return;
-    if (btn) { btn.disabled = true; btn.textContent = '修改中…'; }
-    if (status) { status.textContent = 'AI 正在修改当前思维图…'; status.className = 'ai-status'; }
+    if (btn) { btn.disabled = true; btn.textContent = T('修改中…'); }
+    if (status) { status.textContent = T('AI 正在修改当前思维图…'); status.className = 'ai-status'; }
     requestAIEdit(instruction).then(function () {
-      if (status) status.textContent = '修改已应用';
+      if (status) status.textContent = T('修改已应用');
       closeAIMindmap();
     }).catch(function (e) {
-      if (status) { status.textContent = '修改失败：' + (e && e.message ? e.message : '未知错误'); status.className = 'ai-status error'; }
-      if (btn) { btn.disabled = false; btn.textContent = '应用修改'; }
+      if (status) { status.textContent = T('修改失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) }); status.className = 'ai-status error'; }
+      if (btn) { btn.disabled = false; btn.textContent = T('应用修改'); }
     });
   }
   function crdtKey() { return 'mymind.yjs.' + (state.docId || 'shared'); }
@@ -3589,7 +3600,7 @@
     var users = state.remoteUsers || [];
     if (!users.length) {
       var e = document.createElement('div'); e.className = 'presence-empty';
-      e.textContent = state.wsStatus === 'online' ? '暂无其他在线' : (state.wsStatus === 'connecting' ? '连接中…' : '未连接');
+      e.textContent = state.wsStatus === 'online' ? T('暂无其他在线') : (state.wsStatus === 'connecting' ? T('连接中…') : T('未连接'));
       box.appendChild(e); return;
     }
     for (var i = 0; i < users.length; i++) {
@@ -3597,7 +3608,7 @@
         var row = document.createElement('div'); row.className = 'presence-user';
         var dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = u.color || '#2563eb';
         var name = document.createElement('span'); name.className = 'name';
-        name.textContent = (u.name || '访客') + (u.clientId === state.clientId ? '（我）' : '');
+        name.textContent = (u.name || T('访客')) + (u.clientId === state.clientId ? T('（我）') : '');
         row.appendChild(dot); row.appendChild(name);
         if (u.selection && u.selection.text) {
           var sel = document.createElement('span'); sel.className = 'sel'; sel.textContent = '· ' + u.selection.text;

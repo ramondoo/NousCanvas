@@ -7,6 +7,12 @@
 var MM = (function () {
   'use strict';
 
+  // Sample/default node labels follow the UI language when i18n.js is loaded
+  // (browser), and stay Chinese in the pure-logic test harness.
+  function tr(text) {
+    return (typeof window !== 'undefined' && window.T) ? window.T(text) : text;
+  }
+
   // ----------------------------- Measurement -----------------------------
   var CHAR_W = 8, LINE_H = 20, PAD_X = 14, PAD_Y = 8, MIN_W = 44, MAX_TEXT_W = 260;
   var TAG_LINE_H = 15, TAG_CHAR_W = 6;
@@ -413,7 +419,7 @@ var MM = (function () {
     var depthLevels = opts.depth || 6;
     var seed = opts.seed || 20240611;
     function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
-    var nodes = {}, root = makeNode('n0', null, '中心主题');
+    var nodes = {}, root = makeNode('n0', null, tr('中心主题'));
     nodes[root.id] = root;
     var frontier = [root], idSeq = 1, level = 1;
     while (idSeq < target && level <= depthLevels) {
@@ -425,7 +431,7 @@ var MM = (function () {
         for (var c = 0; c < nChild && idSeq < target; c++) {
           var id = 'n' + (idSeq++);
           var extra = Math.floor(rnd() * 12);
-          var label = '主题' + id + (extra ? ' ' + new Array(extra + 1).join('·') : '');
+          var label = tr('主题') + id + (extra ? ' ' + new Array(extra + 1).join('·') : '');
           var node = makeNode(id, p.id, label);
           nodes[id] = node; p.children.push(id); next.push(node);
         }
@@ -554,13 +560,13 @@ var MM = (function () {
   }
   function addChild(doc, parentNodeId, text) {
     var p = doc.nodes[parentNodeId]; if (!p) return null;
-    var id = genId(), n = makeNode(id, parentNodeId, text == null ? '新节点' : text);
+    var id = genId(), n = makeNode(id, parentNodeId, text == null ? tr('新节点') : text);
     doc.nodes[id] = n; p.children.push(id); return id;
   }
   function addSibling(doc, nodeId, text) {
     var node = doc.nodes[nodeId]; if (!node || !node.parentId) return null;
     var p = doc.nodes[node.parentId], idx = p.children.indexOf(nodeId);
-    var id = genId(), n = makeNode(id, node.parentId, text == null ? '新节点' : text);
+    var id = genId(), n = makeNode(id, node.parentId, text == null ? tr('新节点') : text);
     doc.nodes[id] = n; p.children.splice(idx + 1, 0, id); return id;
   }
   function setText(doc, nodeId, text) { var n = doc.nodes[nodeId]; if (!n) return false; n.text = String(text); return true; }

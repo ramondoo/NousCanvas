@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>MyMind</title>
+<title>Nous Canvas</title>
 <style>
   :root { --bg:#f8fafc; --panel:#ffffff; --line:#e2e8f0; --ink:#0f172a; --muted:#64748b; --accent:#2563eb; --ok:#16a34a; }
   * { box-sizing: border-box; }
@@ -409,72 +409,72 @@
 <body>
 <div id="app">
 <header id="topbar">
-    <button id="fileBtn" title="文件：新建、我的文档、分享当前文档">文件</button>
-    <button id="editBtn" title="编辑菜单：⌘F 搜索 / Tab 新增子节点 / Shift+Tab 新增引用子节点 / Enter 新增同级节点 / F2 重命名 / Delete 删除">编辑</button>
-    <button id="aiBtn" title="AI：生成报告 / 修改当前文档">AI</button>
-    <button id="historyBtn" title="历史：保存版本 / 查看版本历史">历史</button>
-    <button id="displayBtn" title="显示：布局、层级、适配视图">显示</button>
-    <button id="helpBtn" title="帮助：演示 / 样例、反馈问题">帮助</button>
+    <button id="fileBtn" data-i18n="文件" data-i18n-title="文件：新建、我的文档、分享当前文档" title="文件：新建、我的文档、分享当前文档">文件</button>
+    <button id="editBtn" data-i18n="编辑" data-i18n-title="编辑菜单：⌘F 搜索 / Tab 新增子节点 / Shift+Tab 新增引用子节点 / Enter 新增同级节点 / F2 重命名 / Delete 删除" title="编辑菜单：⌘F 搜索 / Tab 新增子节点 / Shift+Tab 新增引用子节点 / Enter 新增同级节点 / F2 重命名 / Delete 删除">编辑</button>
+    <button id="aiBtn" data-i18n-title="AI：生成报告 / 修改当前文档" title="AI：生成报告 / 修改当前文档">AI</button>
+    <button id="historyBtn" data-i18n="历史" data-i18n-title="历史：保存版本 / 查看版本历史" title="历史：保存版本 / 查看版本历史">历史</button>
+    <button id="displayBtn" data-i18n="显示" data-i18n-title="显示：布局、层级、适配视图" title="显示：布局、层级、适配视图">显示</button>
+    <button id="helpBtn" data-i18n="帮助" data-i18n-title="帮助：演示 / 样例、反馈问题" title="帮助：演示 / 样例、反馈问题">帮助</button>
     <div id="userBox">
       <span id="userName" class="uname"></span>
-      <button id="logoutBtn" title="退出登录">退出</button>
+      <button id="logoutBtn" data-i18n="退出" data-i18n-title="退出登录" title="退出登录">退出</button>
     </div>
   </header>
   <div id="navbar">
     <div id="crumb"></div>
     <div id="tagFilterBar" class="tag-filter-bar" hidden></div>
   </div>
-  <div id="hudbar" title="系统状态（调试信息）">
-    <div id="hud">准备中…</div>
+  <div id="hudbar" data-i18n-title="系统状态（调试信息）" title="系统状态（调试信息）">
+    <div id="hud" data-i18n="准备中…">准备中…</div>
   </div>
   <canvas id="c"></canvas>
 </div>
   <div id="ctxmenu" class="ctxmenu" hidden></div>
   <div id="aiPanel" class="ai-side" hidden>
     <div class="ai-side-head">
-      <span class="ai-side-title">AI 助手</span>
-      <button id="aiPanelClose" title="关闭">×</button>
+      <span class="ai-side-title" data-i18n="AI 助手">AI 助手</span>
+      <button id="aiPanelClose" data-i18n-title="关闭" title="关闭">×</button>
     </div>
     <div class="ai-side-body">
-      <div class="ai-side-hint">输入总结重点或修改要求。报告会完整提取节点、帖子、引用、标签等图中信息；生成报告不会改动文档，修改会直接应用到当前思维图，可用撤销恢复。</div>
-      <textarea id="aiPanelInput" class="ai-side-input" maxlength="12000" placeholder="例如：总结当前文档并生成报告；或把功能节点整理成三组并补充帖子…"></textarea>
+      <div class="ai-side-hint" data-i18n="输入总结重点或修改要求。报告会完整提取节点、帖子、引用、标签等图中信息；生成报告不会改动文档，修改会直接应用到当前思维图，可用撤销恢复。">输入总结重点或修改要求。报告会完整提取节点、帖子、引用、标签等图中信息；生成报告不会改动文档，修改会直接应用到当前思维图，可用撤销恢复。</div>
+      <textarea id="aiPanelInput" class="ai-side-input" maxlength="12000" data-i18n-placeholder="例如：总结当前文档并生成报告；或把功能节点整理成三组并补充帖子…" placeholder="例如：总结当前文档并生成报告；或把功能节点整理成三组并补充帖子…"></textarea>
       <div class="ai-side-actions">
-        <button id="aiPanelReport">生成报告</button>
-        <button id="aiPanelApply" class="primary">修改当前文档</button>
+        <button id="aiPanelReport" data-i18n="生成报告">生成报告</button>
+        <button id="aiPanelApply" class="primary" data-i18n="修改当前文档">修改当前文档</button>
       </div>
-      <div id="aiPanelStatus" class="ai-side-status">快捷键：⌘Enter 修改当前文档</div>
+      <div id="aiPanelStatus" class="ai-side-status" data-i18n="快捷键：⌘Enter 修改当前文档">快捷键：⌘Enter 修改当前文档</div>
       <div class="ai-side-output-head">
-        <span>Markdown 报告</span>
-        <button id="aiPanelCopy" disabled>复制</button>
+        <span data-i18n="Markdown 报告">Markdown 报告</span>
+        <button id="aiPanelCopy" data-i18n="复制" disabled>复制</button>
       </div>
-      <pre id="aiPanelOutput" class="ai-side-output">生成的 Markdown 报告会显示在这里。</pre>
+      <pre id="aiPanelOutput" class="ai-side-output" data-i18n="生成的 Markdown 报告会显示在这里。">生成的 Markdown 报告会显示在这里。</pre>
     </div>
   </div>
   <div id="versionsPanel" class="versions" hidden>
     <div class="versions-head">
-      <span class="versions-title">版本历史</span>
-      <button id="versionsClose" title="关闭">×</button>
+      <span class="versions-title" data-i18n="版本历史">版本历史</span>
+      <button id="versionsClose" data-i18n-title="关闭" title="关闭">×</button>
     </div>
     <div class="versions-compose">
-      <input id="versionMessage" class="modal-input" maxlength="200" placeholder="这次改了什么？" />
-      <button id="versionCommit">保存版本</button>
+      <input id="versionMessage" class="modal-input" maxlength="200" data-i18n-placeholder="这次改了什么？" placeholder="这次改了什么？" />
+      <button id="versionCommit" data-i18n="保存版本">保存版本</button>
     </div>
-    <div id="versionsHint" class="versions-hint">只读历史 · 不支持恢复/导出</div>
+    <div id="versionsHint" class="versions-hint" data-i18n="只读历史 · 不支持恢复/导出">只读历史 · 不支持恢复/导出</div>
     <div id="versionsList" class="versions-list"></div>
   </div>
   <div id="previewBanner" hidden>
-    <span id="previewText">只读预览</span>
-    <button id="previewExit">返回当前</button>
+    <span id="previewText" data-i18n="只读预览">只读预览</span>
+    <button id="previewExit" data-i18n="返回当前">返回当前</button>
   </div>
   <div id="diffPage" class="diff-page" hidden>
     <div class="diff-card">
       <div class="diff-head">
-        <div class="diff-title">版本对比</div>
+        <div class="diff-title" data-i18n="版本对比">版本对比</div>
         <div class="diff-controls">
-          <select id="diffBase" title="基准"></select>
+          <select id="diffBase" data-i18n-title="基准" title="基准"></select>
           <span class="diff-arrow">→</span>
-          <select id="diffTarget" title="目标"></select>
-          <button id="diffClose">关闭</button>
+          <select id="diffTarget" data-i18n-title="目标" title="目标"></select>
+          <button id="diffClose" data-i18n="关闭">关闭</button>
         </div>
       </div>
       <div id="diffSummary" class="diff-summary"></div>
@@ -486,151 +486,151 @@
   </div>
   <div id="refModal" class="modal" hidden>
     <div class="modal-panel">
-      <div id="refTitle" class="modal-title">添加引用节点</div>
-      <input id="refSearch" class="modal-input" placeholder="输入关键词搜索节点…" />
+      <div id="refTitle" class="modal-title" data-i18n="添加引用节点">添加引用节点</div>
+      <input id="refSearch" class="modal-input" data-i18n-placeholder="输入关键词搜索节点…" placeholder="输入关键词搜索节点…" />
       <div id="refResults" class="modal-results"></div>
       <div class="modal-actions">
-        <button id="refCancel">取消</button>
-        <button id="refConfirm" disabled>确认加为引用</button>
+        <button id="refCancel" data-i18n="取消">取消</button>
+        <button id="refConfirm" data-i18n="确认加为引用" disabled>确认加为引用</button>
       </div>
     </div>
   </div>
   <div id="searchModal" class="modal" hidden>
     <div class="modal-panel">
-      <div class="modal-title">搜索定位</div>
-      <label class="search-field-label" for="searchNameInput">名称</label>
-      <input id="searchNameInput" class="modal-input" placeholder="输入节点名称关键词，可空格分隔多个" />
-      <label class="search-field-label" for="searchTagInput">标签</label>
+      <div class="modal-title" data-i18n="搜索定位">搜索定位</div>
+      <label class="search-field-label" for="searchNameInput" data-i18n="名称">名称</label>
+      <input id="searchNameInput" class="modal-input" data-i18n-placeholder="输入节点名称关键词，可空格分隔多个" placeholder="输入节点名称关键词，可空格分隔多个" />
+      <label class="search-field-label" for="searchTagInput" data-i18n="标签">标签</label>
       <div class="search-tag-field">
         <div id="searchTagBox" class="search-tag-box">
           <div id="searchTagChips" class="search-tag-chips"></div>
-          <input id="searchTagInput" placeholder="输入文字筛选已有标签…" autocomplete="off" />
+          <input id="searchTagInput" data-i18n-placeholder="输入文字筛选已有标签…" placeholder="输入文字筛选已有标签…" autocomplete="off" />
         </div>
         <div id="searchTagSuggest" class="search-tag-suggest" hidden></div>
       </div>
-      <div class="search-hint">名称与标签可同时使用；多个「包含」标签需同时满足，「不包含」标签不能出现。</div>
+      <div class="search-hint" data-i18n="名称与标签可同时使用；多个「包含」标签需同时满足，「不包含」标签不能出现。">名称与标签可同时使用；多个「包含」标签需同时满足，「不包含」标签不能出现。</div>
       <div id="searchFilters" class="search-filters" hidden></div>
       <div id="searchResults" class="modal-results"></div>
       <div class="modal-actions">
-        <button id="searchClear">清空筛选</button>
-        <button id="searchClose">关闭</button>
+        <button id="searchClear" data-i18n="清空筛选">清空筛选</button>
+        <button id="searchClose" data-i18n="关闭">关闭</button>
       </div>
     </div>
   </div>
   <div id="tagModal" class="modal" hidden>
     <div class="modal-panel tag-panel">
-      <div id="tagTitle" class="modal-title">标签</div>
+      <div id="tagTitle" class="modal-title" data-i18n="标签">标签</div>
       <div class="tag-section">
-        <div class="tag-section-title">已添加标签</div>
+        <div class="tag-section-title" data-i18n="已添加标签">已添加标签</div>
         <div id="tagApplied" class="tag-applied"></div>
       </div>
       <div class="tag-divider"></div>
       <div class="tag-section">
-        <div class="tag-section-title">添加标签</div>
-        <input id="tagInput" class="modal-input" placeholder="搜索已有标签，或输入新标签名称" maxlength="120" />
+        <div class="tag-section-title" data-i18n="添加标签">添加标签</div>
+        <input id="tagInput" class="modal-input" data-i18n-placeholder="搜索已有标签，或输入新标签名称" placeholder="搜索已有标签，或输入新标签名称" maxlength="120" />
         <div id="tagResults" class="tag-results"></div>
       </div>
       <div id="tagHint" class="modal-hint"></div>
       <div class="modal-actions">
-        <button id="tagClose">完成</button>
+        <button id="tagClose" data-i18n="完成">完成</button>
       </div>
     </div>
   </div>
   <div id="tagFilterModal" class="modal" hidden>
     <div class="modal-panel">
-      <div class="modal-title">按标签过滤画布</div>
-      <label class="search-field-label" for="tagFilterInput">标签</label>
+      <div class="modal-title" data-i18n="按标签过滤画布">按标签过滤画布</div>
+      <label class="search-field-label" for="tagFilterInput" data-i18n="标签">标签</label>
       <div class="search-tag-field">
         <div id="tagFilterBox" class="search-tag-box">
           <div id="tagFilterChips" class="search-tag-chips"></div>
-          <input id="tagFilterInput" placeholder="输入文字筛选已有标签…" autocomplete="off" />
+          <input id="tagFilterInput" data-i18n-placeholder="输入文字筛选已有标签…" placeholder="输入文字筛选已有标签…" autocomplete="off" />
         </div>
         <div id="tagFilterSuggest" class="search-tag-suggest" hidden></div>
       </div>
-      <div class="search-hint">包含的标签需同时满足；不包含的标签不能出现。被过滤掉的节点及其整棵子树会从画布隐藏。</div>
+      <div class="search-hint" data-i18n="包含的标签需同时满足；不包含的标签不能出现。被过滤掉的节点及其整棵子树会从画布隐藏。">包含的标签需同时满足；不包含的标签不能出现。被过滤掉的节点及其整棵子树会从画布隐藏。</div>
       <div class="modal-actions">
-        <button id="tagFilterClear">清除过滤</button>
-        <button id="tagFilterDone">完成</button>
+        <button id="tagFilterClear" data-i18n="清除过滤">清除过滤</button>
+        <button id="tagFilterDone" data-i18n="完成">完成</button>
       </div>
     </div>
   </div>
   <div id="visitPanel" class="visit">
     <div class="visit-head">
-      <span class="visit-title">访问历史</span>
-      <button id="visitBack" title="返回上一个访问的节点">←</button>
-      <button id="visitClear" title="清空访问历史">清空</button>
+      <span class="visit-title" data-i18n="访问历史">访问历史</span>
+      <button id="visitBack" data-i18n-title="返回上一个访问的节点" title="返回上一个访问的节点">←</button>
+      <button id="visitClear" data-i18n="清空" data-i18n-title="清空访问历史" title="清空访问历史">清空</button>
     </div>
     <div id="visitList" class="visit-list"></div>
   </div>
   <div id="presencePanel" class="presence">
-    <div class="presence-title">在线</div>
+    <div class="presence-title" data-i18n="在线">在线</div>
     <div id="presenceList"></div>
   </div>
   <div id="remoteBanner" hidden>
-    <span>有他人更新了文档</span>
-    <button id="remoteBannerReload">刷新</button>
+    <span data-i18n="有他人更新了文档">有他人更新了文档</span>
+    <button id="remoteBannerReload" data-i18n="刷新">刷新</button>
   </div>
   <div id="postPage" class="post-page" hidden>
     <div class="post-card">
       <div class="post-head">
-        <div id="postTitle" class="post-title">帖子</div>
+        <div id="postTitle" class="post-title" data-i18n="帖子">帖子</div>
         <div class="post-actions">
           <span id="postStatus" class="post-status"></span>
-          <button id="postClose">完成</button>
+          <button id="postClose" data-i18n="完成">完成</button>
         </div>
       </div>
       <div id="postEditor" class="post-editor"></div>
-      <textarea id="postFallback" class="post-fallback" hidden placeholder="用 Markdown 写点什么…"></textarea>
+      <textarea id="postFallback" class="post-fallback" hidden data-i18n-placeholder="用 Markdown 写点什么…" placeholder="用 Markdown 写点什么…"></textarea>
     </div>
   </div>
   <div id="demoCaption" hidden></div>
   <div id="authPage" class="auth-page" hidden>
     <div class="auth-card">
-      <h1>MyMind</h1>
-      <div class="auth-sub">用邮箱创建账号，一个账号可以拥有多个思维导图。</div>
+      <h1>Nous Canvas</h1>
+      <div class="auth-sub" data-i18n="用邮箱创建账号，一个账号可以拥有多个思维导图。">用邮箱创建账号，一个账号可以拥有多个思维导图。</div>
       <div class="auth-tabs">
-        <button data-auth="login" class="active">登录</button>
-        <button data-auth="register">注册</button>
+        <button data-auth="login" class="active" data-i18n="登录">登录</button>
+        <button data-auth="register" data-i18n="注册">注册</button>
       </div>
       <form id="authForm">
-        <label class="auth-field">邮箱
+        <label class="auth-field"><span data-i18n="邮箱">邮箱</span>
           <input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com" required />
         </label>
-        <label class="auth-field" id="authUsernameWrap" hidden>用户名
-          <input id="authUsername" type="text" autocomplete="username" placeholder="显示名称" maxlength="32" />
+        <label class="auth-field" id="authUsernameWrap" hidden><span data-i18n="用户名">用户名</span>
+          <input id="authUsername" type="text" autocomplete="username" data-i18n-placeholder="显示名称" placeholder="显示名称" maxlength="32" />
         </label>
-        <label class="auth-field">密码
-          <input id="authPassword" type="password" autocomplete="current-password" placeholder="至少 8 位" minlength="8" required />
+        <label class="auth-field"><span data-i18n="密码">密码</span>
+          <input id="authPassword" type="password" autocomplete="current-password" data-i18n-placeholder="至少 8 位" placeholder="至少 8 位" minlength="8" required />
         </label>
-        <label class="auth-field" id="authPasswordConfirmWrap" hidden>确认密码
-          <input id="authPasswordConfirm" type="password" autocomplete="new-password" placeholder="再输入一次密码" minlength="8" />
+        <label class="auth-field" id="authPasswordConfirmWrap" hidden><span data-i18n="确认密码">确认密码</span>
+          <input id="authPasswordConfirm" type="password" autocomplete="new-password" data-i18n-placeholder="再输入一次密码" placeholder="再输入一次密码" minlength="8" />
         </label>
         <div id="authError" class="auth-error"></div>
         <div id="authNotice" class="auth-notice"></div>
-        <button id="authResend" class="auth-resend" type="button" hidden>重新发送确认邮件</button>
-        <button id="authSubmit" class="auth-submit" type="submit">登录</button>
+        <button id="authResend" class="auth-resend" type="button" hidden data-i18n="重新发送确认邮件">重新发送确认邮件</button>
+        <button id="authSubmit" class="auth-submit" type="submit" data-i18n="登录">登录</button>
       </form>
-      <p class="auth-note">注册后即可开始使用；若服务端开启邮箱验证（MYMIND_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。</p>
+      <p class="auth-note" data-i18n="注册后即可开始使用；若服务端开启邮箱验证（MYMIND_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。">注册后即可开始使用；若服务端开启邮箱验证（MYMIND_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。</p>
     </div>
   </div>
   <div id="docsModal" class="modal" hidden>
     <div class="modal-panel docs-panel">
       <div class="docs-head">
-        <div class="modal-title">我的文档</div>
-        <button id="docsClose" title="关闭">×</button>
+        <div class="modal-title" data-i18n="我的文档">我的文档</div>
+        <button id="docsClose" data-i18n-title="关闭" title="关闭">×</button>
       </div>
       <div id="docsList" class="docs-list"></div>
-      <div class="docs-hint">点击文档打开；新建文档请使用「文件 → 新建」。</div>
+      <div class="docs-hint" data-i18n="点击文档打开；新建文档请使用「文件 → 新建」。">点击文档打开；新建文档请使用「文件 → 新建」。</div>
     </div>
   </div>
   <div id="newDocModal" class="modal" hidden>
     <div class="modal-panel newdoc-panel">
-      <div class="modal-title">新建文档</div>
-      <label class="newdoc-label" for="newDocTitle">文档标题</label>
-      <input id="newDocTitle" class="modal-input" placeholder="例如：产品规划" maxlength="120" />
+      <div class="modal-title" data-i18n="新建文档">新建文档</div>
+      <label class="newdoc-label" for="newDocTitle" data-i18n="文档标题">文档标题</label>
+      <input id="newDocTitle" class="modal-input" data-i18n-placeholder="例如：产品规划" placeholder="例如：产品规划" maxlength="120" />
       <div class="modal-actions">
-        <button id="newDocCancel">取消</button>
-        <button id="newDocCreate" class="primary">创建文档</button>
+        <button id="newDocCancel" data-i18n="取消">取消</button>
+        <button id="newDocCreate" class="primary" data-i18n="创建文档">创建文档</button>
       </div>
       <div id="newDocStatus" class="newdoc-status"></div>
     </div>
@@ -638,15 +638,15 @@
   <div id="shareModal" class="modal" hidden>
     <div class="modal-panel docs-panel">
       <div class="docs-head">
-        <div class="modal-title">分享当前文档</div>
-        <button id="shareClose" title="关闭">×</button>
+        <div class="modal-title" data-i18n="分享当前文档">分享当前文档</div>
+        <button id="shareClose" data-i18n-title="关闭" title="关闭">×</button>
       </div>
       <div class="docs-share">
-        <div class="docs-share-title">当前文档：<span id="shareTitle"></span></div>
+        <div class="docs-share-title"><span data-i18n="当前文档：">当前文档：</span><span id="shareTitle"></span></div>
         <div id="membersList" class="members-list"></div>
         <div id="inviteBox">
-          <input id="inviteEmail" class="modal-input" type="email" placeholder="邀请成员的邮箱" />
-          <button id="inviteBtn">邀请</button>
+          <input id="inviteEmail" class="modal-input" type="email" data-i18n-placeholder="邀请成员的邮箱" placeholder="邀请成员的邮箱" />
+          <button id="inviteBtn" data-i18n="邀请">邀请</button>
         </div>
         <div id="inviteStatus"></div>
       </div>
@@ -654,49 +654,50 @@
   </div>
   <div id="feedbackModal" class="modal" hidden>
     <div class="modal-panel feedback-panel">
-      <div class="modal-title">反馈问题</div>
-      <div class="feedback-hint">描述遇到的问题或建议；提交时会附带当前账号和正在查看的文档信息。</div>
-      <textarea id="feedbackText" class="feedback-textarea" maxlength="4000" placeholder="例如：点击某个节点后出现异常…"></textarea>
+      <div class="modal-title" data-i18n="反馈问题">反馈问题</div>
+      <div class="feedback-hint" data-i18n="描述遇到的问题或建议；提交时会附带当前账号和正在查看的文档信息。">描述遇到的问题或建议；提交时会附带当前账号和正在查看的文档信息。</div>
+      <textarea id="feedbackText" class="feedback-textarea" maxlength="4000" data-i18n-placeholder="例如：点击某个节点后出现异常…" placeholder="例如：点击某个节点后出现异常…"></textarea>
       <div class="modal-actions">
-        <button id="feedbackCancel">取消</button>
-        <button id="feedbackSubmit" class="primary">提交反馈</button>
+        <button id="feedbackCancel" data-i18n="取消">取消</button>
+        <button id="feedbackSubmit" class="primary" data-i18n="提交反馈">提交反馈</button>
       </div>
-      <div id="feedbackStatus" class="feedback-status">快捷键：⌘Enter 提交</div>
+      <div id="feedbackStatus" class="feedback-status" data-i18n="快捷键：⌘Enter 提交">快捷键：⌘Enter 提交</div>
     </div>
   </div>
   <div id="aiSummaryModal" class="modal" hidden>
     <div class="modal-panel ai-panel">
       <div class="docs-head">
-        <div class="modal-title">AI 总结</div>
-        <button id="aiSummaryClose" title="关闭">×</button>
+        <div class="modal-title" data-i18n="AI 总结">AI 总结</div>
+        <button id="aiSummaryClose" data-i18n-title="关闭" title="关闭">×</button>
       </div>
       <div id="aiSummarySource" class="ai-source"></div>
-      <div id="aiSummaryText" class="ai-summary-text">正在总结…</div>
+      <div id="aiSummaryText" class="ai-summary-text" data-i18n="正在总结…">正在总结…</div>
       <div class="modal-actions">
-        <button id="aiSummaryCopy" disabled>复制总结</button>
-        <button id="aiSummaryCloseBtn">关闭</button>
+        <button id="aiSummaryCopy" data-i18n="复制总结" disabled>复制总结</button>
+        <button id="aiSummaryCloseBtn" data-i18n="关闭">关闭</button>
       </div>
     </div>
   </div>
   <div id="aiMindmapModal" class="modal" hidden>
     <div class="modal-panel ai-panel">
       <div class="docs-head">
-        <div class="modal-title">文字生成思维图</div>
-        <button id="aiMindmapClose" title="关闭">×</button>
+        <div class="modal-title" data-i18n="文字生成思维图">文字生成思维图</div>
+        <button id="aiMindmapClose" data-i18n-title="关闭" title="关闭">×</button>
       </div>
-      <div class="feedback-hint">输入文字，AI 会在当前思维导图上自动完成新增、删除、引用和帖子内容更新。修改可直接撤销。</div>
-      <textarea id="aiMindmapText" class="ai-textarea" maxlength="12000" placeholder="例如：把功能节点整理成三组，并给用户节点补充一段帖子…"></textarea>
+      <div class="feedback-hint" data-i18n="输入文字，AI 会在当前思维导图上自动完成新增、删除、引用和帖子内容更新。修改可直接撤销。">输入文字，AI 会在当前思维导图上自动完成新增、删除、引用和帖子内容更新。修改可直接撤销。</div>
+      <textarea id="aiMindmapText" class="ai-textarea" maxlength="12000" data-i18n-placeholder="例如：把功能节点整理成三组，并给用户节点补充一段帖子…" placeholder="例如：把功能节点整理成三组，并给用户节点补充一段帖子…"></textarea>
       <div class="modal-actions">
-        <button id="aiMindmapCancel">取消</button>
-        <button id="aiMindmapGenerate" class="primary">应用修改</button>
+        <button id="aiMindmapCancel" data-i18n="取消">取消</button>
+        <button id="aiMindmapGenerate" class="primary" data-i18n="应用修改">应用修改</button>
       </div>
-      <div id="aiMindmapStatus" class="ai-status">快捷键：⌘Enter 应用</div>
+      <div id="aiMindmapStatus" class="ai-status" data-i18n="快捷键：⌘Enter 应用">快捷键：⌘Enter 应用</div>
     </div>
   </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./core.js?v=p5v19"></script>
-<script src="./vendor/crdt.js?v=p5v19"></script>
-<script src="./app.js?v=p5v19"></script>
+<script src="./i18n.js?v=p5v20"></script>
+<script src="./core.js?v=p5v20"></script>
+<script src="./vendor/crdt.js?v=p5v20"></script>
+<script src="./app.js?v=p5v20"></script>
 </body>
 </html>

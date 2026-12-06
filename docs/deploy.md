@@ -1,4 +1,4 @@
-# 部署 MyMind
+# 部署 Nous Canvas
 
 ## 1. 准备服务端配置
 
@@ -98,7 +98,7 @@ AI_API_KEY=...
 
 ```bash
 # 对外提供服务必须走 HTTPS：Secure Cookie + 公开地址 + 真实客户端 IP
-MYMIND_PUBLIC_URL=https://mind.example.com
+MYMIND_PUBLIC_URL=https://nouscanvas.com
 MYMIND_COOKIE_SECURE=1
 # 反向代理终止 TLS 时打开，登录限流才能按真实客户端 IP 计数
 MYMIND_TRUST_PROXY=1
@@ -117,7 +117,7 @@ MYMIND_SMTP_PORT=587
 MYMIND_SMTP_SECURE=0
 MYMIND_SMTP_USER=...
 MYMIND_SMTP_PASS=...
-MYMIND_SMTP_FROM=MyMind <no-reply@example.com>
+MYMIND_SMTP_FROM=Nous Canvas <no-reply@nouscanvas.com>
 ```
 
 > `MYMIND_COOKIE_SECURE=0` 只适用于本机 `http://127.0.0.1` 调试；配在公网部署上会让会话
@@ -180,14 +180,14 @@ macOS / Docker Desktop 的绑定挂载会自动映射权限，通常无需额外
 生产环境需要 HTTPS，否则登录 Cookie 不应以明文传输。设置：
 
 ```bash
-MYMIND_PUBLIC_URL=https://mind.example.com
+MYMIND_PUBLIC_URL=https://nouscanvas.com
 MYMIND_COOKIE_SECURE=1
 ```
 
 Caddy 示例：
 
 ```caddyfile
-mind.example.com {
+nouscanvas.com {
     reverse_proxy 127.0.0.1:8787
 }
 ```
