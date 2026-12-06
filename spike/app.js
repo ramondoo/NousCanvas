@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v13';
+  var APP_VERSION = 'p5v14';
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
@@ -2615,6 +2615,9 @@
     if (u) u.textContent = state.user ? state.user.username : '';
     var st = document.getElementById('shareTitle');
     if (st) st.textContent = state.docTitle || '';
+    // Browser tab title: "MyMind · <文档名>" (or just "MyMind" with no document).
+    var name = String(state.docTitle || '').trim();
+    document.title = name ? ('MyMind · ' + name) : 'MyMind';
   }
   function showAuth(show) {
     var p = document.getElementById('authPage');
