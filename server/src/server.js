@@ -36,6 +36,10 @@ try {
     process.exit(1);
   }
 }
+// hostname / IPv4 / bracketed IPv6, each with an optional port. Shared by the
+// config validator and the request-time host checks below.
+const HOST_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::\d{1,5})?$|^\[[0-9a-f:.]+\](?::\d{1,5})?$|^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?$/;
+
 // Validate before touching the filesystem or opening SQLite. A missing required
 // value must fail loudly; a missing optional value must only fall back to its
 // default, so an empty or partial config never blocks startup by itself.
@@ -235,10 +239,60 @@ function createSession(userId) {
     .run(hashToken(token), userId, now + 30 * 86400 * 1000, now);
   return token;
 }
+// ---- public URL / host trust ----
+// Verification emails and redirects must never embed a host that the caller
+// controls: with an unset MYMIND_PUBLIC_URL, `Host` / `X-Forwarded-Host` would
+// otherwise let anyone point the link at their own server and steal the token.
+const publicUrl = (() => {
+  const raw = String(process.env.MYMIND_PUBLIC_URL || '').trim();
+  return raw ? raw.replace(/\/+$/, '') : '';
+})();
+const allowedHosts = (() => {
+  const set = new Set();
+  const add = (value) => {
+    const host = String(value || '').trim().toLowerCase();
+    if (host) set.add(host);
+  };
+  try { if (publicUrl) add(new URL(publicUrl).host); } catch {}
+  for (const item of String(process.env.MYMIND_ALLOWED_HOSTS || '').split(',')) add(item);
+  return set;
+})();
+// hostname / IPv4 / bracketed IPv6, each with an optional port.
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+function hostNameOf(host) {
+  const value = String(host || '');
+  if (value.startsWith('[')) return value.slice(0, value.indexOf(']') + 1);
+  return value.split(':')[0];
+}
+function hostIsLocal(host) {
+  const name = hostNameOf(host).toLowerCase();
+  if (LOOPBACK_HOSTS.has(name)) return true;
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(name);
+}
+function requestHost(req) {
+  const raw = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+  return HOST_PATTERN.test(raw) ? raw : '';
+}
+function hostIsTrusted(host) {
+  if (!host) return false;
+  // An explicit allowlist always wins; without one only loopback is trusted, so
+  // a source checkout keeps working while any other host must be opted in via
+  // MYMIND_ALLOWED_HOSTS (or MYMIND_PUBLIC_URL).
+  if (allowedHosts.size) return allowedHosts.has(host);
+  return hostIsLocal(host);
+}
+function untrustedHostError() {
+  const err = new Error('public URL is not configured for this host');
+  err.code = 'UNTRUSTED_HOST';
+  return err;
+}
 function publicBase(req) {
-  const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
-  const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost:8787';
-  return String(process.env.MYMIND_PUBLIC_URL || (proto + '://' + host)).replace(/\/+$/, '');
+  if (publicUrl) return publicUrl;
+  const host = requestHost(req);
+  if (!hostIsTrusted(host)) throw untrustedHostError();
+  const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+    .split(',')[0].trim().toLowerCase();
+  return (protoHeader === 'https' ? 'https' : 'http') + '://' + host;
 }
 function mailConfigured() {
   return !!(process.env.MYMIND_SMTP_HOST && (process.env.MYMIND_SMTP_FROM || process.env.MYMIND_SMTP_USER));
@@ -307,6 +361,70 @@ function requireUser(req, reply) {
   const user = currentUser(req);
   if (!user) { reply.code(401).send({ error: 'authentication required' }); return null; }
   return user;
+}
+
+// ---- resource limits ----
+// Every value below is enforced per request; they exist to stop an authenticated
+// account from turning the server into a memory/disk amplifier.
+const MAX_DOC_NODES = 10000;
+const MAX_DOC_JSON_BYTES = 8 * 1024 * 1024;
+const MAX_DOCUMENTS_PER_USER = 200;
+const MAX_VERSIONS_PER_DOC = 500;
+const MAX_WS_PAYLOAD = 1024 * 1024;
+const MAX_YJS_UPDATE_B64 = 1400000;
+
+function isReservedKey(key) {
+  const k = String(key);
+  return k === '__proto__' || k === 'constructor' || k === 'prototype';
+}
+
+// ---- lightweight in-process rate limiting ----
+// The server is a single process (one SQLite writer, one in-memory Y.Doc map),
+// so a fixed-window counter in a Map is enough; it is not shared across
+// instances. Buckets are swept lazily to keep the map bounded.
+const rateBuckets = new Map();
+let rateSweepAt = Date.now() + 60000;
+function rateLimited(bucket, max, windowMs) {
+  const now = Date.now();
+  if (now >= rateSweepAt) {
+    for (const [key, entry] of rateBuckets) if (entry.reset <= now) rateBuckets.delete(key);
+    rateSweepAt = now + 60000;
+  }
+  let entry = rateBuckets.get(bucket);
+  if (!entry || entry.reset <= now) {
+    entry = { count: 0, reset: now + windowMs };
+    rateBuckets.set(bucket, entry);
+  }
+  entry.count++;
+  if (entry.count > max) {
+    return { limited: true, retryAfter: Math.max(1, Math.ceil((entry.reset - now) / 1000)) };
+  }
+  return { limited: false, retryAfter: 0 };
+}
+function tooMany(reply, retryAfter) {
+  reply.header('Retry-After', String(retryAfter || 60));
+  return reply.code(429).send({ error: 'too many requests, please retry later' });
+}
+function clientIp(req) {
+  // req.ip honours Fastify's trustProxy option, so enable MYMIND_TRUST_PROXY=1
+  // when the server sits behind a reverse proxy.
+  return String((req && req.ip) || 'unknown');
+}
+// Applies every login guard at once: per account and per source address.
+function loginRateLimited(req, reply, email) {
+  const account = rateLimited('login:acct:' + String(email || '').slice(0, 200), 10, 5 * 60 * 1000);
+  const byIp = rateLimited('login:ip:' + clientIp(req), 60, 5 * 60 * 1000);
+  if (!account.limited && !byIp.limited) return false;
+  tooMany(reply, Math.max(account.retryAfter, byIp.retryAfter));
+  return true;
+}
+// AI calls cost money and hit a shared upstream quota, so every account gets a
+// fixed budget instead of an unlimited proxy to the configured provider.
+function aiRateLimited(reply, user) {
+  const limit = rateLimited('ai:' + user.id, 30, 5 * 60 * 1000);
+  if (!limit.limited) return false;
+  tooMany(reply, limit.retryAfter);
+  return true;
 }
 function docAccessFor(userId, docId) {
   if (!userId || !docId) return null;
@@ -485,11 +603,37 @@ function validateConfig() {
   if (smtpPort && !isPortNumber(smtpPort)) {
     errors.push('MYMIND_SMTP_PORT="' + smtpPort + '" must be an integer between 1 and 65535');
   }
-  for (const name of ['AI_DISABLED', 'MYMIND_AI_DISABLED', 'MYMIND_COOKIE_SECURE']) {
+  for (const name of ['AI_DISABLED', 'MYMIND_AI_DISABLED', 'MYMIND_COOKIE_SECURE', 'MYMIND_TRUST_PROXY']) {
     const value = String(process.env[name] || '').trim();
     if (value && value !== '0' && value !== '1') {
       errors.push(name + '="' + value + '" must be 0 or 1');
     }
+  }
+
+  // MYMIND_PUBLIC_URL is what verification mails and redirects are built from.
+  // It must be absolute, and in production it (or MYMIND_ALLOWED_HOSTS) has to
+  // be set explicitly once email verification is on: otherwise the link host
+  // would come from the caller's Host header.
+  const publicUrlRaw = String(process.env.MYMIND_PUBLIC_URL || '').trim();
+  if (publicUrlRaw) {
+    let parsed = null;
+    try { parsed = new URL(publicUrlRaw); } catch {}
+    if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+      errors.push('MYMIND_PUBLIC_URL="' + publicUrlRaw + '" must be an absolute http:// or https:// URL');
+    }
+  }
+  const allowedHostsRaw = String(process.env.MYMIND_ALLOWED_HOSTS || '').trim();
+  if (allowedHostsRaw) {
+    for (const entry of allowedHostsRaw.split(',')) {
+      const host = entry.trim().toLowerCase();
+      if (host && !HOST_PATTERN.test(host)) {
+        errors.push('MYMIND_ALLOWED_HOSTS entry "' + entry.trim() + '" is not a valid host[:port]');
+      }
+    }
+  }
+  if (emailVerificationEnabled() && process.env.NODE_ENV === 'production' && !publicUrlRaw && !allowedHostsRaw) {
+    errors.push('MYMIND_PUBLIC_URL (or MYMIND_ALLOWED_HOSTS) is required while email verification is on ' +
+      'in production, so verification links cannot be pointed at an attacker-controlled host');
   }
 
   if (!errors.length) return;
@@ -624,8 +768,22 @@ async function askAI(system, user, maxTokens) {
 }
 
 function validDocContent(content) {
-  return !!(content && typeof content === 'object' && typeof content.rootId === 'string' &&
-    content.nodes && typeof content.nodes === 'object' && content.nodes[content.rootId]);
+  if (!content || typeof content !== 'object' || typeof content.rootId !== 'string') return false;
+  if (content.rootId.length > 200 || isReservedKey(content.rootId)) return false;
+  const nodes = content.nodes;
+  if (!nodes || typeof nodes !== 'object') return false;
+  const ids = Object.keys(nodes);
+  if (!ids.length || ids.length > MAX_DOC_NODES) return false;
+  if (!Object.prototype.hasOwnProperty.call(nodes, content.rootId)) return false;
+  for (const id of ids) {
+    // __proto__ / constructor / prototype as node ids would shadow object
+    // internals when the map is rebuilt (server projection or browser state).
+    if (id.length > 200 || isReservedKey(id)) return false;
+    const node = nodes[id];
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return false;
+  }
+  const root = nodes[content.rootId];
+  return !!root && typeof root === 'object';
 }
 
 function cleanMindmapText(value) {
@@ -809,6 +967,9 @@ function normalizeAIDoc(raw) {
     const n = src[key];
     if (!n || typeof n !== 'object') continue;
     const id = String(n.id || key);
+    // Never let an AI answer (which is ultimately prompt-influenced) define a
+    // node id or metadata key that shadows object internals.
+    if (isReservedKey(id) || id.length > 200) continue;
     nodes[id] = {
       id,
       parentId: n.parentId == null ? null : String(n.parentId),
@@ -820,7 +981,7 @@ function normalizeAIDoc(raw) {
     };
     // Keep tags and future node metadata when an AI edit returns them.
     for (const extraKey of Object.keys(n)) {
-      if (!baseKeys.has(extraKey)) nodes[id][extraKey] = n[extraKey];
+      if (!baseKeys.has(extraKey) && !isReservedKey(extraKey)) nodes[id][extraKey] = n[extraKey];
     }
   }
   const rootId = String(d.rootId);
@@ -1018,7 +1179,41 @@ function rowMeta(row) {
   return { id: row.id, seq: row.seq, parentId: row.parent_id, hash: row.hash, message: row.message, authorId: row.author_id, authorName: row.author_name, createdAt: row.created_at, revision: row.revision, stats };
 }
 
-const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024 });
+const trustProxy = process.env.MYMIND_TRUST_PROXY === '1';
+const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024, trustProxy });
+
+// ---- security headers ----
+// The SPA only loads same-origin scripts (no inline <script>, no inline event
+// handlers) and Milkdown/KaTeX inject inline styles, hence the style exception.
+// `ws:`/`wss:` stay in connect-src because the collaboration socket may be
+// reached through a different origin than the HTTP API.
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self' ws: wss:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'"
+].join('; ');
+
+app.addHook('onSend', async (req, reply, payload) => {
+  const headers = reply.getHeaders();
+  // Routes that need a stricter policy (uploads) set their own header first.
+  if (!headers['content-security-policy']) reply.header('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+  if (!headers['x-content-type-options']) reply.header('X-Content-Type-Options', 'nosniff');
+  if (!headers['x-frame-options']) reply.header('X-Frame-Options', 'DENY');
+  if (!headers['referrer-policy']) reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (!headers['permissions-policy']) reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (!headers['strict-transport-security']) {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || '').split(',')[0].trim().toLowerCase();
+    if (proto === 'https') reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  return payload;
+});
 
 // ---- per-document presence ----
 const rooms = new Map(); // docId -> Map(key -> {clientId,userId,name,color,selection,sockets})
@@ -1055,10 +1250,37 @@ function applyClientYUpdate(docId, update, connId) {
   return diff;
 }
 
-const wss = new WebSocketServer({ server: app.server, path: '/ws' });
+const wss = new WebSocketServer({
+  server: app.server,
+  path: '/ws',
+  // A Yjs update is normally a few KB; 1 MiB is already generous and stops an
+  // authenticated client from buffering 100 MiB frames in memory.
+  maxPayload: MAX_WS_PAYLOAD,
+  perMessageDeflate: false
+});
+function wsOriginAllowed(origin, req) {
+  let parsed;
+  try { parsed = new URL(String(origin)); } catch { return false; }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  const host = parsed.host.toLowerCase();
+  if (allowedHosts.size) return allowedHosts.has(host);
+  if (hostIsLocal(host)) return true;
+  const reqHost = requestHost(req);
+  return !!reqHost && reqHost === host;
+}
 wss.on('connection', (socket, req) => {
+  const origin = req.headers && req.headers.origin;
+  // Browsers always send Origin for WebSockets, so requiring it to match the
+  // site defeats cross-site WebSocket hijacking even if the cookie policy
+  // changes. Non-browser clients (smoke tests, sync tools) send no Origin.
+  if (origin && !wsOriginAllowed(origin, req)) {
+    try { socket.close(4403, 'origin not allowed'); } catch {}
+    return;
+  }
   const user = userFromCookie(req.headers && req.headers.cookie);
   if (!user) { try { socket.close(4401, 'authentication required'); } catch {} return; }
+  socket.isAlive = true;
+  socket.on('pong', () => { socket.isAlive = true; });
   let cid = null, roomKey = null, currentDoc = null;
   const connId = 'k' + Math.random().toString(36).slice(2, 10);
   function leaveRoom() {
@@ -1086,7 +1308,10 @@ wss.on('connection', (socket, req) => {
       roomKey = user.id + ':' + cid;
       const room = roomFor(docId);
       const existing = room.get(roomKey);
-      const color = String(msg.color || '#2563eb').slice(0, 16);
+      // Only a hex colour is accepted: the value is rebroadcast and applied to
+      // CSS in every member's browser, so arbitrary strings must not pass.
+      const rawColor = String(msg.color || '');
+      const color = /^#[0-9a-f]{3,8}$/i.test(rawColor) ? rawColor.toLowerCase() : '#2563eb';
       if (existing) { existing.sockets.add(socket); existing.name = user.username; existing.color = color; }
       else room.set(roomKey, { clientId: cid, userId: user.id, name: user.username, color, selection: null, sockets: new Set([socket]) });
       wsSend(socket, { type: 'welcome', clientId: cid, connId, docId, role: access.role, user: { id: user.id, username: user.username, email: user.email }, revision: currentRevision(docId) });
@@ -1101,7 +1326,13 @@ wss.on('connection', (socket, req) => {
       }
     } else if ((msg.type === 'yjs-sync' || msg.type === 'yjs-update') && currentDoc) {
       let update;
-      try { update = Buffer.from(String(msg.update || ''), 'base64'); } catch { return; }
+      const rawUpdate = typeof msg.update === 'string' ? msg.update : '';
+      if (rawUpdate.length > MAX_YJS_UPDATE_B64) {
+        wsSend(socket, { type: 'error', error: 'update too large' });
+        try { socket.close(1009, 'update too large'); } catch {}
+        return;
+      }
+      try { update = Buffer.from(rawUpdate, 'base64'); } catch { return; }
       try {
         // First sync with no local CRDT state: hydrate the server from SQLite.
         // Note: an empty Y.Doc encodes to a non-empty 2-byte update, so inspect
@@ -1125,6 +1356,18 @@ wss.on('connection', (socket, req) => {
   socket.on('error', () => {});
 });
 
+// Drop sockets that stopped answering pings so a half-open connection cannot
+// keep a presence entry (and its buffers) alive forever.
+const wsHeartbeat = setInterval(() => {
+  for (const client of wss.clients) {
+    if (client.isAlive === false) { try { client.terminate(); } catch {} continue; }
+    client.isAlive = false;
+    try { client.ping(); } catch {}
+  }
+}, 30000);
+if (typeof wsHeartbeat.unref === 'function') wsHeartbeat.unref();
+wss.on('close', () => clearInterval(wsHeartbeat));
+
 function saveDocumentContent(docId, content, schemaVersion, clientId, connId) {
   const now = Date.now();
   const prev = db.prepare('SELECT revision FROM documents WHERE id = ?').get(docId);
@@ -1144,7 +1387,33 @@ function putDocumentContent(req, reply, docId) {
   const body = req.body || {};
   const content = body.content;
   if (!validDocContent(content)) return reply.code(400).send({ error: 'invalid document' });
+  let json;
+  try { json = JSON.stringify(content); } catch { return reply.code(400).send({ error: 'invalid document' }); }
+  if (json.length > MAX_DOC_JSON_BYTES) return reply.code(413).send({ error: 'document too large' });
   return saveDocumentContent(docId, content, body.schemaVersion, req.headers['x-client-id'], req.headers['x-conn-id']);
+}
+// Uploads are accepted as data URLs, so the declared MIME type is attacker
+// controlled: verify the bytes really are the image they claim to be. SVG is
+// text and cannot be sniffed, so it gets a conservative shape check plus a
+// sandboxed CSP when it is served back (see GET /uploads/:file).
+function sniffRasterImage(buf) {
+  if (!buf || buf.length < 12) return '';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+    buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) return 'png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return 'gif';
+  if (buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return 'webp';
+  return '';
+}
+function looksLikeSafeSvg(text) {
+  const s = String(text || '');
+  if (!/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(s)) return false;
+  if (/<script[\s>]/i.test(s)) return false;
+  if (/<foreignObject[\s>]/i.test(s)) return false;
+  if (/\son[a-z]+\s*=/i.test(s)) return false;
+  if (/(?:xlink:)?href\s*=\s*["']\s*(?:javascript|data):/i.test(s)) return false;
+  if (/<!ENTITY|<!DOCTYPE/i.test(s)) return false;
+  return true;
 }
 function storeUpload(docId, userId, body) {
   const m = /^data:(image\/(png|jpeg|jpg|gif|webp|svg\+xml));base64,(.+)$/.exec(String((body && body.dataUrl) || ''));
@@ -1154,6 +1423,13 @@ function storeUpload(docId, userId, body) {
   let buf;
   try { buf = Buffer.from(m[3], 'base64'); } catch { return { error: 'bad base64', status: 400 }; }
   if (buf.length > 10 * 1024 * 1024) return { error: 'image too large (max 10MB)', status: 413 };
+  if (ext === 'svg') {
+    if (!looksLikeSafeSvg(buf.toString('utf8'))) {
+      return { error: 'unsupported or unsafe SVG', status: 400 };
+    }
+  } else if (sniffRasterImage(buf) !== ext) {
+    return { error: 'file content does not match the declared image type', status: 400 };
+  }
   const id = 'img_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + '.' + ext;
   fs.writeFileSync(path.join(uploadsDir, id), buf);
   db.prepare('INSERT INTO uploads (id, document_id, user_id, created_at) VALUES (?, ?, ?, ?)').run(id, docId, userId, Date.now());
@@ -1175,6 +1451,8 @@ app.post('/api/auth/register', async (req, reply) => {
   const password = String(body.password || '');
   const passwordConfirm = String(body.passwordConfirm || '');
   const verify = emailVerificationEnabled();
+  const registerLimit = rateLimited('register:ip:' + clientIp(req), 20, 60 * 60 * 1000);
+  if (registerLimit.limited) return tooMany(reply, registerLimit.retryAfter);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: 'invalid email' });
   if (username.length < 2 || username.length > 32) return reply.code(400).send({ error: 'username must be 2-32 chars' });
   if (password.length < 8 || password.length > 200) return reply.code(400).send({ error: 'password must be 8-200 chars' });
@@ -1183,7 +1461,12 @@ app.post('/api/auth/register', async (req, reply) => {
     return reply.code(503).send({ error: 'email service is not configured' });
   }
   const existing = db.prepare('SELECT id FROM users WHERE email = ? OR username = ?').get(email, username);
-  if (existing) return reply.code(409).send({ error: 'email or username already registered' });
+  if (existing) {
+    // With verification on, answer exactly like a fresh registration so the
+    // endpoint cannot be used to probe which addresses are already registered.
+    if (verify) return { ok: true, verification_required: true, email, message: 'verification email sent' };
+    return reply.code(409).send({ error: 'email or username already registered' });
+  }
   const id = newId('u_');
   const pw = makePassword(password);
   const now = Date.now();
@@ -1191,6 +1474,7 @@ app.post('/api/auth/register', async (req, reply) => {
     db.prepare('INSERT INTO users (id, email, username, password_hash, password_salt, created_at, email_verified, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(id, email, username, pw.hash, pw.salt, now, verify ? 0 : 1, verify ? null : now);
   } catch (e) {
+    if (verify) return { ok: true, verification_required: true, email, message: 'verification email sent' };
     return reply.code(409).send({ error: 'email or username already registered' });
   }
   if (!verify) {
@@ -1202,7 +1486,16 @@ app.post('/api/auth/register', async (req, reply) => {
     return { ok: true, verification_required: false, email, user, documents: listDocuments(id) };
   }
   const token = createVerificationToken(id);
-  const link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
+  let link;
+  try {
+    link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
+  } catch (e) {
+    if (e && e.code === 'UNTRUSTED_HOST') {
+      req.log.warn('refusing to build a verification link for an untrusted host; set MYMIND_PUBLIC_URL or MYMIND_ALLOWED_HOSTS');
+      return reply.code(500).send({ error: 'server public URL is not configured' });
+    }
+    throw e;
+  }
   let delivery;
   try {
     delivery = await sendVerificationEmail(email, username, link);
@@ -1219,6 +1512,7 @@ app.post('/api/auth/login', async (req, reply) => {
   const body = req.body || {};
   const email = normalizeEmail(body.email);
   const password = String(body.password || '');
+  if (loginRateLimited(req, reply, email)) return;
   const row = db.prepare('SELECT id, email, username, password_hash, password_salt, email_verified FROM users WHERE email = ?').get(email);
   if (!row || !checkPassword(password, row.password_salt, row.password_hash)) {
     return reply.code(401).send({ error: 'invalid email or password' });
@@ -1252,7 +1546,13 @@ app.post('/api/auth/logout', async (req, reply) => {
 
 app.get('/api/auth/verify-email', async (req, reply) => {
   const token = String(req.query.token || '');
-  const base = publicBase(req);
+  let base = '';
+  try {
+    base = publicBase(req);
+  } catch (e) {
+    // Fall back to a relative redirect instead of trusting the request host.
+    if (!e || e.code !== 'UNTRUSTED_HOST') throw e;
+  }
   if (!token) return reply.redirect(base + '/?verify=invalid');
   const row = db.prepare(
     `SELECT u.id, u.email, u.username, u.email_verified, t.expires_at
@@ -1263,6 +1563,8 @@ app.get('/api/auth/verify-email', async (req, reply) => {
     if (row) db.prepare('DELETE FROM email_verification_tokens WHERE token_hash = ?').run(hashToken(token));
     return reply.redirect(base + '/?verify=invalid');
   }
+  // The token is single use even when the account is already verified.
+  db.prepare('DELETE FROM email_verification_tokens WHERE token_hash = ?').run(hashToken(token));
   if (!row.email_verified) activateUser({ id: row.id, email: row.email, username: row.username });
   return reply.redirect(base + '/?verified=1&email=' + encodeURIComponent(row.email));
 });
@@ -1273,6 +1575,9 @@ app.post('/api/auth/resend-verification', async (req, reply) => {
   if (!emailVerificationEnabled()) {
     return { ok: true, message: 'email verification is disabled' };
   }
+  const byEmail = rateLimited('resend:acct:' + email.slice(0, 200), 3, 15 * 60 * 1000);
+  const byIp = rateLimited('resend:ip:' + clientIp(req), 10, 60 * 60 * 1000);
+  if (byEmail.limited || byIp.limited) return tooMany(reply, Math.max(byEmail.retryAfter, byIp.retryAfter));
   if (!mailConfigured() && process.env.NODE_ENV === 'production') {
     return reply.code(503).send({ error: 'email service is not configured' });
   }
@@ -1280,7 +1585,16 @@ app.post('/api/auth/resend-verification', async (req, reply) => {
   let devUrl;
   if (row && !row.email_verified) {
     const token = createVerificationToken(row.id);
-    const link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
+    let link;
+    try {
+      link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
+    } catch (e) {
+      if (e && e.code === 'UNTRUSTED_HOST') {
+        req.log.warn('refusing to build a verification link for an untrusted host; set MYMIND_PUBLIC_URL or MYMIND_ALLOWED_HOSTS');
+        return reply.code(500).send({ error: 'server public URL is not configured' });
+      }
+      throw e;
+    }
     try {
       const delivery = await sendVerificationEmail(row.email, row.username, link);
       if (delivery.devUrl) devUrl = delivery.devUrl;
@@ -1304,6 +1618,12 @@ app.get('/api/documents', async (req, reply) => {
 app.post('/api/documents', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  const owned = db.prepare(
+    "SELECT count(*) AS c FROM documents d JOIN document_members m ON m.document_id = d.id WHERE m.user_id = ? AND m.role = 'owner'"
+  ).get(user.id);
+  if (owned && owned.c >= MAX_DOCUMENTS_PER_USER) {
+    return reply.code(409).send({ error: 'document limit reached (max ' + MAX_DOCUMENTS_PER_USER + ')' });
+  }
   const title = String((req.body && req.body.title) || '').trim().slice(0, 120) || '新文档';
   return { document: createDocument(user.id, title), documents: listDocuments(user.id) };
 });
@@ -1346,6 +1666,7 @@ app.post('/api/feedback', async (req, reply) => {
 app.post('/api/ai/summary', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  if (aiRateLimited(reply, user)) return;
   const body = req.body || {};
   const content = body.content;
   if (!validDocContent(content)) return reply.code(400).send({ error: 'invalid document' });
@@ -1363,6 +1684,7 @@ app.post('/api/ai/summary', async (req, reply) => {
 app.post('/api/ai/report', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  if (aiRateLimited(reply, user)) return;
   const body = req.body || {};
   const content = body.content;
   if (!validDocContent(content)) return reply.code(400).send({ error: 'invalid document' });
@@ -1387,6 +1709,7 @@ app.post('/api/ai/report', async (req, reply) => {
 app.post('/api/ai/mindmap', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  if (aiRateLimited(reply, user)) return;
   const body = req.body || {};
   const text = String(body.text || '').trim().slice(0, 20000);
   if (text.length < 2) return reply.code(400).send({ error: 'text required' });
@@ -1408,6 +1731,7 @@ app.post('/api/ai/mindmap', async (req, reply) => {
 app.post('/api/ai/edit', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  if (aiRateLimited(reply, user)) return;
   const body = req.body || {};
   const content = body.content;
   const instruction = String(body.instruction || '').trim().slice(0, 12000);
@@ -1461,7 +1785,13 @@ app.get('/api/documents/:docId/members', async (req, reply) => {
   const invites = db.prepare(
     'SELECT email, role, created_at AS createdAt FROM document_invites WHERE document_id = ? AND accepted_at IS NULL ORDER BY created_at DESC'
   ).all(docId);
-  return { members, invites, role: access.role };
+  // Only the owner may see member addresses; editors see names and roles.
+  const isOwner = access.role === 'owner';
+  return {
+    members: members.map((m) => ({ ...m, email: isOwner ? m.email : null })),
+    invites: isOwner ? invites : [],
+    role: access.role
+  };
 });
 
 app.post('/api/documents/:docId/invites', async (req, reply) => {
@@ -1512,6 +1842,12 @@ app.get('/uploads/:file', async (req, reply) => {
   const ext = path.extname(file).toLowerCase();
   const types = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
   reply.type(types[ext] || 'application/octet-stream');
+  if (ext === '.svg') {
+    // An SVG is a document: on direct navigation it would run script in this
+    // origin. A sandboxing CSP neutralises that while <img src> still renders it.
+    reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    reply.header('Content-Disposition', 'inline; filename="' + file.replace(/[^\w.-]/g, '_') + '"');
+  }
   return reply.send(fs.createReadStream(full));
 });
 
@@ -1549,6 +1885,10 @@ app.post('/api/documents/:docId/versions', async (req, reply) => {
     db.exec('BEGIN IMMEDIATE');
     const prev = db.prepare('SELECT id, seq, doc_json FROM versions WHERE document_id = ? ORDER BY seq DESC LIMIT 1').get(docId);
     const seq = (prev ? prev.seq : 0) + 1;
+    if (seq > MAX_VERSIONS_PER_DOC) {
+      db.exec('ROLLBACK');
+      return reply.code(409).send({ error: 'version limit reached (max ' + MAX_VERSIONS_PER_DOC + ')' });
+    }
     const parentId = prev ? prev.id : null;
     let parentDoc = null;
     if (prev) {
@@ -1598,6 +1938,12 @@ app.get('/api/documents/:docId/versions/:id', async (req, reply) => {
   return { ...rowMeta(row), doc };
 });
 
+// The web root is the repository's spike/ directory. A source checkout also
+// contains test harness files there; they are not part of the app and must not
+// be downloadable. (The Docker image already excludes them.)
+for (const blocked of ['/tests', '/tests/*', '/run-tests.sh', '/README.md']) {
+  app.get(blocked, async (req, reply) => reply.code(404).send({ error: 'not found' }));
+}
 await app.register(fastifyStatic, { root: webDir, prefix: '/' });
 app.setNotFoundHandler((req, reply) => {
   if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });

@@ -67,7 +67,9 @@ export function hydrateYDoc(Y, ydoc, content) {
 export function projectYDoc(ydoc) {
   const meta = ydoc.getMap('meta');
   const nodesMap = ydoc.getMap('nodes');
-  const nodes = {};
+  // Null-prototype map: a node id such as "__proto__" then stays a plain entry
+  // instead of rewriting the projection object's prototype.
+  const nodes = Object.create(null);
   nodesMap.forEach((m, id) => {
     if (!m || typeof m.get !== 'function') return;
     const text = m.get('text');

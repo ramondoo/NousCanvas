@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v9';
+  var APP_VERSION = 'p5v10';
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
@@ -2627,12 +2627,21 @@
     if (!n) return;
     n.innerHTML = '';
     if (text) n.appendChild(document.createTextNode(text));
-    if (link) {
+    if (link && isHttpUrl(link)) {
       if (text) n.appendChild(document.createTextNode(' '));
       var a = document.createElement('a');
       a.href = link; a.textContent = '打开确认链接'; a.target = '_self';
+      a.rel = 'noopener';
       n.appendChild(a);
     }
+  }
+  // Links come from the server's dev verification flow; never let anything but
+  // http(s) reach an anchor href (javascript:/data: would execute on click).
+  function isHttpUrl(value) {
+    try {
+      var u = new URL(String(value));
+      return u.protocol === 'http:' || u.protocol === 'https:';
+    } catch (e) { return false; }
   }
   function handleVerifyQuery() {
     var p = null;
@@ -3457,9 +3466,16 @@
     b.hidden = !state.remoteDirty;
   }
 
+  function isReservedNodeId(id) {
+    var k = String(id);
+    return k === '__proto__' || k === 'constructor' || k === 'prototype';
+  }
   function normalizeDoc(d) {
-    if (!d || !d.nodes || typeof d.rootId !== 'string' || !d.nodes[d.rootId]) return null;
+    if (!d || !d.nodes || typeof d.rootId !== 'string') return null;
+    if (isReservedNodeId(d.rootId) || !d.nodes[d.rootId]) return null;
     for (var id in d.nodes) {
+      // Guard against ids that shadow Object internals (see server validation).
+      if (isReservedNodeId(id)) { delete d.nodes[id]; continue; }
       var n = d.nodes[id]; if (!n) continue;
       n.children = Array.isArray(n.children) ? n.children : [];
       n.refs = Array.isArray(n.refs) ? n.refs : [];
