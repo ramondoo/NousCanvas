@@ -1,7 +1,10 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v6';
+  var APP_VERSION = 'p5v9';
+  // Debug-only system status row (mode / instances / FPS / version). For a
+  // release build set this to false, or open the app with ?hud=0 to hide it.
+  var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -68,6 +71,81 @@
     if (!m) return;
     m.hidden = true;
     if (m.contains(document.activeElement)) document.activeElement.blur();
+  }
+
+  // ------------------------- draggable modal panels -------------------------
+  // Every .modal-panel can be dragged by its title/header so it does not have
+  // to cover the canvas nodes underneath. Closing the modal restores the
+  // centered layout for the next open.
+  function resetModalPanelPosition(panel) {
+    if (!panel) return;
+    panel.style.position = '';
+    panel.style.margin = '';
+    panel.style.left = '';
+    panel.style.top = '';
+    panel.style.width = '';
+    panel.classList.remove('dragging-modal');
+  }
+  function beginModalDrag(e, panel) {
+    var rect = panel.getBoundingClientRect();
+    panel.style.position = 'fixed';
+    panel.style.margin = '0';
+    panel.style.left = rect.left + 'px';
+    panel.style.top = rect.top + 'px';
+    panel.style.width = rect.width + 'px';
+    panel.classList.add('dragging-modal');
+    var startX = e.clientX, startY = e.clientY, startLeft = rect.left, startTop = rect.top;
+    function move(ev) {
+      var w = panel.offsetWidth, h = panel.offsetHeight;
+      var maxX = Math.max(8, window.innerWidth - w - 8);
+      var maxY = Math.max(8, window.innerHeight - h - 8);
+      var x = Math.min(Math.max(8, startLeft + ev.clientX - startX), maxX);
+      var y = Math.min(Math.max(8, startTop + ev.clientY - startY), maxY);
+      panel.style.left = x + 'px';
+      panel.style.top = y + 'px';
+    }
+    function end() {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      panel.classList.remove('dragging-modal');
+    }
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  }
+  function initModalDrag() {
+    document.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      var target = e.target;
+      if (!target || !target.closest) return;
+      var panel = target.closest('.modal-panel');
+      if (!panel) return;
+      var handle = target.closest('.modal-title, .docs-head');
+      if (!handle || !panel.contains(handle)) return;
+      if (target.closest('button, input, textarea, select, a, label')) return;
+      var modal = panel.closest('.modal');
+      if (!modal || modal.hidden) return;
+      e.preventDefault();
+      beginModalDrag(e, panel);
+    });
+    // Reset position whenever any modal is hidden, regardless of which close
+    // path was used (backdrop, Escape, direct .hidden assignment, ...).
+    if (typeof MutationObserver === 'undefined') return;
+    var observer = new MutationObserver(function (records) {
+      for (var i = 0; i < records.length; i++) {
+        var modal = records[i].target;
+        if (!modal.hidden) continue;
+        var panel = modal.querySelector('.modal-panel');
+        if (panel) resetModalPanelPosition(panel);
+      }
+    });
+    var modals = document.querySelectorAll('.modal');
+    for (var j = 0; j < modals.length; j++) observer.observe(modals[j], { attributes: true, attributeFilter: ['hidden'] });
+    window.addEventListener('resize', function () {
+      var panels = document.querySelectorAll('.modal-panel');
+      for (var k = 0; k < panels.length; k++) resetModalPanelPosition(panels[k]);
+    });
   }
 
   // IME bookkeeping shared by all text inputs: Enter confirms a composition
@@ -3436,6 +3514,9 @@
 
   function init() {
     MM.setMeasurer(makeMeasurer());
+    initModalDrag();
+    var hudBar = document.getElementById('hudbar');
+    if (hudBar) hudBar.hidden = !HUD_ENABLED;
     resize();
     window.addEventListener('resize', resize);
     window.addEventListener('beforeunload', function () {

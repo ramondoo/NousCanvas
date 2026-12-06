@@ -27,9 +27,15 @@
   #tagFilterBar .tag-filter-label { color: var(--muted); font-size: 11px; flex: 0 0 auto; }
   #tagFilterBar .search-tag-chip { font-size: 11px; padding: 1px 7px; }
   @media (max-width: 900px) { #tagFilterBar { max-width: 62vw; } }
-  #hud { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 1 auto; min-width: 0; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+  #hudbar { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 34;
+    display: flex; align-items: center; max-width: calc(100vw - 480px); padding: 3px 12px;
+    background: rgba(255,255,255,.94); border: 1px solid var(--line); border-radius: 999px;
+    box-shadow: 0 4px 14px rgba(15,23,42,.12); pointer-events: none; }
+  #hudbar[hidden] { display: none; }
+  #hud { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap;
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: center; }
   #userBox { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; flex: 0 0 auto; margin-left: auto; }
-  @media (max-width: 900px) { #hud { display: none; } }
+  @media (max-width: 900px) { #hudbar { display: none; } }
   #userBox .uname { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #userBox button { padding: 2px 8px; font-size: 12px; }
 
@@ -137,6 +143,8 @@
   .modal-panel { margin-top: 72px; width: 400px; max-width: calc(100vw - 32px); background: #fff;
     border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 48px rgba(15,23,42,.25); padding: 14px; }
   .modal-title { font-weight: 600; margin-bottom: 10px; }
+  .modal-title, .docs-head { cursor: move; user-select: none; touch-action: none; }
+  .modal-panel.dragging-modal { box-shadow: 0 24px 60px rgba(15,23,42,.3); }
   .modal-input { width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px;
     padding: 8px 10px; font: inherit; outline: none; }
   .modal-input:focus { border-color: var(--accent); }
@@ -414,6 +422,8 @@
   <div id="navbar">
     <div id="crumb"></div>
     <div id="tagFilterBar" class="tag-filter-bar" hidden></div>
+  </div>
+  <div id="hudbar" title="系统状态（调试信息）">
     <div id="hud">准备中…</div>
   </div>
   <canvas id="c"></canvas>
@@ -684,8 +694,8 @@
   </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./core.js?v=p5v6"></script>
-<script src="./vendor/crdt.js?v=p5v6"></script>
-<script src="./app.js?v=p5v6"></script>
+<script src="./core.js?v=p5v9"></script>
+<script src="./vendor/crdt.js?v=p5v9"></script>
+<script src="./app.js?v=p5v9"></script>
 </body>
 </html>
