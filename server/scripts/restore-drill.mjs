@@ -88,9 +88,7 @@ const backupDir = path.resolve(backupArg);
 const manifestPath = path.join(backupDir, 'manifest.json');
 if (!fs.existsSync(manifestPath)) fail('manifest.json not found in ' + backupDir);
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-// Accept both manifest formats: backups taken before the rebrand carry
-// 'mymind-backup' and a mymind.db file name.
-if (manifest.format !== 'nouscanvas-backup' && manifest.format !== 'mymind-backup') fail('unsupported manifest format');
+if (manifest.format !== 'nouscanvas-backup') fail('unsupported manifest format');
 const dbName = (manifest.db && manifest.db.file) || 'nouscanvas.db';
 const sourceDb = path.resolve(backupDir, dbName);
 if (!sourceDb.startsWith(backupDir + path.sep)) fail('invalid db path in manifest');
@@ -114,12 +112,12 @@ const explicitTarget = option('target');
 const force = flag('force');
 const cleanup = flag('cleanup');
 const noStart = flag('no-start');
-const liveDataDir = path.resolve(process.env.NOUSCANVAS_DATA_DIR || process.env.MYMIND_DATA_DIR || path.join(serverDir, 'data'));
+const liveDataDir = path.resolve(process.env.NOUSCANVAS_DATA_DIR || path.join(serverDir, 'data'));
 let target, temporary = false;
 if (explicitTarget) {
   target = path.resolve(explicitTarget);
   if (target === liveDataDir) console.error('WARN: target is the live data dir; stop the live server before restoring.');
-  const oldDbs = [path.join(target, 'nouscanvas.db'), path.join(target, 'mymind.db')];
+  const oldDbs = [path.join(target, 'nouscanvas.db')];
   const oldUploads = path.join(target, 'uploads');
   const occupied = oldDbs.some((p) => fs.existsSync(p)) || fs.existsSync(oldUploads);
   if (occupied && !force) fail('target already has nouscanvas.db/uploads; pass --force only after stopping the live server');

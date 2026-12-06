@@ -8,7 +8,7 @@
  *
  * Language resolution order:
  *   1. ?lang=zh|en  (also remembered in localStorage)
- *   2. localStorage 'nouscanvas.lang' (or the legacy 'mymind.lang')
+ *   2. localStorage 'nouscanvas.lang'
  *   3. navigator.languages / navigator.language: any zh-* -> Chinese,
  *      anything else -> English
  *
@@ -397,7 +397,6 @@
     '删除过滤条件 {name}': 'Remove filter {name}'
   });
   var STORAGE_KEY = 'nouscanvas.lang';
-  var LEGACY_STORAGE_KEY = 'mymind.lang';
   var HTML_LANG = { zh: 'zh-CN', en: 'en' };
 
   function normalize(code) {
@@ -420,11 +419,8 @@
     var q = normalize(fromQuery);
     if (q) return remember(q);
     var saved = null;
-    try { saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY); } catch (e) { saved = null; }
-    if (saved === 'zh' || saved === 'en') {
-      remember(saved); // also migrates a pre-rename preference to the new key
-      return saved;
-    }
+    try { saved = localStorage.getItem(STORAGE_KEY); } catch (e) { saved = null; }
+    if (saved === 'zh' || saved === 'en') return saved;
     var list = (navigator.languages && navigator.languages.length)
       ? navigator.languages
       : [navigator.language || navigator.userLanguage || ''];

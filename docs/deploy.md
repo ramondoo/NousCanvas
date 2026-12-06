@@ -1,9 +1,5 @@
 # 部署 Nous Canvas
 
-> 从 MyMind 改名而来：配置以 `NOUSCANVAS_*` 为准，旧的 `MYMIND_*` 仍然生效（新的优先）；
-> 首次启动会自动把 `mymind.db` 改名为 `nouscanvas.db`，旧的 `mymind_session` Cookie
-> 也会在下一次请求时自动迁移，不需要重新登录。
-
 ## 1. 准备服务端配置
 
 ```bash

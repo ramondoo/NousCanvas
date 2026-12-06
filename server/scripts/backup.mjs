@@ -47,22 +47,11 @@ function fileMeta(root, rel) {
 }
 
 const DB_FILE = 'nouscanvas.db';
-const LEGACY_DB_FILE = 'mymind.db';
-const envDataDir = process.env.NOUSCANVAS_DATA_DIR || process.env.MYMIND_DATA_DIR;
-const dataDir = path.resolve(option('data-dir') || envDataDir || path.join(serverDir, 'data'));
+const dataDir = path.resolve(option('data-dir') || process.env.NOUSCANVAS_DATA_DIR || path.join(serverDir, 'data'));
 const backupsRoot = path.resolve(option('backups-dir') || path.join(serverDir, 'backups'));
 const keep = option('keep') == null ? 24 : Number(option('keep'));
 if (!Number.isFinite(keep) || keep < 0 || Math.floor(keep) !== keep) fail('--keep must be an integer >= 0');
-// The database file was renamed with the rebrand; accept the legacy name too so
-// a backup still works before the server has migrated it.
-function pickDbPath(dir) {
-  const next = path.join(dir, DB_FILE);
-  if (fs.existsSync(next)) return next;
-  const legacy = path.join(dir, LEGACY_DB_FILE);
-  if (fs.existsSync(legacy)) return legacy;
-  return next;
-}
-const dbPath = pickDbPath(dataDir);
+const dbPath = path.join(dataDir, DB_FILE);
 const uploadsDir = path.join(dataDir, 'uploads');
 if (!fs.existsSync(dbPath)) fail('database not found: ' + dbPath);
 
@@ -154,7 +143,7 @@ fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, nu
 function prune() {
   if (!(keep > 0)) return [];
   const dirs = fs.readdirSync(backupsRoot, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && (e.name.startsWith('nouscanvas-') || e.name.startsWith('mymind-')))
+    .filter((e) => e.isDirectory() && e.name.startsWith('nouscanvas-'))
     .map((e) => {
       const full = path.join(backupsRoot, e.name);
       return { full, name: e.name, mtime: fs.statSync(full).mtimeMs, hasManifest: fs.existsSync(path.join(full, 'manifest.json')) };

@@ -1,6 +1,6 @@
 // P4 smoke: authenticated per-doc presence, selection, doc broadcast.
 import { WebSocket } from 'ws';
-const BASE = process.env.NOUSCANVAS_BASE || process.env.MYMIND_BASE || 'http://127.0.0.1:8893';
+const BASE = process.env.NOUSCANVAS_BASE || 'http://127.0.0.1:8893';
 const WS_URL = BASE.replace(/^http/, 'ws') + '/ws';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 

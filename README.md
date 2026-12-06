@@ -112,17 +112,6 @@ docker compose up -d
 
 配置文件里每一项都有注释，完整说明见 [docs/deploy.md](./docs/deploy.md)。
 
-### 从 MyMind 改名而来
-
-项目现在叫 Nous Canvas，代码、镜像名、数据文件名都换成了 `nouscanvas`。**已有部署不用改配置**：
-
-- 环境变量：`NOUSCANVAS_*` 优先，旧的 `MYMIND_*` 仍然生效（`config/env`、`docker-compose.yml` 都可以先不动）。
-- 数据库：启动时若发现旧的 `mymind.db`，会自动改名为 `nouscanvas.db`（只做一次）。
-- 登录态：旧的 `mymind_session` Cookie 仍能识别，并在下一次请求时自动换成 `nouscanvas_session`，不会把大家登出。
-- 浏览器本地：语言偏好、客户端标识、离线编辑缓存（`mymind.lang` / `mymind-client-id` / `mymind.yjs.*`）会读取一次并迁移到新的 `nouscanvas.*` 键。
-- 备份：新备份格式为 `nouscanvas-backup`、目录前缀 `nouscanvas-`，恢复演练仍然接受旧的 `mymind-backup` 备份。
-- Docker：镜像 / 容器 / 卷名改成了 `nouscanvas`；沿用旧数据卷时，把 `docker-compose.yml` 里的宿主机路径指回原目录即可。
-
 ## 备份
 
 内容都存在一个数据目录里（默认 `server/data`），备份就是把它整份复制走；也可以用内置命令生成带校验的备份：

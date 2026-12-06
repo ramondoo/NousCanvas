@@ -3,7 +3,7 @@ import * as Y from 'yjs';
 import { WebSocket } from 'ws';
 import { createYDoc, projectYDoc, syncDocToY } from '../../shared/yjs-model.js';
 
-const BASE = process.env.NOUSCANVAS_BASE || process.env.MYMIND_BASE || 'http://127.0.0.1:8893';
+const BASE = process.env.NOUSCANVAS_BASE || 'http://127.0.0.1:8893';
 const WS = BASE.replace(/^http/, 'ws') + '/ws';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function makeDoc() {

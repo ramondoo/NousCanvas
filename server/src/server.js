@@ -15,21 +15,16 @@ import nodemailer from 'nodemailer';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..', '..');
-// Every option is read through env(), which prefers the NOUSCANVAS_* name and
-// falls back to the pre-rename MYMIND_* one. That keeps existing deployments
-// (config/env, docker-compose, systemd units) working after the rebrand.
+// Every option is read through env(), i.e. NOUSCANVAS_<NAME>.
 function env(name) {
-  const next = process.env['NOUSCANVAS_' + name];
-  if (next !== undefined) return next;
-  return process.env['MYMIND_' + name];
+  return process.env['NOUSCANVAS_' + name];
 }
 // Load local config from <repo>/config/env. Keep this file out of git; only
 // config/env.example is committed.
 // Precedence: process environment (shell / docker compose) > this file > code
 // defaults. loadEnvFile() never overrides a variable that is already set, which
-// is exactly the ordering above. NOUSCANVAS_CONFIG_FILE (or the legacy
-// MYMIND_CONFIG_FILE) can point at another file (bootstrap setting, read from
-// the environment only).
+// is exactly the ordering above. NOUSCANVAS_CONFIG_FILE can point at another
+// file (bootstrap setting, read from the environment only).
 const configFile = env('CONFIG_FILE')
   ? path.resolve(env('CONFIG_FILE'))
   : path.join(rootDir, 'config', 'env');
@@ -70,30 +65,7 @@ try {
 const uploadsDir = path.join(dataDir, 'uploads');
 fs.mkdirSync(uploadsDir, { recursive: true });
 
-// The database file was renamed with the rebrand. Move a legacy mymind.db (plus
-// its journal files) to nouscanvas.db once, on first start, so existing data
-// keeps working; if the rename fails, keep using the legacy path instead of
-// silently starting with an empty database.
-const DB_FILE = 'nouscanvas.db';
-const LEGACY_DB_FILE = 'mymind.db';
-function resolveDbPath(dir) {
-  const target = path.join(dir, DB_FILE);
-  const legacy = path.join(dir, LEGACY_DB_FILE);
-  if (fs.existsSync(target) || !fs.existsSync(legacy)) return target;
-  try {
-    fs.renameSync(legacy, target);
-    for (const suffix of ['-wal', '-shm', '-journal']) {
-      if (fs.existsSync(legacy + suffix)) fs.renameSync(legacy + suffix, target + suffix);
-    }
-    console.log('[nouscanvas] migrated database: ' + legacy + ' -> ' + target);
-    return target;
-  } catch (e) {
-    console.error('[nouscanvas] could not rename ' + legacy + ', keeping the legacy file name');
-    console.error('  cause: ' + (e && e.message ? e.message : e));
-    return legacy;
-  }
-}
-const db = new DatabaseSync(resolveDbPath(dataDir));
+const db = new DatabaseSync(path.join(dataDir, 'nouscanvas.db'));
 db.exec(`CREATE TABLE IF NOT EXISTS documents (
   id TEXT PRIMARY KEY,
   schema_version INTEGER NOT NULL,
@@ -235,13 +207,6 @@ function parseCookies(header) {
   return out;
 }
 const SESSION_COOKIE = 'nouscanvas_session';
-const LEGACY_SESSION_COOKIE = 'mymind_session';
-function sessionFromCookies(header) {
-  const jar = parseCookies(header);
-  if (jar[SESSION_COOKIE]) return { token: jar[SESSION_COOKIE], legacy: false };
-  if (jar[LEGACY_SESSION_COOKIE]) return { token: jar[LEGACY_SESSION_COOKIE], legacy: true };
-  return null;
-}
 function userFromCookie(token) {
   if (!token) return null;
   const tokenHash = hashToken(token);
@@ -254,13 +219,12 @@ function userFromCookie(token) {
   }
   return { id: row.id, email: row.email, username: row.username };
 }
+function sessionToken(header) {
+  return parseCookies(header)[SESSION_COOKIE] || '';
+}
 function currentUser(req) {
   if (req._nouscanvasUser !== undefined) return req._nouscanvasUser;
-  const found = sessionFromCookies(req.headers && req.headers.cookie);
-  req._nouscanvasUser = found ? userFromCookie(found.token) : null;
-  // A session created before the rename still sits in the legacy cookie; keep
-  // the token around so requireUser() can move the browser to the new name.
-  req._nouscanvasLegacyToken = (found && found.legacy && req._nouscanvasUser) ? found.token : null;
+  req._nouscanvasUser = userFromCookie(sessionToken(req.headers && req.headers.cookie));
   return req._nouscanvasUser;
 }
 function cookieSecureSuffix() {
@@ -268,18 +232,13 @@ function cookieSecureSuffix() {
   if (env('COOKIE_SECURE') === '0') return '';
   return process.env.NODE_ENV === 'production' ? '; Secure' : '';
 }
-function sessionCookie(name, token) {
-  const value = token ? encodeURIComponent(token) : '';
-  const maxAge = token ? (30 * 86400) : 0;
-  return name + '=' + value + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + maxAge + cookieSecureSuffix();
-}
 function setSessionCookie(reply, token) {
-  reply.header('Set-Cookie', sessionCookie(SESSION_COOKIE, token));
+  const maxAge = 30 * 86400;
+  reply.header('Set-Cookie', SESSION_COOKIE + '=' + encodeURIComponent(token) +
+    '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + maxAge + cookieSecureSuffix());
 }
 function clearSessionCookie(reply) {
-  // Clear both names so a browser that still holds the legacy cookie is logged
-  // out as well.
-  reply.header('Set-Cookie', [sessionCookie(SESSION_COOKIE, ''), sessionCookie(LEGACY_SESSION_COOKIE, '')]);
+  reply.header('Set-Cookie', SESSION_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + cookieSecureSuffix());
 }
 function createSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
@@ -409,13 +368,6 @@ function activateUser(user) {
 function requireUser(req, reply) {
   const user = currentUser(req);
   if (!user) { reply.code(401).send({ error: 'authentication required' }); return null; }
-  // A session created before the rename still lives in the legacy cookie; move
-  // the browser over to the new name once instead of logging everyone out.
-  if (req._nouscanvasLegacyToken) {
-    const token = req._nouscanvasLegacyToken;
-    req._nouscanvasLegacyToken = null;
-    reply.header('Set-Cookie', [sessionCookie(SESSION_COOKIE, token), sessionCookie(LEGACY_SESSION_COOKIE, '')]);
-  }
   return user;
 }
 
@@ -659,8 +611,7 @@ function validateConfig() {
   if (smtpPort && !isPortNumber(smtpPort)) {
     errors.push('NOUSCANVAS_SMTP_PORT="' + smtpPort + '" must be an integer between 1 and 65535');
   }
-  for (const name of ['AI_DISABLED', 'NOUSCANVAS_AI_DISABLED', 'MYMIND_AI_DISABLED',
-    'NOUSCANVAS_COOKIE_SECURE', 'MYMIND_COOKIE_SECURE', 'NOUSCANVAS_TRUST_PROXY', 'MYMIND_TRUST_PROXY']) {
+  for (const name of ['AI_DISABLED', 'NOUSCANVAS_AI_DISABLED', 'NOUSCANVAS_COOKIE_SECURE', 'NOUSCANVAS_TRUST_PROXY']) {
     const value = String(process.env[name] || '').trim();
     if (value && value !== '0' && value !== '1') {
       errors.push(name + '="' + value + '" must be 0 or 1');
@@ -1334,8 +1285,7 @@ wss.on('connection', (socket, req) => {
     try { socket.close(4403, 'origin not allowed'); } catch {}
     return;
   }
-  const wsSession = sessionFromCookies(req.headers && req.headers.cookie);
-  const user = wsSession ? userFromCookie(wsSession.token) : null;
+  const user = userFromCookie(sessionToken(req.headers && req.headers.cookie));
   if (!user) { try { socket.close(4401, 'authentication required'); } catch {} return; }
   socket.isAlive = true;
   socket.on('pong', () => { socket.isAlive = true; });
@@ -1596,10 +1546,8 @@ app.get('/api/auth/me', async (req, reply) => {
 });
 
 app.post('/api/auth/logout', async (req, reply) => {
-  const jar = parseCookies(req.headers && req.headers.cookie);
-  for (const token of [jar[SESSION_COOKIE], jar[LEGACY_SESSION_COOKIE]]) {
-    if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
-  }
+  const token = sessionToken(req.headers && req.headers.cookie);
+  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
   clearSessionCookie(reply);
   return { ok: true };
 });

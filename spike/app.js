@@ -8,10 +8,8 @@
   var T = window.T || function (s) { return s; };
   // List separator for tag summaries: Chinese uses 、, English uses a comma.
   var TAG_SEP = (window.MMI18N && window.MMI18N.lang === 'en') ? ', ' : '、';
-  // Per-tab collaborator identity. The pre-rename key is still read once so an
-  // open tab keeps its client id after the rebrand.
+  // Per-tab collaborator identity.
   var CLIENT_ID_KEY = 'nouscanvas-client-id';
-  var LEGACY_CLIENT_ID_KEY = 'mymind-client-id';
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
@@ -2609,9 +2607,7 @@
       state.clientId = fromUrl;
       try { sessionStorage.setItem(CLIENT_ID_KEY, fromUrl); } catch (e) {}
     } else {
-      // Read the pre-rename key as a fallback so an open tab keeps its identity
-      // across the rebrand, then re-save under the new name.
-      try { state.clientId = sessionStorage.getItem(CLIENT_ID_KEY) || sessionStorage.getItem(LEGACY_CLIENT_ID_KEY) || ''; } catch (e) { state.clientId = ''; }
+      try { state.clientId = sessionStorage.getItem(CLIENT_ID_KEY) || ''; } catch (e) { state.clientId = ''; }
       if (!state.clientId) {
         state.clientId = 'c' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36);
       }
@@ -3277,12 +3273,9 @@
       if (btn) { btn.disabled = false; btn.textContent = T('应用修改'); }
     });
   }
-  // Offline CRDT cache key. The pre-rename prefix is still read once so edits
-  // that were made offline before the rebrand are not lost.
+  // Offline CRDT cache key.
   var CRDT_KEY_PREFIX = 'nouscanvas.yjs.';
-  var LEGACY_CRDT_KEY_PREFIX = 'mymind.yjs.';
   function crdtKey() { return CRDT_KEY_PREFIX + (state.docId || 'shared'); }
-  function legacyCrdtKey() { return LEGACY_CRDT_KEY_PREFIX + (state.docId || 'shared'); }
   function hasCRDT() { return !!(window.MyCRDT && window.MyCRDT.Y && window.MyCRDT.createDoc); }
   function yB64(update) { return window.MyCRDT.toBase64(update); }
   function yFromB64(text) { return window.MyCRDT.fromBase64(text); }
@@ -3293,10 +3286,6 @@
     var key = crdtKey();
     var saved = null;
     try { saved = localStorage.getItem(key); } catch (e) {}
-    if (!saved) {
-      try { saved = localStorage.getItem(legacyCrdtKey()); } catch (e) { saved = null; }
-      if (saved) { try { localStorage.setItem(key, saved); } catch (e) {} }
-    }
     if (saved) { try { Y.applyUpdate(ydoc, yFromB64(saved), 'init'); } catch (e) {} }
     var projected = window.MyCRDT.project(ydoc);
     if (!projected || !projected.rootId || !projected.nodes[projected.rootId]) {
