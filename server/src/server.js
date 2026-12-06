@@ -363,7 +363,7 @@ function activateUser(user) {
   db.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').run(user.id);
   acceptPendingInvites(user);
   claimLegacyShared(user.id);
-  if (!listDocuments(user.id).length) createDocument(user.id, '我的思维导图');
+  if (!listDocuments(user.id).length) createDocument(user.id, 'My Nous');
 }
 function requireUser(req, reply) {
   const user = currentUser(req);
@@ -469,7 +469,7 @@ function claimLegacyShared(userId) {
   const row = db.prepare("SELECT id, owner_id, title FROM documents WHERE id = 'shared'").get();
   if (!row || row.owner_id) return false;
   const now = Date.now();
-  db.prepare("UPDATE documents SET owner_id = ?, title = COALESCE(title, '我的思维导图') WHERE id = 'shared' AND owner_id IS NULL").run(userId);
+  db.prepare("UPDATE documents SET owner_id = ?, title = COALESCE(title, 'My Nous') WHERE id = 'shared' AND owner_id IS NULL").run(userId);
   db.prepare("INSERT OR IGNORE INTO document_members (document_id, user_id, role, created_at) VALUES ('shared', ?, 'owner', ?)").run(userId, now);
   return true;
 }
@@ -1863,7 +1863,7 @@ app.get('/uploads/:file', async (req, reply) => {
 app.get('/api/document', async (req, reply) => {
   const access = requireDoc(req, reply, 'shared');
   if (!access) return;
-  return documentPayload('shared', access, '我的思维导图');
+  return documentPayload('shared', access, 'My Nous');
 });
 
 app.put('/api/document', async (req, reply) => {

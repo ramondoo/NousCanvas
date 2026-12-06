@@ -102,7 +102,7 @@ POST   /api/documents/:docId/invites  邀请（owner）
 ## 5. 兼容与迁移
 
 - `documents` 增加 `owner_id` / `title`；旧 `shared` 保留
-- 第一个注册（开启验证时为完成验证）的账号认领 `shared`（标题默认“我的思维导图”），原有节点/版本/帖子/图片继续可用
+- 第一个注册（开启验证时为完成验证）的账号认领 `shared`（标题默认“My Nous”），原有节点/版本/帖子/图片继续可用
 - 旧 `/api/document`、`/api/upload` 保留但要求登录且能访问 `shared`
 - 旧 PUT 仍会同步到该文档 Y.Doc，但新客户端不再使用 PUT
 

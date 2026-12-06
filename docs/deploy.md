@@ -151,7 +151,7 @@ curl http://127.0.0.1:8787/api/health
 
 - 创建 `nouscanvas.db` 及全部表结构（含后续版本的列迁移）
 - 创建 `uploads/`（图片）
-- 第一个注册的账号会自动创建默认文档「我的思维导图」
+- 第一个注册的账号会自动创建默认文档「My Nous」
 - 空库没有旧版 `shared` 文档，旧接口 `/api/document` 在首个账号认领前不可用；新前端不使用这些接口
 - 首次启动前执行 `npm run backup` 会提示 `database not found`，属正常现象
 
