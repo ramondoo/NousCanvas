@@ -130,7 +130,9 @@ npm run restore:drill -- <备份目录> --cleanup
 
 ## 安全提示
 
-- 默认是本机 HTTP 访问。对外提供服务请放在 HTTPS 反向代理之后，并设置 `MYMIND_COOKIE_SECURE=1` 和 `MYMIND_PUBLIC_URL`。
+- 默认是本机 HTTP 访问。对外提供服务请放在 HTTPS 反向代理之后，并设置 `MYMIND_COOKIE_SECURE=1` 和 `MYMIND_PUBLIC_URL`；开启邮箱验证时 `MYMIND_PUBLIC_URL` 是必须的（否则验证链接的域名来自请求的 `Host` 头，可被伪造）。
+- 反向代理终止 TLS 时再打开 `MYMIND_TRUST_PROXY=1`，登录限流才会按真实客户端 IP 计数。
+- 从源码直接运行时会读取 `spike/` 作为静态站点，`/tests/*`、`/run-tests.sh` 等测试文件已显式返回 404。
 - Docker 示例把 8787 映射到所有网卡（`8787:8787`）；只想本机访问就改成 `127.0.0.1:8787:8787`。
 - AI 密钥只放在 `config/env`（权限 600、不进版本库）或部署平台的环境变量里。万一泄露：先到服务商后台轮换密钥，再更新配置并重启容器（`docker compose up -d --force-recreate`）。
 

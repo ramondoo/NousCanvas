@@ -77,9 +77,13 @@ AI_API_KEY=...
 | `PORT` / `MYMIND_SMTP_PORT` | 可选 | `8787` / `587` |
 | `AI_API_STYLE` / `AI_BASE_URL` / `AI_MODEL` | 可选 | 按 `AI_BASE_URL` 推断 / provider 默认值 |
 | `MYMIND_DATA_DIR` | 可选 | `server/data`（容器内 `/app/data`） |
-| `MYMIND_COOKIE_SECURE` / `MYMIND_PUBLIC_URL` | 可选 | 按 `NODE_ENV` / 按请求推导 |
+| `MYMIND_COOKIE_SECURE` / `MYMIND_PUBLIC_URL` | 可选 | 按 `NODE_ENV` / 仅信任回环主机 |
+| `MYMIND_ALLOWED_HOSTS` / `MYMIND_TRUST_PROXY` | 可选 | 仅 `localhost`/`127.0.0.1` / 不信任代理头 |
 | `AI_DISABLED` / `MYMIND_EMAIL_VERIFICATION` | 可选 | `0`（AI 开启）/ 关闭 |
 | 其余 `MYMIND_SMTP_*` | 可选 | 仅开启邮箱验证时才需要 |
+
+> `MYMIND_PUBLIC_URL` 是必选条件项：生产环境开启邮箱验证时必须提供它（或 `MYMIND_ALLOWED_HOSTS`），
+> 否则验证链接的主机名会来自请求的 `Host` 头，可被伪造。
 
 报错会一次列出全部问题，并且在创建数据目录、打开数据库之前就退出：
 
@@ -93,15 +97,19 @@ AI_API_KEY=...
 生产环境建议同时配置：
 
 ```bash
-# Docker 部署默认使用 HTTP 本地访问
-MYMIND_COOKIE_SECURE=0
-# 启用 HTTPS 后改为 1，并设置公开地址
-# MYMIND_COOKIE_SECURE=1
-# MYMIND_PUBLIC_URL=https://mind.example.com
+# 对外提供服务必须走 HTTPS：Secure Cookie + 公开地址 + 真实客户端 IP
+MYMIND_PUBLIC_URL=https://mind.example.com
+MYMIND_COOKIE_SECURE=1
+# 反向代理终止 TLS 时打开，登录限流才能按真实客户端 IP 计数
+MYMIND_TRUST_PROXY=1
+# 如果还有别的入口域名（例如内网地址），显式列出来；不列就只信任
+# MYMIND_PUBLIC_URL 里的主机与回环地址
+# MYMIND_ALLOWED_HOSTS=mind.lan,192.168.1.20:8787
 
 # 邮箱验证（默认关闭：注册后直接登录、不发邮件）
 MYMIND_EMAIL_VERIFICATION=0
-# 设为 1 时注册需点击邮件确认链接，生产环境必须同时配置下面的 SMTP
+# 设为 1 时注册需点击邮件确认链接，生产环境必须同时配置下面的 SMTP，
+# 并且必须提供 MYMIND_PUBLIC_URL（否则验证链接的域名来自请求 Host 头）
 
 # 邮件发送（仅在 MYMIND_EMAIL_VERIFICATION=1 时需要；不配置则开发环境只写 outbox）
 MYMIND_SMTP_HOST=smtp.example.com
@@ -111,6 +119,9 @@ MYMIND_SMTP_USER=...
 MYMIND_SMTP_PASS=...
 MYMIND_SMTP_FROM=MyMind <no-reply@example.com>
 ```
+
+> `MYMIND_COOKIE_SECURE=0` 只适用于本机 `http://127.0.0.1` 调试；配在公网部署上会让会话
+> Cookie 以明文在网络上传输。
 
 **不要把 `config/env` 提交到 Git（仓库只跟踪 `config/env.example`）。**
 
@@ -190,6 +201,8 @@ location / {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-Host $host;
+    # Needed for MYMIND_TRUST_PROXY=1 (login rate limiting per real client IP).
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
 }
@@ -238,11 +251,13 @@ docker run -d \
   --name mymind \
   --restart unless-stopped \
   -p 127.0.0.1:8787:8787 \
-  -e MYMIND_COOKIE_SECURE=0 \
   --env-file config/env \
   -v "$PWD/server/data:/app/data" \
   mymind
 ```
+
+> 只在 `127.0.0.1` 上监听，HTTPS 由前面的反向代理负责；本机没有 HTTPS 时需要临时
+> `-e MYMIND_COOKIE_SECURE=0`，不要把它带进公网部署。
 
 ## 6. 更新
 

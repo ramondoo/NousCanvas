@@ -216,7 +216,7 @@ GET /api/documents/:docId/versions/:id
 - 帖子内容：渲染/导出时对 HTML 消毒，防 XSS。
 - 提交接口限流（例如每分钟 10 次）。
 - 版本快照是用户数据：备份、删除需谨慎；数据库备份与版本库分开。
-- 生产环境移除 `server/.npmrc` 的 `strict-ssl=false`。
+- `server/.npmrc` 已删除：仓库里不再关闭 npm 的 TLS 校验（本机证书问题请用 `NODE_EXTRA_CA_CERTS` / `npm config set cafile` 解决）。
 
 ## 15. 前端设计
 

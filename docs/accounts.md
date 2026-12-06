@@ -110,18 +110,23 @@ POST   /api/documents/:docId/invites  邀请（owner）
 
 已做：
 - 邮箱确认链接（24h、一次性、数据库只存哈希；仅在开启时使用）
+- 验证链接只使用 `MYMIND_PUBLIC_URL` / `MYMIND_ALLOWED_HOSTS` 里的主机，不再信任请求 `Host` 头
 - 开启邮箱验证时，未验证账号禁止登录
 - HttpOnly 会话 Cookie、SameSite=Lax
 - 密码 scrypt + salt
 - 所有文档/版本/上传/WS 成员校验
-- 上传文件按文档归属鉴权
+- 上传文件按文档归属鉴权，并校验图片魔数；SVG 走形状白名单 + 返回时 CSP sandbox
+- 登录/注册/重发验证邮件/邀请/AI 接口限流（进程内固定窗口）
+- 全站安全响应头：CSP、nosniff、X-Frame-Options、Referrer-Policy、HSTS（HTTPS 时）
+- WebSocket：Origin 校验、1 MiB 消息上限、30s 心跳清理
+- 文档/版本/节点数量上限，AI 返回的节点 id 过滤 `__proto__` 等保留键
 
 暂未做：
 - 找回密码
 - 邀请邮件通知（需要另发邮件；当前确认邮件已接 SMTP）
 - CSRF token（当前依赖 SameSite=Lax + JSON 同源）
-- 登录限流/验证码
-- 成员移除、转让拥有者、文档删除
+- 验证码（限流已有，图形/滑块验证码未做）
+- 成员移除、转让拥有者、文档删除的回收站
 - 多角色（当前 owner/editor）
 - 审计日志
 
