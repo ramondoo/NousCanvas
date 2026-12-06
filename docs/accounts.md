@@ -1,7 +1,7 @@
 # P4 多文档 + 账号 + 分享
 
 > 状态：**MVP 已实现**
-> 账号：邮箱 + 用户名 + 密码；**邮箱确认可选**（默认关闭，`MYMIND_EMAIL_VERIFICATION=1` 开启）；无匿名账号。
+> 账号：邮箱 + 用户名 + 密码；**邮箱确认可选**（默认关闭，`NOUSCANVAS_EMAIL_VERIFICATION=1` 开启）；无匿名账号。
 > 文档：一个账号可拥有/加入多个文档；只有成员能访问。
 > 邀请：拥有者按邮箱邀请；未受邀用户访问返回 403。
 
@@ -12,7 +12,7 @@
   - 密码最少 8 位；`passwordConfirm` 必须一致
   - `scrypt` + 随机盐保存
   - **默认（邮箱验证关闭）**：账号立即激活并直接建立登录会话（响应带 `user` 和 `documents`），不生成令牌、不发邮件
-  - **`MYMIND_EMAIL_VERIFICATION=1` 时**：注册后账号为 **未验证**，不会创建登录会话
+  - **`NOUSCANVAS_EMAIL_VERIFICATION=1` 时**：注册后账号为 **未验证**，不会创建登录会话
     - 生成 24 小时有效的邮箱确认令牌（数据库只存 sha256）
     - 发送确认邮件；点击链接后账号才启用
 - 登录：`POST /api/auth/login` `{ email, password }`
@@ -23,15 +23,15 @@
   - 重定向到 `/?verified=1&email=...`（前端提示登录）
   - 失败/过期：`/?verify=invalid`
 - 重新发送：`POST /api/auth/resend-verification` `{ email }`（不泄露账号是否存在；验证关闭时直接返回提示，不发邮件）
-- 会话：HttpOnly `mymind_session` Cookie，30 天；服务端只存 token 的 sha256
+- 会话：HttpOnly `nouscanvas_session` Cookie，30 天；服务端只存 token 的 sha256
 - 首个完成注册/验证的账号会**认领旧的 `shared` 文档**（`owner_id IS NULL` 时）
 - 迁移前已存在的账号会自动标记为已验证，避免升级后无法登录
 
 ### 邮箱验证开关
 
 ```bash
-export MYMIND_EMAIL_VERIFICATION=0   # 默认：注册后直接登录
-export MYMIND_EMAIL_VERIFICATION=1   # 注册需邮箱确认（生产需要 SMTP）
+export NOUSCANVAS_EMAIL_VERIFICATION=0   # 默认：注册后直接登录
+export NOUSCANVAS_EMAIL_VERIFICATION=1   # 注册需邮箱确认（生产需要 SMTP）
 ```
 
 支持 `1/true/yes/on` 视为开启，其余（包括空值、`0`）视为关闭。`GET /api/health` 会返回 `emailVerification: true|false` 便于排查。
@@ -41,19 +41,19 @@ export MYMIND_EMAIL_VERIFICATION=1   # 注册需邮箱确认（生产需要 SMTP
 只有开启邮箱验证且配置 SMTP 才会真正发邮件：
 
 ```bash
-export MYMIND_SMTP_HOST=smtp.example.com
-export MYMIND_SMTP_PORT=587
-export MYMIND_SMTP_SECURE=0          # 465 时设为 1
-export MYMIND_SMTP_USER=no-reply@example.com
-export MYMIND_SMTP_PASS=...
-export MYMIND_SMTP_FROM="Nous Canvas <no-reply@nouscanvas.com>"
-export MYMIND_PUBLIC_URL=https://nouscanvas.com
+export NOUSCANVAS_SMTP_HOST=smtp.example.com
+export NOUSCANVAS_SMTP_PORT=587
+export NOUSCANVAS_SMTP_SECURE=0          # 465 时设为 1
+export NOUSCANVAS_SMTP_USER=no-reply@example.com
+export NOUSCANVAS_SMTP_PASS=...
+export NOUSCANVAS_SMTP_FROM="Nous Canvas <no-reply@nouscanvas.com>"
+export NOUSCANVAS_PUBLIC_URL=https://nouscanvas.com
 ```
 
 - 开启验证、未配置 SMTP 且非 production：**开发模式**把确认链接写入 `server/data/outbox/` 并打印到日志，注册响应带 `devVerificationUrl`，前端显示可点击链接。
 - 开启验证、`NODE_ENV=production` 且未配置 SMTP：注册返回 503，避免产生永远无法验证的账号。
 - 关闭验证（默认）时完全不读取 SMTP 配置，也不会写 outbox。
-- 生产建议设置 `MYMIND_PUBLIC_URL`，否则链接使用请求的 Host。
+- 生产建议设置 `NOUSCANVAS_PUBLIC_URL`，否则链接使用请求的 Host。
 
 ## 2. 文档与角色
 
@@ -110,7 +110,7 @@ POST   /api/documents/:docId/invites  邀请（owner）
 
 已做：
 - 邮箱确认链接（24h、一次性、数据库只存哈希；仅在开启时使用）
-- 验证链接只使用 `MYMIND_PUBLIC_URL` / `MYMIND_ALLOWED_HOSTS` 里的主机，不再信任请求 `Host` 头
+- 验证链接只使用 `NOUSCANVAS_PUBLIC_URL` / `NOUSCANVAS_ALLOWED_HOSTS` 里的主机，不再信任请求 `Host` 头
 - 开启邮箱验证时，未验证账号禁止登录
 - HttpOnly 会话 Cookie、SameSite=Lax
 - 密码 scrypt + salt
@@ -134,7 +134,7 @@ POST   /api/documents/:docId/invites  邀请（owner）
 
 ```bash
 cd server
-npm run test:auth        # 强制 MYMIND_EMAIL_VERIFICATION=1，覆盖确认链接流程
+npm run test:auth        # 强制 NOUSCANVAS_EMAIL_VERIFICATION=1，覆盖确认链接流程
 npm run test:email-off   # 默认关闭验证：注册即登录、不发邮件
 ```
 

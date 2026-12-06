@@ -15,14 +15,23 @@ import nodemailer from 'nodemailer';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..', '..');
+// Every option is read through env(), which prefers the NOUSCANVAS_* name and
+// falls back to the pre-rename MYMIND_* one. That keeps existing deployments
+// (config/env, docker-compose, systemd units) working after the rebrand.
+function env(name) {
+  const next = process.env['NOUSCANVAS_' + name];
+  if (next !== undefined) return next;
+  return process.env['MYMIND_' + name];
+}
 // Load local config from <repo>/config/env. Keep this file out of git; only
 // config/env.example is committed.
 // Precedence: process environment (shell / docker compose) > this file > code
 // defaults. loadEnvFile() never overrides a variable that is already set, which
-// is exactly the ordering above. MYMIND_CONFIG_FILE can point at another file
-// (bootstrap setting, read from the environment only).
-const configFile = process.env.MYMIND_CONFIG_FILE
-  ? path.resolve(process.env.MYMIND_CONFIG_FILE)
+// is exactly the ordering above. NOUSCANVAS_CONFIG_FILE (or the legacy
+// MYMIND_CONFIG_FILE) can point at another file (bootstrap setting, read from
+// the environment only).
+const configFile = env('CONFIG_FILE')
+  ? path.resolve(env('CONFIG_FILE'))
   : path.join(rootDir, 'config', 'env');
 try {
   process.loadEnvFile(configFile);
@@ -31,7 +40,7 @@ try {
   // A file that exists but cannot be read or parsed must fail loudly, otherwise
   // the failure looks like "required value missing" and points at the wrong fix.
   if (fs.existsSync(configFile)) {
-    console.error('[mymind] cannot load config file: ' + configFile);
+    console.error('[nouscanvas] cannot load config file: ' + configFile);
     console.error('  cause: ' + (e && e.message ? e.message : e));
     process.exit(1);
   }
@@ -45,14 +54,14 @@ const HOST_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[
 // default, so an empty or partial config never blocks startup by itself.
 validateConfig();
 const webDir = path.join(rootDir, 'spike');
-const dataDir = process.env.MYMIND_DATA_DIR ? path.resolve(process.env.MYMIND_DATA_DIR) : path.join(rootDir, 'server', 'data');
+const dataDir = env('DATA_DIR') ? path.resolve(env('DATA_DIR')) : path.join(rootDir, 'server', 'data');
 // An empty (or missing) data directory is expected on first deploy: everything
 // below creates itself. Only fail early with a clear hint when it is not writable.
 try {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.accessSync(dataDir, fs.constants.W_OK);
 } catch (e) {
-  console.error('[mymind] data directory is not writable: ' + dataDir);
+  console.error('[nouscanvas] data directory is not writable: ' + dataDir);
   console.error('  hint: the container runs as uid 1000 (node). On Linux bind mounts, run:');
   console.error('        mkdir -p <host-dir> && sudo chown -R 1000:1000 <host-dir>');
   console.error('  cause: ' + (e && e.message ? e.message : e));
@@ -61,7 +70,30 @@ try {
 const uploadsDir = path.join(dataDir, 'uploads');
 fs.mkdirSync(uploadsDir, { recursive: true });
 
-const db = new DatabaseSync(path.join(dataDir, 'mymind.db'));
+// The database file was renamed with the rebrand. Move a legacy mymind.db (plus
+// its journal files) to nouscanvas.db once, on first start, so existing data
+// keeps working; if the rename fails, keep using the legacy path instead of
+// silently starting with an empty database.
+const DB_FILE = 'nouscanvas.db';
+const LEGACY_DB_FILE = 'mymind.db';
+function resolveDbPath(dir) {
+  const target = path.join(dir, DB_FILE);
+  const legacy = path.join(dir, LEGACY_DB_FILE);
+  if (fs.existsSync(target) || !fs.existsSync(legacy)) return target;
+  try {
+    fs.renameSync(legacy, target);
+    for (const suffix of ['-wal', '-shm', '-journal']) {
+      if (fs.existsSync(legacy + suffix)) fs.renameSync(legacy + suffix, target + suffix);
+    }
+    console.log('[nouscanvas] migrated database: ' + legacy + ' -> ' + target);
+    return target;
+  } catch (e) {
+    console.error('[nouscanvas] could not rename ' + legacy + ', keeping the legacy file name');
+    console.error('  cause: ' + (e && e.message ? e.message : e));
+    return legacy;
+  }
+}
+const db = new DatabaseSync(resolveDbPath(dataDir));
 db.exec(`CREATE TABLE IF NOT EXISTS documents (
   id TEXT PRIMARY KEY,
   schema_version INTEGER NOT NULL,
@@ -202,8 +234,15 @@ function parseCookies(header) {
   });
   return out;
 }
-function userFromCookie(header) {
-  const token = parseCookies(header).mymind_session;
+const SESSION_COOKIE = 'nouscanvas_session';
+const LEGACY_SESSION_COOKIE = 'mymind_session';
+function sessionFromCookies(header) {
+  const jar = parseCookies(header);
+  if (jar[SESSION_COOKIE]) return { token: jar[SESSION_COOKIE], legacy: false };
+  if (jar[LEGACY_SESSION_COOKIE]) return { token: jar[LEGACY_SESSION_COOKIE], legacy: true };
+  return null;
+}
+function userFromCookie(token) {
   if (!token) return null;
   const tokenHash = hashToken(token);
   const row = db.prepare(
@@ -216,21 +255,31 @@ function userFromCookie(header) {
   return { id: row.id, email: row.email, username: row.username };
 }
 function currentUser(req) {
-  if (req._mymindUser !== undefined) return req._mymindUser;
-  req._mymindUser = userFromCookie(req.headers && req.headers.cookie);
-  return req._mymindUser;
+  if (req._nouscanvasUser !== undefined) return req._nouscanvasUser;
+  const found = sessionFromCookies(req.headers && req.headers.cookie);
+  req._nouscanvasUser = found ? userFromCookie(found.token) : null;
+  // A session created before the rename still sits in the legacy cookie; keep
+  // the token around so requireUser() can move the browser to the new name.
+  req._nouscanvasLegacyToken = (found && found.legacy && req._nouscanvasUser) ? found.token : null;
+  return req._nouscanvasUser;
 }
 function cookieSecureSuffix() {
-  if (process.env.MYMIND_COOKIE_SECURE === '1') return '; Secure';
-  if (process.env.MYMIND_COOKIE_SECURE === '0') return '';
+  if (env('COOKIE_SECURE') === '1') return '; Secure';
+  if (env('COOKIE_SECURE') === '0') return '';
   return process.env.NODE_ENV === 'production' ? '; Secure' : '';
 }
+function sessionCookie(name, token) {
+  const value = token ? encodeURIComponent(token) : '';
+  const maxAge = token ? (30 * 86400) : 0;
+  return name + '=' + value + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + maxAge + cookieSecureSuffix();
+}
 function setSessionCookie(reply, token) {
-  const secure = cookieSecureSuffix();
-  reply.header('Set-Cookie', 'mymind_session=' + encodeURIComponent(token) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + (30 * 86400) + secure);
+  reply.header('Set-Cookie', sessionCookie(SESSION_COOKIE, token));
 }
 function clearSessionCookie(reply) {
-  reply.header('Set-Cookie', 'mymind_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + cookieSecureSuffix());
+  // Clear both names so a browser that still holds the legacy cookie is logged
+  // out as well.
+  reply.header('Set-Cookie', [sessionCookie(SESSION_COOKIE, ''), sessionCookie(LEGACY_SESSION_COOKIE, '')]);
 }
 function createSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
@@ -241,10 +290,10 @@ function createSession(userId) {
 }
 // ---- public URL / host trust ----
 // Verification emails and redirects must never embed a host that the caller
-// controls: with an unset MYMIND_PUBLIC_URL, `Host` / `X-Forwarded-Host` would
+// controls: with an unset NOUSCANVAS_PUBLIC_URL, `Host` / `X-Forwarded-Host` would
 // otherwise let anyone point the link at their own server and steal the token.
 const publicUrl = (() => {
-  const raw = String(process.env.MYMIND_PUBLIC_URL || '').trim();
+  const raw = String(env('PUBLIC_URL') || '').trim();
   return raw ? raw.replace(/\/+$/, '') : '';
 })();
 const allowedHosts = (() => {
@@ -254,7 +303,7 @@ const allowedHosts = (() => {
     if (host) set.add(host);
   };
   try { if (publicUrl) add(new URL(publicUrl).host); } catch {}
-  for (const item of String(process.env.MYMIND_ALLOWED_HOSTS || '').split(',')) add(item);
+  for (const item of String(env('ALLOWED_HOSTS') || '').split(',')) add(item);
   return set;
 })();
 // hostname / IPv4 / bracketed IPv6, each with an optional port.
@@ -277,7 +326,7 @@ function hostIsTrusted(host) {
   if (!host) return false;
   // An explicit allowlist always wins; without one only loopback is trusted, so
   // a source checkout keeps working while any other host must be opted in via
-  // MYMIND_ALLOWED_HOSTS (or MYMIND_PUBLIC_URL).
+  // NOUSCANVAS_ALLOWED_HOSTS (or NOUSCANVAS_PUBLIC_URL).
   if (allowedHosts.size) return allowedHosts.has(host);
   return hostIsLocal(host);
 }
@@ -295,24 +344,24 @@ function publicBase(req) {
   return (protoHeader === 'https' ? 'https' : 'http') + '://' + host;
 }
 function mailConfigured() {
-  return !!(process.env.MYMIND_SMTP_HOST && (process.env.MYMIND_SMTP_FROM || process.env.MYMIND_SMTP_USER));
+  return !!(env('SMTP_HOST') && (env('SMTP_FROM') || env('SMTP_USER')));
 }
-// Email verification is opt-in: off unless MYMIND_EMAIL_VERIFICATION is truthy.
+// Email verification is opt-in: off unless NOUSCANVAS_EMAIL_VERIFICATION is truthy.
 // When off, registration activates the account and signs the user in directly.
 function emailVerificationEnabled() {
-  const v = String(process.env.MYMIND_EMAIL_VERIFICATION || '').trim().toLowerCase();
+  const v = String(env('EMAIL_VERIFICATION') || '').trim().toLowerCase();
   return v === '1' || v === 'true' || v === 'yes' || v === 'on';
 }
 let mailTransport = null;
 function getMailTransport() {
   if (!mailConfigured()) return null;
   if (mailTransport) return mailTransport;
-  const port = Number(process.env.MYMIND_SMTP_PORT || 587);
+  const port = Number(env('SMTP_PORT') || 587);
   mailTransport = nodemailer.createTransport({
-    host: process.env.MYMIND_SMTP_HOST,
+    host: env('SMTP_HOST'),
     port,
-    secure: String(process.env.MYMIND_SMTP_SECURE || '') === '1' || port === 465,
-    auth: process.env.MYMIND_SMTP_USER ? { user: process.env.MYMIND_SMTP_USER, pass: process.env.MYMIND_SMTP_PASS || '' } : undefined
+    secure: String(env('SMTP_SECURE') || '') === '1' || port === 465,
+    auth: env('SMTP_USER') ? { user: env('SMTP_USER'), pass: env('SMTP_PASS') || '' } : undefined
   });
   return mailTransport;
 }
@@ -329,14 +378,14 @@ async function sendVerificationEmail(email, username, link) {
     console.log('[email-verification] ' + email + ' -> ' + link);
     return { sent: false, devUrl: link };
   }
-  const from = process.env.MYMIND_SMTP_FROM || process.env.MYMIND_SMTP_USER;
-  const text = '你好 ' + username + '，\n\n请点击下面的链接验证邮箱并启用 MyMind 账号（24 小时内有效）：\n' + link + '\n\n如果不是你注册的，请忽略这封邮件。';
+  const from = env('SMTP_FROM') || env('SMTP_USER');
+  const text = '你好 ' + username + '，\n\n请点击下面的链接验证邮箱并启用 Nous Canvas 账号（24 小时内有效）：\n' + link + '\n\n如果不是你注册的，请忽略这封邮件。';
   await getMailTransport().sendMail({
     from,
     to: email,
-    subject: 'MyMind 邮箱确认',
+    subject: 'Nous Canvas 邮箱确认',
     text,
-    html: '<p>你好 ' + escapeHtml(username) + '，</p><p>请点击下面的链接验证邮箱并启用 MyMind 账号（24 小时内有效）：</p><p><a href="' + escapeHtml(link) + '">' + escapeHtml(link) + '</a></p><p>如果不是你注册的，请忽略这封邮件。</p>'
+    html: '<p>你好 ' + escapeHtml(username) + '，</p><p>请点击下面的链接验证邮箱并启用 Nous Canvas 账号（24 小时内有效）：</p><p><a href="' + escapeHtml(link) + '">' + escapeHtml(link) + '</a></p><p>如果不是你注册的，请忽略这封邮件。</p>'
   });
   return { sent: true };
 }
@@ -360,6 +409,13 @@ function activateUser(user) {
 function requireUser(req, reply) {
   const user = currentUser(req);
   if (!user) { reply.code(401).send({ error: 'authentication required' }); return null; }
+  // A session created before the rename still lives in the legacy cookie; move
+  // the browser over to the new name once instead of logging everyone out.
+  if (req._nouscanvasLegacyToken) {
+    const token = req._nouscanvasLegacyToken;
+    req._nouscanvasLegacyToken = null;
+    reply.header('Set-Cookie', [sessionCookie(SESSION_COOKIE, token), sessionCookie(LEGACY_SESSION_COOKIE, '')]);
+  }
   return user;
 }
 
@@ -406,7 +462,7 @@ function tooMany(reply, retryAfter) {
   return reply.code(429).send({ error: 'too many requests, please retry later' });
 }
 function clientIp(req) {
-  // req.ip honours Fastify's trustProxy option, so enable MYMIND_TRUST_PROXY=1
+  // req.ip honours Fastify's trustProxy option, so enable NOUSCANVAS_TRUST_PROXY=1
   // when the server sits behind a reverse proxy.
   return String((req && req.ip) || 'unknown');
 }
@@ -563,7 +619,7 @@ function isPortNumber(value) {
 
 function validateConfig() {
   const errors = [];
-  const aiDisabled = process.env.AI_DISABLED === '1' || process.env.MYMIND_AI_DISABLED === '1';
+  const aiDisabled = process.env.AI_DISABLED === '1' || env('AI_DISABLED') === '1';
 
   // Required: AI cannot work without a key, so enabling AI without one is a
   // configuration error rather than a silent downgrade to the local fallback.
@@ -576,9 +632,9 @@ function validateConfig() {
   // account, so SMTP must exist when verification is on. In development the
   // outbox file keeps working without SMTP.
   if (emailVerificationEnabled() && process.env.NODE_ENV === 'production' && !mailConfigured()) {
-    errors.push('MYMIND_SMTP_HOST and (MYMIND_SMTP_FROM or MYMIND_SMTP_USER) are required ' +
-      'while MYMIND_EMAIL_VERIFICATION is on in production; configure SMTP, ' +
-      'or set MYMIND_EMAIL_VERIFICATION=0');
+    errors.push('NOUSCANVAS_SMTP_HOST and (NOUSCANVAS_SMTP_FROM or NOUSCANVAS_SMTP_USER) are required ' +
+      'while NOUSCANVAS_EMAIL_VERIFICATION is on in production; configure SMTP, ' +
+      'or set NOUSCANVAS_EMAIL_VERIFICATION=0');
   }
 
   // Optional but validated when present: a typo here would otherwise surface as
@@ -599,45 +655,46 @@ function validateConfig() {
   if (port && !isPortNumber(port)) {
     errors.push('PORT="' + port + '" must be an integer between 1 and 65535');
   }
-  const smtpPort = String(process.env.MYMIND_SMTP_PORT || '').trim();
+  const smtpPort = String(env('SMTP_PORT') || '').trim();
   if (smtpPort && !isPortNumber(smtpPort)) {
-    errors.push('MYMIND_SMTP_PORT="' + smtpPort + '" must be an integer between 1 and 65535');
+    errors.push('NOUSCANVAS_SMTP_PORT="' + smtpPort + '" must be an integer between 1 and 65535');
   }
-  for (const name of ['AI_DISABLED', 'MYMIND_AI_DISABLED', 'MYMIND_COOKIE_SECURE', 'MYMIND_TRUST_PROXY']) {
+  for (const name of ['AI_DISABLED', 'NOUSCANVAS_AI_DISABLED', 'MYMIND_AI_DISABLED',
+    'NOUSCANVAS_COOKIE_SECURE', 'MYMIND_COOKIE_SECURE', 'NOUSCANVAS_TRUST_PROXY', 'MYMIND_TRUST_PROXY']) {
     const value = String(process.env[name] || '').trim();
     if (value && value !== '0' && value !== '1') {
       errors.push(name + '="' + value + '" must be 0 or 1');
     }
   }
 
-  // MYMIND_PUBLIC_URL is what verification mails and redirects are built from.
-  // It must be absolute, and in production it (or MYMIND_ALLOWED_HOSTS) has to
+  // NOUSCANVAS_PUBLIC_URL is what verification mails and redirects are built from.
+  // It must be absolute, and in production it (or NOUSCANVAS_ALLOWED_HOSTS) has to
   // be set explicitly once email verification is on: otherwise the link host
   // would come from the caller's Host header.
-  const publicUrlRaw = String(process.env.MYMIND_PUBLIC_URL || '').trim();
+  const publicUrlRaw = String(env('PUBLIC_URL') || '').trim();
   if (publicUrlRaw) {
     let parsed = null;
     try { parsed = new URL(publicUrlRaw); } catch {}
     if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
-      errors.push('MYMIND_PUBLIC_URL="' + publicUrlRaw + '" must be an absolute http:// or https:// URL');
+      errors.push('NOUSCANVAS_PUBLIC_URL="' + publicUrlRaw + '" must be an absolute http:// or https:// URL');
     }
   }
-  const allowedHostsRaw = String(process.env.MYMIND_ALLOWED_HOSTS || '').trim();
+  const allowedHostsRaw = String(env('ALLOWED_HOSTS') || '').trim();
   if (allowedHostsRaw) {
     for (const entry of allowedHostsRaw.split(',')) {
       const host = entry.trim().toLowerCase();
       if (host && !HOST_PATTERN.test(host)) {
-        errors.push('MYMIND_ALLOWED_HOSTS entry "' + entry.trim() + '" is not a valid host[:port]');
+        errors.push('NOUSCANVAS_ALLOWED_HOSTS entry "' + entry.trim() + '" is not a valid host[:port]');
       }
     }
   }
   if (emailVerificationEnabled() && process.env.NODE_ENV === 'production' && !publicUrlRaw && !allowedHostsRaw) {
-    errors.push('MYMIND_PUBLIC_URL (or MYMIND_ALLOWED_HOSTS) is required while email verification is on ' +
+    errors.push('NOUSCANVAS_PUBLIC_URL (or NOUSCANVAS_ALLOWED_HOSTS) is required while email verification is on ' +
       'in production, so verification links cannot be pointed at an attacker-controlled host');
   }
 
   if (!errors.length) return;
-  console.error('[mymind] configuration error, refusing to start:');
+  console.error('[nouscanvas] configuration error, refusing to start:');
   for (const message of errors) console.error('  - ' + message);
   console.error('  config file: ' + configFile + (fs.existsSync(configFile) ? '' : ' (not found, which is fine)'));
   console.error('  hint: environment variables win over the file; every option, its default and whether it is required are listed in config/env.example');
@@ -651,7 +708,7 @@ function validateConfig() {
 // key are configurable for both styles:
 //   openai    -> POST {base}/chat/completions  (OpenAI-compatible APIs)
 //   anthropic -> POST {base}/v1/messages       (Anthropic Messages API)
-const AI_DISABLED = process.env.AI_DISABLED === '1' || process.env.MYMIND_AI_DISABLED === '1';
+const AI_DISABLED = process.env.AI_DISABLED === '1' || env('AI_DISABLED') === '1';
 
 const AI_API_STYLES = {
   openai: {
@@ -761,7 +818,7 @@ async function askAI(system, user, maxTokens) {
     const text = aiApi.readText(json);
     return text ? String(text) : null;
   } catch (e) {
-    console.warn('[mymind] ai request failed (style=' + aiApiStyle + ' model=' + aiModel + '): ' +
+    console.warn('[nouscanvas] ai request failed (style=' + aiApiStyle + ' model=' + aiModel + '): ' +
       (e && e.message ? e.message : e));
     return null;
   }
@@ -1179,7 +1236,7 @@ function rowMeta(row) {
   return { id: row.id, seq: row.seq, parentId: row.parent_id, hash: row.hash, message: row.message, authorId: row.author_id, authorName: row.author_name, createdAt: row.created_at, revision: row.revision, stats };
 }
 
-const trustProxy = process.env.MYMIND_TRUST_PROXY === '1';
+const trustProxy = env('TRUST_PROXY') === '1';
 const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024, trustProxy });
 
 // ---- security headers ----
@@ -1277,7 +1334,8 @@ wss.on('connection', (socket, req) => {
     try { socket.close(4403, 'origin not allowed'); } catch {}
     return;
   }
-  const user = userFromCookie(req.headers && req.headers.cookie);
+  const wsSession = sessionFromCookies(req.headers && req.headers.cookie);
+  const user = wsSession ? userFromCookie(wsSession.token) : null;
   if (!user) { try { socket.close(4401, 'authentication required'); } catch {} return; }
   socket.isAlive = true;
   socket.on('pong', () => { socket.isAlive = true; });
@@ -1491,7 +1549,7 @@ app.post('/api/auth/register', async (req, reply) => {
     link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
   } catch (e) {
     if (e && e.code === 'UNTRUSTED_HOST') {
-      req.log.warn('refusing to build a verification link for an untrusted host; set MYMIND_PUBLIC_URL or MYMIND_ALLOWED_HOSTS');
+      req.log.warn('refusing to build a verification link for an untrusted host; set NOUSCANVAS_PUBLIC_URL or NOUSCANVAS_ALLOWED_HOSTS');
       return reply.code(500).send({ error: 'server public URL is not configured' });
     }
     throw e;
@@ -1538,8 +1596,10 @@ app.get('/api/auth/me', async (req, reply) => {
 });
 
 app.post('/api/auth/logout', async (req, reply) => {
-  const token = parseCookies(req.headers && req.headers.cookie).mymind_session;
-  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+  const jar = parseCookies(req.headers && req.headers.cookie);
+  for (const token of [jar[SESSION_COOKIE], jar[LEGACY_SESSION_COOKIE]]) {
+    if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
+  }
   clearSessionCookie(reply);
   return { ok: true };
 });
@@ -1590,7 +1650,7 @@ app.post('/api/auth/resend-verification', async (req, reply) => {
       link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
     } catch (e) {
       if (e && e.code === 'UNTRUSTED_HOST') {
-        req.log.warn('refusing to build a verification link for an untrusted host; set MYMIND_PUBLIC_URL or MYMIND_ALLOWED_HOSTS');
+        req.log.warn('refusing to build a verification link for an untrusted host; set NOUSCANVAS_PUBLIC_URL or NOUSCANVAS_ALLOWED_HOSTS');
         return reply.code(500).send({ error: 'server public URL is not configured' });
       }
       throw e;
@@ -1673,7 +1733,7 @@ app.post('/api/ai/summary', async (req, reply) => {
   const title = String(body.title || '').slice(0, 120);
   const outline = outlineForAI(content);
   const ai = await askAI(
-    '你是 MyMind 的中文文档总结助手。只输出简洁、准确的中文总结，不要编造文档中没有的内容，不要输出 Markdown 代码块。',
+    '你是 Nous Canvas 的中文文档总结助手。只输出简洁、准确的中文总结，不要编造文档中没有的内容，不要输出 Markdown 代码块。',
     '请总结这份思维导图文档。标题：' + (title || '未命名') + '\n\n文档大纲：\n' + outline,
     700
   );
@@ -1693,7 +1753,7 @@ app.post('/api/ai/report', async (req, reply) => {
   const fullDocumentText = buildDocumentText(content, title);
   const promptText = fullDocumentText.slice(0, 120000);
   const ai = await askAI(
-    '你是 MyMind 的中文思维导图报告助手。输入是从导图展开的完整文本，包含结构、节点详情、帖子全文、引用、标签和扩展字段。' +
+    '你是 Nous Canvas 的中文思维导图报告助手。输入是从导图展开的完整文本，包含结构、节点详情、帖子全文、引用、标签和扩展字段。' +
     '请把这些原本镶嵌在图中的全部信息转化为结构清晰的 Markdown 报告；不要遗漏帖子、标签、引用和重要分支；只基于输入内容，不编造。' +
     '使用标题、列表、引用等 Markdown；不要输出代码块包裹整份报告。',
     '标题：' + (title || '未命名') + '\n用户关注点：' + (instruction || '无，按默认结构完整整理') +
@@ -1952,4 +2012,4 @@ app.setNotFoundHandler((req, reply) => {
 
 const port = Number(process.env.PORT || 8787);
 await app.listen({ port, host: '0.0.0.0' });
-console.log('MyMind server on http://localhost:' + port);
+console.log('Nous Canvas server on http://localhost:' + port);

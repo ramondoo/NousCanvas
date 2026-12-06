@@ -48,16 +48,16 @@ const doc = {
 
 async function runCase({ style = '', model, baseSuffix = '', key }) {
   const port = 9100 + Math.floor(Math.random() * 60);
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mymind-ai-'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nouscanvas-ai-'));
   const base = 'http://127.0.0.1:' + port;
   const child = spawn(process.execPath, ['src/server.js'], {
     cwd: serverDir,
     env: {
       ...process.env,
       PORT: String(port),
-      MYMIND_DATA_DIR: dataDir,
+      NOUSCANVAS_DATA_DIR: dataDir,
       NODE_ENV: 'development',
-      MYMIND_EMAIL_VERIFICATION: '',
+      NOUSCANVAS_EMAIL_VERIFICATION: '',
       AI_DISABLED: '0',
       AI_API_STYLE: style,
       AI_BASE_URL: 'http://127.0.0.1:' + upstreamPort + baseSuffix,

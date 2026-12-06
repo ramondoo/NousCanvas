@@ -3,7 +3,7 @@
 // Usage:
 //   npm run backup
 //   node scripts/backup.mjs --out /path/to/backup --keep 24
-//   MYMIND_DATA_DIR=/path/to/data npm run backup
+//   NOUSCANVAS_DATA_DIR=/path/to/data npm run backup
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -46,16 +46,28 @@ function fileMeta(root, rel) {
   return { path: rel, bytes: st.size, sha256: sha256File(full) };
 }
 
-const dataDir = path.resolve(option('data-dir') || process.env.MYMIND_DATA_DIR || path.join(serverDir, 'data'));
+const DB_FILE = 'nouscanvas.db';
+const LEGACY_DB_FILE = 'mymind.db';
+const envDataDir = process.env.NOUSCANVAS_DATA_DIR || process.env.MYMIND_DATA_DIR;
+const dataDir = path.resolve(option('data-dir') || envDataDir || path.join(serverDir, 'data'));
 const backupsRoot = path.resolve(option('backups-dir') || path.join(serverDir, 'backups'));
 const keep = option('keep') == null ? 24 : Number(option('keep'));
 if (!Number.isFinite(keep) || keep < 0 || Math.floor(keep) !== keep) fail('--keep must be an integer >= 0');
-const dbPath = path.join(dataDir, 'mymind.db');
+// The database file was renamed with the rebrand; accept the legacy name too so
+// a backup still works before the server has migrated it.
+function pickDbPath(dir) {
+  const next = path.join(dir, DB_FILE);
+  if (fs.existsSync(next)) return next;
+  const legacy = path.join(dir, LEGACY_DB_FILE);
+  if (fs.existsSync(legacy)) return legacy;
+  return next;
+}
+const dbPath = pickDbPath(dataDir);
 const uploadsDir = path.join(dataDir, 'uploads');
 if (!fs.existsSync(dbPath)) fail('database not found: ' + dbPath);
 
 fs.mkdirSync(backupsRoot, { recursive: true });
-let outDir = option('out') ? path.resolve(option('out')) : path.join(backupsRoot, 'mymind-' + stamp());
+let outDir = option('out') ? path.resolve(option('out')) : path.join(backupsRoot, 'nouscanvas-' + stamp());
 if (fs.existsSync(outDir)) {
   if (option('out')) {
     if (fs.readdirSync(outDir).length > 0) fail('--out directory is not empty: ' + outDir);
@@ -66,7 +78,7 @@ if (fs.existsSync(outDir)) {
   }
 }
 fs.mkdirSync(outDir, { recursive: true });
-const outDb = path.join(outDir, 'mymind.db');
+const outDb = path.join(outDir, DB_FILE);
 
 let db = null;
 try {
@@ -130,11 +142,11 @@ const uploads = listFiles(uploadsOut, '', []).map((rel) => fileMeta(uploadsOut, 
 const uploadsBytes = uploads.reduce((sum, f) => sum + f.bytes, 0);
 const dbStat = fs.statSync(outDb);
 const manifest = {
-  format: 'mymind-backup',
+  format: 'nouscanvas-backup',
   version: 1,
   createdAt: new Date().toISOString(),
   createdAtMs: Date.now(),
-  db: { file: 'mymind.db', bytes: dbStat.size, sha256: sha256File(outDb), integrity, ...dbAudit },
+  db: { file: DB_FILE, bytes: dbStat.size, sha256: sha256File(outDb), integrity, ...dbAudit },
   uploads: { dir: 'uploads', count: uploads.length, bytes: uploadsBytes, files: uploads }
 };
 fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
@@ -142,7 +154,7 @@ fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, nu
 function prune() {
   if (!(keep > 0)) return [];
   const dirs = fs.readdirSync(backupsRoot, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && e.name.startsWith('mymind-'))
+    .filter((e) => e.isDirectory() && (e.name.startsWith('nouscanvas-') || e.name.startsWith('mymind-')))
     .map((e) => {
       const full = path.join(backupsRoot, e.name);
       return { full, name: e.name, mtime: fs.statSync(full).mtimeMs, hasManifest: fs.existsSync(path.join(full, 'manifest.json')) };

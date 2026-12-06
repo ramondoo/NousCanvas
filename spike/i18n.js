@@ -1,5 +1,5 @@
 /*
- * MyMind UI i18n (classic script -> window.T / window.MMI18N).
+ * Nous Canvas UI i18n (classic script -> window.T / window.MMI18N).
  *
  * The UI is written in Chinese; `T('source string', vars)` returns the source
  * string for the Chinese UI and the English translation when the browser (or
@@ -8,7 +8,7 @@
  *
  * Language resolution order:
  *   1. ?lang=zh|en  (also remembered in localStorage)
- *   2. localStorage 'mymind.lang'
+ *   2. localStorage 'nouscanvas.lang' (or the legacy 'mymind.lang')
  *   3. navigator.languages / navigator.language: any zh-* -> Chinese,
  *      anything else -> English
  *
@@ -264,7 +264,7 @@
     '新想法': 'New idea',
     '再一个': 'Another one',
     '灵感 A': 'Idea A',
-    'MyMind 思维导图 · 演示': 'MyMind mind map · demo',
+    'Nous Canvas 思维导图 · 演示': 'Nous Canvas mind map · demo',
     '选中「中心主题」': 'Select “Central topic”',
     'Tab 添加子节点「新想法」': 'Tab adds child “New idea”',
     'Enter 添加同级「再一个」': 'Enter adds sibling “Another one”',
@@ -287,8 +287,8 @@
     '确认密码': 'Confirm password',
     '再输入一次密码': 'Enter the password again',
     '重新发送确认邮件': 'Resend verification email',
-    '注册后即可开始使用；若服务端开启邮箱验证（MYMIND_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。':
-      'Sign up to get started. When the server enables email verification (MYMIND_EMAIL_VERIFICATION=1) you must click the confirmation link in the email first. Passwords are stored salted with scrypt.',
+    '注册后即可开始使用；若服务端开启邮箱验证（NOUSCANVAS_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。':
+      'Sign up to get started. When the server enables email verification (NOUSCANVAS_EMAIL_VERIFICATION=1) you must click the confirmation link in the email first. Passwords are stored salted with scrypt.',
     '打开确认链接': 'Open confirmation link',
     '邮箱已验证，请使用刚才的邮箱和密码登录。': 'Email verified. Sign in with that email and password.',
     '确认链接无效或已过期，请重新发送确认邮件。': 'The confirmation link is invalid or expired; resend the email.',
@@ -396,7 +396,8 @@
     '删除过滤条件': 'Remove filter',
     '删除过滤条件 {name}': 'Remove filter {name}'
   });
-  var STORAGE_KEY = 'mymind.lang';
+  var STORAGE_KEY = 'nouscanvas.lang';
+  var LEGACY_STORAGE_KEY = 'mymind.lang';
   var HTML_LANG = { zh: 'zh-CN', en: 'en' };
 
   function normalize(code) {
@@ -419,8 +420,11 @@
     var q = normalize(fromQuery);
     if (q) return remember(q);
     var saved = null;
-    try { saved = localStorage.getItem(STORAGE_KEY); } catch (e) { saved = null; }
-    if (saved === 'zh' || saved === 'en') return saved;
+    try { saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY); } catch (e) { saved = null; }
+    if (saved === 'zh' || saved === 'en') {
+      remember(saved); // also migrates a pre-rename preference to the new key
+      return saved;
+    }
     var list = (navigator.languages && navigator.languages.length)
       ? navigator.languages
       : [navigator.language || navigator.userLanguage || ''];

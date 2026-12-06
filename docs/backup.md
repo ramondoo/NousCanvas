@@ -6,7 +6,7 @@
 ## 1. 备份范围
 
 ```text
-server/data/mymind.db      # 文档、revision、versions
+server/data/nouscanvas.db      # 文档、revision、versions
 server/data/uploads/       # 帖子里的图片
 ```
 
@@ -24,8 +24,8 @@ npm run backup
 默认产物：
 
 ```text
-server/backups/mymind-YYYYMMDD-HHMMSS/
-  mymind.db
+server/backups/nouscanvas-YYYYMMDD-HHMMSS/
+  nouscanvas.db
   uploads/
   manifest.json
 ```
@@ -41,7 +41,7 @@ server/backups/mymind-YYYYMMDD-HHMMSS/
 
 ```bash
 node scripts/backup.mjs --out /path/to/backup --keep 24
-MYMIND_DATA_DIR=/path/to/data node scripts/backup.mjs
+NOUSCANVAS_DATA_DIR=/path/to/data node scripts/backup.mjs
 ```
 
 - `--keep N`：只保留最近 N 份（默认 24）；`--keep 0` 关闭自动清理。
@@ -53,7 +53,7 @@ MYMIND_DATA_DIR=/path/to/data node scripts/backup.mjs
 示例 cron（每小时一次）：
 
 ```cron
-0 * * * * cd /path/to/MyMind/server && "$(command -v node)" scripts/backup.mjs >> /tmp/mymind-backup.log 2>&1
+0 * * * * cd /path/to/NousCanvas/server && "$(command -v node)" scripts/backup.mjs >> /tmp/nouscanvas-backup.log 2>&1
 ```
 
 建议：
@@ -65,14 +65,14 @@ MYMIND_DATA_DIR=/path/to/data node scripts/backup.mjs
 示例异地同步（按实际目标修改）：
 
 ```bash
-rsync -a server/backups/ user@backup-host:/srv/mymind-backups/
+rsync -a server/backups/ user@backup-host:/srv/nouscanvas-backups/
 ```
 
 ## 4. 恢复演练（不碰线上）
 
 ```bash
 cd server
-npm run restore:drill -- "$(ls -d backups/mymind-* | tail -1)" --cleanup
+npm run restore:drill -- "$(ls -d backups/nouscanvas-* | tail -1)" --cleanup
 ```
 
 脚本会：
@@ -109,7 +109,7 @@ npm run restore:drill -- "$(ls -d backups/mymind-* | tail -1)" --cleanup
 npm run restore:drill -- /path/to/backup
 
 # 只校验并恢复到指定目录，不启动服务
-npm run restore:drill -- /path/to/backup --target /tmp/mymind-restore --no-start
+npm run restore:drill -- /path/to/backup --target /tmp/nouscanvas-restore --no-start
 ```
 
 ## 5. 实际恢复（灾难恢复）
@@ -133,11 +133,11 @@ pkill -f 'node src/server.js'
 
 ```bash
 npm run restore:drill -- /path/to/backup \
-  --target /path/to/MyMind/server/data \
+  --target /path/to/NousCanvas/server/data \
   --force --no-start
 ```
 
-`--force` 会替换目标目录下的 `mymind.db`、`mymind.db-wal/-shm` 和 `uploads/`；其他文件保留。  
+`--force` 会替换目标目录下的 `nouscanvas.db`、`nouscanvas.db-wal/-shm` 和 `uploads/`；其他文件保留。  
 请确认目标路径正确。
 
 4. 启动并检查：
@@ -162,7 +162,7 @@ curl -s http://localhost:8787/api/documents/shared/versions
 
 ## 7. 注意事项
 
-- 不要把 `cp mymind.db` 当作生产备份；使用 `backup.mjs` 的 `VACUUM INTO`。
+- 不要把 `cp nouscanvas.db` 当作生产备份；使用 `backup.mjs` 的 `VACUUM INTO`。
 - 只恢复 DB 不恢复 `uploads/`，帖子图片会丢失。
 - 备份文件包含完整文档和版本，按敏感数据管理；异地存储注意权限/加密。
 - `--cleanup` 只删除脚本创建的临时恢复目录；显式 `--target` 不会自动删除。

@@ -1,5 +1,9 @@
 # 部署 Nous Canvas
 
+> 从 MyMind 改名而来：配置以 `NOUSCANVAS_*` 为准，旧的 `MYMIND_*` 仍然生效（新的优先）；
+> 首次启动会自动把 `mymind.db` 改名为 `nouscanvas.db`，旧的 `mymind_session` Cookie
+> 也会在下一次请求时自动迁移，不需要重新登录。
+
 ## 1. 准备服务端配置
 
 ```bash
@@ -65,7 +69,7 @@ AI_API_KEY=...
 > 直接运行 `node src/server.js` 时文件缺失也正常，缺值按下一步处理。
 3. **代码默认值**（仅可选键；必选键仍然缺失就报错退出）
 
-配置文件位置可以用 `MYMIND_CONFIG_FILE=/abs/path` 覆盖 —— 它只能用环境变量指定（不能写在文件里）。
+配置文件位置可以用 `NOUSCANVAS_CONFIG_FILE=/abs/path` 覆盖 —— 它只能用环境变量指定（不能写在文件里）。
 文件存在但读不了/解析失败会直接报错，避免被误判成"必选缺失"。
 
 必选缺失一律启动失败，可选缺失一律走默认值：
@@ -73,22 +77,22 @@ AI_API_KEY=...
 | 配置 | 类型 | 未填写时 |
 |---|---|---|
 | `AI_API_KEY` | **必选**（AI 未关闭时） | 启动失败 |
-| `MYMIND_SMTP_HOST` + (`MYMIND_SMTP_FROM` 或 `MYMIND_SMTP_USER`) | **必选**（生产环境且开启邮箱验证时） | 启动失败 |
-| `PORT` / `MYMIND_SMTP_PORT` | 可选 | `8787` / `587` |
+| `NOUSCANVAS_SMTP_HOST` + (`NOUSCANVAS_SMTP_FROM` 或 `NOUSCANVAS_SMTP_USER`) | **必选**（生产环境且开启邮箱验证时） | 启动失败 |
+| `PORT` / `NOUSCANVAS_SMTP_PORT` | 可选 | `8787` / `587` |
 | `AI_API_STYLE` / `AI_BASE_URL` / `AI_MODEL` | 可选 | 按 `AI_BASE_URL` 推断 / provider 默认值 |
-| `MYMIND_DATA_DIR` | 可选 | `server/data`（容器内 `/app/data`） |
-| `MYMIND_COOKIE_SECURE` / `MYMIND_PUBLIC_URL` | 可选 | 按 `NODE_ENV` / 仅信任回环主机 |
-| `MYMIND_ALLOWED_HOSTS` / `MYMIND_TRUST_PROXY` | 可选 | 仅 `localhost`/`127.0.0.1` / 不信任代理头 |
-| `AI_DISABLED` / `MYMIND_EMAIL_VERIFICATION` | 可选 | `0`（AI 开启）/ 关闭 |
-| 其余 `MYMIND_SMTP_*` | 可选 | 仅开启邮箱验证时才需要 |
+| `NOUSCANVAS_DATA_DIR` | 可选 | `server/data`（容器内 `/app/data`） |
+| `NOUSCANVAS_COOKIE_SECURE` / `NOUSCANVAS_PUBLIC_URL` | 可选 | 按 `NODE_ENV` / 仅信任回环主机 |
+| `NOUSCANVAS_ALLOWED_HOSTS` / `NOUSCANVAS_TRUST_PROXY` | 可选 | 仅 `localhost`/`127.0.0.1` / 不信任代理头 |
+| `AI_DISABLED` / `NOUSCANVAS_EMAIL_VERIFICATION` | 可选 | `0`（AI 开启）/ 关闭 |
+| 其余 `NOUSCANVAS_SMTP_*` | 可选 | 仅开启邮箱验证时才需要 |
 
-> `MYMIND_PUBLIC_URL` 是必选条件项：生产环境开启邮箱验证时必须提供它（或 `MYMIND_ALLOWED_HOSTS`），
+> `NOUSCANVAS_PUBLIC_URL` 是必选条件项：生产环境开启邮箱验证时必须提供它（或 `NOUSCANVAS_ALLOWED_HOSTS`），
 > 否则验证链接的主机名会来自请求的 `Host` 头，可被伪造。
 
 报错会一次列出全部问题，并且在创建数据目录、打开数据库之前就退出：
 
 ```text
-[mymind] configuration error, refusing to start:
+[nouscanvas] configuration error, refusing to start:
   - AI_API_KEY is required while AI is enabled; set AI_API_KEY, or set AI_DISABLED=1 to run without AI
   - PORT="abc" must be an integer between 1 and 65535
   hint: every option, its default and whether it is required are listed in config/env.example
@@ -98,29 +102,29 @@ AI_API_KEY=...
 
 ```bash
 # 对外提供服务必须走 HTTPS：Secure Cookie + 公开地址 + 真实客户端 IP
-MYMIND_PUBLIC_URL=https://nouscanvas.com
-MYMIND_COOKIE_SECURE=1
+NOUSCANVAS_PUBLIC_URL=https://nouscanvas.com
+NOUSCANVAS_COOKIE_SECURE=1
 # 反向代理终止 TLS 时打开，登录限流才能按真实客户端 IP 计数
-MYMIND_TRUST_PROXY=1
+NOUSCANVAS_TRUST_PROXY=1
 # 如果还有别的入口域名（例如内网地址），显式列出来；不列就只信任
-# MYMIND_PUBLIC_URL 里的主机与回环地址
-# MYMIND_ALLOWED_HOSTS=mind.lan,192.168.1.20:8787
+# NOUSCANVAS_PUBLIC_URL 里的主机与回环地址
+# NOUSCANVAS_ALLOWED_HOSTS=mind.lan,192.168.1.20:8787
 
 # 邮箱验证（默认关闭：注册后直接登录、不发邮件）
-MYMIND_EMAIL_VERIFICATION=0
+NOUSCANVAS_EMAIL_VERIFICATION=0
 # 设为 1 时注册需点击邮件确认链接，生产环境必须同时配置下面的 SMTP，
-# 并且必须提供 MYMIND_PUBLIC_URL（否则验证链接的域名来自请求 Host 头）
+# 并且必须提供 NOUSCANVAS_PUBLIC_URL（否则验证链接的域名来自请求 Host 头）
 
-# 邮件发送（仅在 MYMIND_EMAIL_VERIFICATION=1 时需要；不配置则开发环境只写 outbox）
-MYMIND_SMTP_HOST=smtp.example.com
-MYMIND_SMTP_PORT=587
-MYMIND_SMTP_SECURE=0
-MYMIND_SMTP_USER=...
-MYMIND_SMTP_PASS=...
-MYMIND_SMTP_FROM=Nous Canvas <no-reply@nouscanvas.com>
+# 邮件发送（仅在 NOUSCANVAS_EMAIL_VERIFICATION=1 时需要；不配置则开发环境只写 outbox）
+NOUSCANVAS_SMTP_HOST=smtp.example.com
+NOUSCANVAS_SMTP_PORT=587
+NOUSCANVAS_SMTP_SECURE=0
+NOUSCANVAS_SMTP_USER=...
+NOUSCANVAS_SMTP_PASS=...
+NOUSCANVAS_SMTP_FROM=Nous Canvas <no-reply@nouscanvas.com>
 ```
 
-> `MYMIND_COOKIE_SECURE=0` 只适用于本机 `http://127.0.0.1` 调试；配在公网部署上会让会话
+> `NOUSCANVAS_COOKIE_SECURE=0` 只适用于本机 `http://127.0.0.1` 调试；配在公网部署上会让会话
 > Cookie 以明文在网络上传输。
 
 **不要把 `config/env` 提交到 Git（仓库只跟踪 `config/env.example`）。**
@@ -149,7 +153,7 @@ curl http://127.0.0.1:8787/api/health
 
 `server/data` 为空、甚至不存在都支持，服务启动时会自动完成初始化：
 
-- 创建 `mymind.db` 及全部表结构（含后续版本的列迁移）
+- 创建 `nouscanvas.db` 及全部表结构（含后续版本的列迁移）
 - 创建 `uploads/`（图片）
 - 第一个注册的账号会自动创建默认文档「我的思维导图」
 - 空库没有旧版 `shared` 文档，旧接口 `/api/document` 在首个账号认领前不可用；新前端不使用这些接口
@@ -167,10 +171,10 @@ sudo chown -R 1000:1000 server/data
 
 ```yaml
 volumes:
-  - mymind-data:/app/data
+  - nouscanvas-data:/app/data
 # 并在文件末尾声明：
 volumes:
-  mymind-data:
+  nouscanvas-data:
 ```
 
 macOS / Docker Desktop 的绑定挂载会自动映射权限，通常无需额外处理（本机已实测空目录可直接启动）。
@@ -180,8 +184,8 @@ macOS / Docker Desktop 的绑定挂载会自动映射权限，通常无需额外
 生产环境需要 HTTPS，否则登录 Cookie 不应以明文传输。设置：
 
 ```bash
-MYMIND_PUBLIC_URL=https://nouscanvas.com
-MYMIND_COOKIE_SECURE=1
+NOUSCANVAS_PUBLIC_URL=https://nouscanvas.com
+NOUSCANVAS_COOKIE_SECURE=1
 ```
 
 Caddy 示例：
@@ -201,7 +205,7 @@ location / {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-Host $host;
-    # Needed for MYMIND_TRUST_PROXY=1 (login rate limiting per real client IP).
+    # Needed for NOUSCANVAS_TRUST_PROXY=1 (login rate limiting per real client IP).
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
@@ -228,7 +232,7 @@ Docker Desktop（macOS/Windows）通常不需要额外处理。
 
 里面包含：
 
-- `mymind.db` SQLite 数据库
+- `nouscanvas.db` SQLite 数据库
 - `uploads/` 上传附件
 - `outbox/` 开发环境邮件
 - `backups/` 备份
@@ -237,27 +241,27 @@ Docker Desktop（macOS/Windows）通常不需要额外处理。
 
 ```bash
 mkdir -p backups
-tar czf "backups/mymind-$(date +%F).tar.gz" -C server/data .
+tar czf "backups/nouscanvas-$(date +%F).tar.gz" -C server/data .
 ```
 
 ## 5. 直接使用 Dockerfile
 
-sudo chown -R 1000:1000 /volume1/docker/mymind/data
-sudo chmod -R u+rwX /volume1/docker/mymind/data
+sudo chown -R 1000:1000 /volume1/docker/nouscanvas/data
+sudo chmod -R u+rwX /volume1/docker/nouscanvas/data
 
 ```bash
-docker build -t mymind .
+docker build -t nouscanvas .
 docker run -d \
-  --name mymind \
+  --name nouscanvas \
   --restart unless-stopped \
   -p 127.0.0.1:8787:8787 \
   --env-file config/env \
   -v "$PWD/server/data:/app/data" \
-  mymind
+  nouscanvas
 ```
 
 > 只在 `127.0.0.1` 上监听，HTTPS 由前面的反向代理负责；本机没有 HTTPS 时需要临时
-> `-e MYMIND_COOKIE_SECURE=0`，不要把它带进公网部署。
+> `-e NOUSCANVAS_COOKIE_SECURE=0`，不要把它带进公网部署。
 
 ## 6. 更新
 

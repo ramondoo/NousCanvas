@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverDir = path.resolve(__dirname, '..');
 const port = 9011 + Math.floor(Math.random() * 30);
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mymind-emailoff-'));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nouscanvas-emailoff-'));
 const base = 'http://127.0.0.1:' + port;
 const child = spawn(process.execPath, ['src/server.js'], {
   cwd: serverDir,
   // Empty value = the documented default (verification off).
-  env: { ...process.env, PORT: String(port), MYMIND_DATA_DIR: dataDir, AI_DISABLED: '1', MYMIND_EMAIL_VERIFICATION: '', NODE_ENV: 'development' },
+  env: { ...process.env, PORT: String(port), NOUSCANVAS_DATA_DIR: dataDir, AI_DISABLED: '1', NOUSCANVAS_EMAIL_VERIFICATION: '', NODE_ENV: 'development' },
   stdio: ['ignore', 'pipe', 'pipe']
 });
 let logs = '';

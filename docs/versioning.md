@@ -256,7 +256,7 @@ server/test/version-smoke.mjs
 - `hash`：规范化 JSON（键排序）sha256 前 12 位。
 - `stats`：`{ nodes, posts, added, removed, changed }`（相对父版本）。
 - 广播：`{ type:'version', docId, seq, id, message, authorName, createdAt, revision, stats }`。
-- 测试数据隔离：`MYMIND_DATA_DIR` 可指定临时数据目录。
+- 测试数据隔离：`NOUSCANVAS_DATA_DIR` 可指定临时数据目录。
 
 ### 16.2 错误
 - `400`：message 为空/超长、非法 id

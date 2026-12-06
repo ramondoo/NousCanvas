@@ -220,7 +220,7 @@ GET /api/health → { ok: true }
 ## 10. 目录规划（pnpm workspace）
 
 ```
-MyMind/
+NousCanvas/
 ├─ docs/
 │  ├─ requirements.md        # 需求定稿 v1.4
 │  ├─ architecture.md        # 本文

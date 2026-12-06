@@ -1,4 +1,4 @@
-/* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
+/* Nous Canvas M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
   var APP_VERSION = 'p5v20';
@@ -8,6 +8,10 @@
   var T = window.T || function (s) { return s; };
   // List separator for tag summaries: Chinese uses 、, English uses a comma.
   var TAG_SEP = (window.MMI18N && window.MMI18N.lang === 'en') ? ', ' : '、';
+  // Per-tab collaborator identity. The pre-rename key is still read once so an
+  // open tab keeps its client id after the rebrand.
+  var CLIENT_ID_KEY = 'nouscanvas-client-id';
+  var LEGACY_CLIENT_ID_KEY = 'mymind-client-id';
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
@@ -2559,7 +2563,7 @@
     recompute(); centerOnRoot(0.9);
     var t = 0;
     function step(delay, caption, fn) { t += delay; setTimeout(function () { demoSetCaption(caption); if (fn) fn(); }, t); }
-    step(500, T('MyMind 思维导图 · 演示'), null);
+    step(500, T('Nous Canvas 思维导图 · 演示'), null);
     step(900, T('选中「中心主题」'), function () {
       state.selectedIid = 'root'; state.selectedNodeId = state.doc.rootId;
       centerOnRoot(0.9); updateHUD(); recordVisit(state.doc.rootId, 'root');
@@ -2603,13 +2607,15 @@
     fromUrl = fromUrl.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
     if (fromUrl) {
       state.clientId = fromUrl;
-      try { sessionStorage.setItem('mymind-client-id', fromUrl); } catch (e) {}
+      try { sessionStorage.setItem(CLIENT_ID_KEY, fromUrl); } catch (e) {}
     } else {
-      try { state.clientId = sessionStorage.getItem('mymind-client-id') || ''; } catch (e) { state.clientId = ''; }
+      // Read the pre-rename key as a fallback so an open tab keeps its identity
+      // across the rebrand, then re-save under the new name.
+      try { state.clientId = sessionStorage.getItem(CLIENT_ID_KEY) || sessionStorage.getItem(LEGACY_CLIENT_ID_KEY) || ''; } catch (e) { state.clientId = ''; }
       if (!state.clientId) {
         state.clientId = 'c' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36);
-        try { sessionStorage.setItem('mymind-client-id', state.clientId); } catch (e) {}
       }
+      try { sessionStorage.setItem(CLIENT_ID_KEY, state.clientId); } catch (e) {}
     }
     var colors = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d'];
     var h = 0;
@@ -2626,9 +2632,9 @@
     if (u) u.textContent = state.user ? state.user.username : '';
     var st = document.getElementById('shareTitle');
     if (st) st.textContent = state.docTitle || '';
-    // Browser tab title: "MyMind · <文档名>" (or just "MyMind" with no document).
+    // Browser tab title: "Nous Canvas · <文档名>" (or just "Nous Canvas" with no document).
     var name = String(state.docTitle || '').trim();
-    document.title = name ? ('MyMind · ' + name) : 'MyMind';
+    document.title = name ? ('Nous Canvas · ' + name) : 'Nous Canvas';
   }
   function showAuth(show) {
     var p = document.getElementById('authPage');
@@ -3271,7 +3277,12 @@
       if (btn) { btn.disabled = false; btn.textContent = T('应用修改'); }
     });
   }
-  function crdtKey() { return 'mymind.yjs.' + (state.docId || 'shared'); }
+  // Offline CRDT cache key. The pre-rename prefix is still read once so edits
+  // that were made offline before the rebrand are not lost.
+  var CRDT_KEY_PREFIX = 'nouscanvas.yjs.';
+  var LEGACY_CRDT_KEY_PREFIX = 'mymind.yjs.';
+  function crdtKey() { return CRDT_KEY_PREFIX + (state.docId || 'shared'); }
+  function legacyCrdtKey() { return LEGACY_CRDT_KEY_PREFIX + (state.docId || 'shared'); }
   function hasCRDT() { return !!(window.MyCRDT && window.MyCRDT.Y && window.MyCRDT.createDoc); }
   function yB64(update) { return window.MyCRDT.toBase64(update); }
   function yFromB64(text) { return window.MyCRDT.fromBase64(text); }
@@ -3282,6 +3293,10 @@
     var key = crdtKey();
     var saved = null;
     try { saved = localStorage.getItem(key); } catch (e) {}
+    if (!saved) {
+      try { saved = localStorage.getItem(legacyCrdtKey()); } catch (e) { saved = null; }
+      if (saved) { try { localStorage.setItem(key, saved); } catch (e) {} }
+    }
     if (saved) { try { Y.applyUpdate(ydoc, yFromB64(saved), 'init'); } catch (e) {} }
     var projected = window.MyCRDT.project(ydoc);
     if (!projected || !projected.rootId || !projected.nodes[projected.rootId]) {

@@ -86,13 +86,13 @@ npm start
 
 ```bash
 cp config/env.example config/env      # 先准备配置文件
-docker build -t mymind:latest .
+docker build -t nouscanvas:latest .
 docker compose up -d
 ```
 
 同样打开 <http://localhost:8787>。打不开就看日志：`docker compose logs -f`。
 
-- 数据默认放在宿主机的 `/volume1/docker/mymind/data`（示例里是群晖的路径），换成自己的目录即可。
+- 数据默认放在宿主机的 `/volume1/docker/nouscanvas/data`（示例里是群晖的路径），换成自己的目录即可。
 - 如果容器写不进数据目录，在宿主机上执行 `sudo chown -R 1000:1000 <数据目录>`。
 
 ### 第一次使用
@@ -108,9 +108,20 @@ docker compose up -d
 | 配置 | 说明 |
 |---|---|
 | `AI_API_KEY` | 你的 AI 服务密钥；不想用 AI 就设 `AI_DISABLED=1`。默认接 DeepSeek，换别的服务改 `AI_BASE_URL` / `AI_MODEL`（用 Claude 时再加 `AI_API_STYLE=anthropic`） |
-| `MYMIND_COOKIE_SECURE` / `MYMIND_PUBLIC_URL` | 用 HTTPS 域名对外提供服务时设置；只在本地用就不用管 |
+| `NOUSCANVAS_COOKIE_SECURE` / `NOUSCANVAS_PUBLIC_URL` | 用 HTTPS 域名对外提供服务时设置；只在本地用就不用管 |
 
 配置文件里每一项都有注释，完整说明见 [docs/deploy.md](./docs/deploy.md)。
+
+### 从 MyMind 改名而来
+
+项目现在叫 Nous Canvas，代码、镜像名、数据文件名都换成了 `nouscanvas`。**已有部署不用改配置**：
+
+- 环境变量：`NOUSCANVAS_*` 优先，旧的 `MYMIND_*` 仍然生效（`config/env`、`docker-compose.yml` 都可以先不动）。
+- 数据库：启动时若发现旧的 `mymind.db`，会自动改名为 `nouscanvas.db`（只做一次）。
+- 登录态：旧的 `mymind_session` Cookie 仍能识别，并在下一次请求时自动换成 `nouscanvas_session`，不会把大家登出。
+- 浏览器本地：语言偏好、客户端标识、离线编辑缓存（`mymind.lang` / `mymind-client-id` / `mymind.yjs.*`）会读取一次并迁移到新的 `nouscanvas.*` 键。
+- 备份：新备份格式为 `nouscanvas-backup`、目录前缀 `nouscanvas-`，恢复演练仍然接受旧的 `mymind-backup` 备份。
+- Docker：镜像 / 容器 / 卷名改成了 `nouscanvas`；沿用旧数据卷时，把 `docker-compose.yml` 里的宿主机路径指回原目录即可。
 
 ## 备份
 
@@ -137,8 +148,8 @@ npm run restore:drill -- <备份目录> --cleanup
 
 ## 安全提示
 
-- 默认是本机 HTTP 访问。对外提供服务请放在 HTTPS 反向代理之后，并设置 `MYMIND_COOKIE_SECURE=1` 和 `MYMIND_PUBLIC_URL`；开启邮箱验证时 `MYMIND_PUBLIC_URL` 是必须的（否则验证链接的域名来自请求的 `Host` 头，可被伪造）。
-- 反向代理终止 TLS 时再打开 `MYMIND_TRUST_PROXY=1`，登录限流才会按真实客户端 IP 计数。
+- 默认是本机 HTTP 访问。对外提供服务请放在 HTTPS 反向代理之后，并设置 `NOUSCANVAS_COOKIE_SECURE=1` 和 `NOUSCANVAS_PUBLIC_URL`；开启邮箱验证时 `NOUSCANVAS_PUBLIC_URL` 是必须的（否则验证链接的域名来自请求的 `Host` 头，可被伪造）。
+- 反向代理终止 TLS 时再打开 `NOUSCANVAS_TRUST_PROXY=1`，登录限流才会按真实客户端 IP 计数。
 - 从源码直接运行时会读取 `spike/` 作为静态站点，`/tests/*`、`/run-tests.sh` 等测试文件已显式返回 404。
 - Docker 示例把 8787 映射到所有网卡（`8787:8787`）；只想本机访问就改成 `127.0.0.1:8787:8787`。
 - AI 密钥只放在 `config/env`（权限 600、不进版本库）或部署平台的环境变量里。万一泄露：先到服务商后台轮换密钥，再更新配置并重启容器（`docker compose up -d --force-recreate`）。

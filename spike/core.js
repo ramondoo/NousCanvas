@@ -1,5 +1,5 @@
 /*
- * MyMind M0 spike core v2 (classic script -> global MM).
+ * Nous Canvas M0 spike core v2 (classic script -> global MM).
  * Supports normal children AND reference children (reuse a node/subtree, DAG).
  * Projection expands placements into an instance tree; layout works on instances.
  * Pure logic, no DOM.

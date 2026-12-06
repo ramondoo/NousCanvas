@@ -9,12 +9,12 @@ import { DatabaseSync } from 'node:sqlite';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverDir = path.resolve(__dirname, '..');
 const port = 8971 + Math.floor(Math.random() * 20);
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mymind-auth-'));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nouscanvas-auth-'));
 const base = 'http://127.0.0.1:' + port;
 const child = spawn(process.execPath, ['src/server.js'], {
   cwd: serverDir,
   // This suite covers the opt-in email verification flow explicitly.
-  env: { ...process.env, PORT: String(port), MYMIND_DATA_DIR: dataDir, AI_DISABLED: '1', MYMIND_EMAIL_VERIFICATION: '1' },
+  env: { ...process.env, PORT: String(port), NOUSCANVAS_DATA_DIR: dataDir, AI_DISABLED: '1', NOUSCANVAS_EMAIL_VERIFICATION: '1' },
   stdio: ['ignore', 'pipe', 'pipe']
 });
 let logs = '';
@@ -105,7 +105,7 @@ try {
   const verList = await req('c', '/api/documents/' + doc2.id + '/versions');
 
   // Legacy shared doc must be claimed by the next verified registration when owner_id is NULL.
-  const db = new DatabaseSync(path.join(dataDir, 'mymind.db'));
+  const db = new DatabaseSync(path.join(dataDir, 'nouscanvas.db'));
   db.prepare("INSERT OR IGNORE INTO documents (id, schema_version, content, revision, updated_at, owner_id, title) VALUES ('shared', 1, ?, 5, ?, NULL, NULL)")
     .run(JSON.stringify({ rootId: 'root', nodes: { root: { id: 'root', parentId: null, text: 'Legacy', children: [], refs: [], collapsed: false, post: '' } } }), Date.now());
   db.close();

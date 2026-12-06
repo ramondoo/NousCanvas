@@ -15,9 +15,9 @@ const keep = process.argv.includes('--keep');
 const PORT = 8799;
 const DRIVER_PORT = 46001;
 const BASE = 'http://127.0.0.1:' + PORT;
-const WORK = path.join(os.tmpdir(), 'mymind-demo');
+const WORK = path.join(os.tmpdir(), 'nouscanvas-demo');
 const FRAMES = path.join(WORK, 'frames');
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mymind-demo-data-'));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nouscanvas-demo-data-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log('[demo]', ...a);
 
@@ -55,7 +55,7 @@ let server = null;
 async function startServer() {
   server = spawn(process.execPath, ['src/server.js'], {
     cwd: path.join(root, 'server'),
-    env: { ...process.env, PORT: String(PORT), MYMIND_DATA_DIR: dataDir, AI_DISABLED: '1', MYMIND_EMAIL_VERIFICATION: '', NODE_ENV: 'development' },
+    env: { ...process.env, PORT: String(PORT), NOUSCANVAS_DATA_DIR: dataDir, AI_DISABLED: '1', NOUSCANVAS_EMAIL_VERIFICATION: '', NODE_ENV: 'development' },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let logs = '';
@@ -69,8 +69,8 @@ async function startServer() {
 }
 
 async function seed() {
-  const email = 'demo@mymind.local';
-  const password = 'mymind-demo-2026';
+  const email = 'demo@nouscanvas.local';
+  const password = 'nouscanvas-demo-2026';
   const reg = await fetch(BASE + '/api/auth/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

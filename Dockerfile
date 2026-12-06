@@ -1,6 +1,6 @@
 FROM node:24-alpine
 
-LABEL org.opencontainers.image.title="MyMind" \
+LABEL org.opencontainers.image.title="Nous Canvas" \
       org.opencontainers.image.description="Self-hosted mind-map app with realtime collaboration"
 
 ENV NODE_ENV=production
@@ -23,7 +23,7 @@ VOLUME ["/app/data"]
 
 USER node
 ENV PORT=8787 \
-    MYMIND_DATA_DIR=/app/data
+    NOUSCANVAS_DATA_DIR=/app/data
 
 EXPOSE 8787
 

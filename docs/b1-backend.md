@@ -21,7 +21,7 @@ PUT  /api/document            body { schemaVersion, content } -> { ok, updatedAt
 GET  /api/health              -> { ok: true }
 ```
 存储：SQLite 表 `documents`，单行 `id='shared'`，`content` 为整份文档 JSON。
-数据库文件：`server/data/mymind.db`（已加入 .gitignore）。
+数据库文件：`server/data/nouscanvas.db`（已加入 .gitignore）。
 
 ## 前端行为（B1）
 - 启动 `fetch /api/document`：有内容则加载；为空则生成 80 节点样例并立即保存。

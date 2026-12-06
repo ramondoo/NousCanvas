@@ -9,11 +9,11 @@ import { WebSocket } from 'ws';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverDir = path.resolve(__dirname, '..');
 const port = 8791 + Math.floor(Math.random() * 80);
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mymind-ver-'));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nouscanvas-ver-'));
 const base = `http://127.0.0.1:${port}`;
 const child = spawn(process.execPath, ['src/server.js'], {
   cwd: serverDir,
-  env: { ...process.env, PORT: String(port), MYMIND_DATA_DIR: dataDir, AI_DISABLED: '1' },
+  env: { ...process.env, PORT: String(port), NOUSCANVAS_DATA_DIR: dataDir, AI_DISABLED: '1' },
   stdio: ['ignore', 'pipe', 'pipe']
 });
 let logs = '';

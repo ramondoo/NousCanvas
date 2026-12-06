@@ -8,15 +8,23 @@ import { fileURLToPath } from 'node:url';
 
 const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mymind-config-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nouscanvas-config-'));
 const envFile = path.join(root, 'custom.env');
-fs.writeFileSync(envFile, 'MYMIND_EMAIL_VERIFICATION=1\nMYMIND_SMTP_PORT=2525\n');
+fs.writeFileSync(envFile, 'NOUSCANVAS_EMAIL_VERIFICATION=1\nNOUSCANVAS_SMTP_PORT=2525\n');
 
 // Start from a clean slate: inherited values would silently win over the file
 // and make these cases meaningless.
 const baseEnv = { ...process.env };
-for (const key of ['MYMIND_CONFIG_FILE', 'MYMIND_EMAIL_VERIFICATION', 'MYMIND_SMTP_HOST',
-  'MYMIND_SMTP_USER', 'MYMIND_SMTP_FROM', 'AI_DISABLED', 'MYMIND_AI_DISABLED', 'AI_API_KEY']) {
+for (const key of ['NOUSCANVAS_CONFIG_FILE', 'MYMIND_CONFIG_FILE',
+  'NOUSCANVAS_DATA_DIR', 'MYMIND_DATA_DIR',
+  'NOUSCANVAS_EMAIL_VERIFICATION', 'MYMIND_EMAIL_VERIFICATION',
+  'NOUSCANVAS_SMTP_HOST', 'MYMIND_SMTP_HOST',
+  'NOUSCANVAS_SMTP_PORT', 'MYMIND_SMTP_PORT',
+  'NOUSCANVAS_SMTP_USER', 'MYMIND_SMTP_USER',
+  'NOUSCANVAS_SMTP_FROM', 'MYMIND_SMTP_FROM',
+  'NOUSCANVAS_PUBLIC_URL', 'MYMIND_PUBLIC_URL',
+  'NOUSCANVAS_ALLOWED_HOSTS', 'MYMIND_ALLOWED_HOSTS',
+  'AI_DISABLED', 'NOUSCANVAS_AI_DISABLED', 'MYMIND_AI_DISABLED', 'AI_API_KEY']) {
   delete baseEnv[key];
 }
 
@@ -28,7 +36,7 @@ function launch(env, tag) {
     env: {
       ...baseEnv,
       PORT: String(port),
-      MYMIND_DATA_DIR: dataDir,
+      NOUSCANVAS_DATA_DIR: dataDir,
       NODE_ENV: 'development',
       ...env
     },
@@ -67,26 +75,26 @@ let ok = false;
 let out = {};
 try {
   // 1. Environment absent -> the config file is used.
-  const fromFile = launch({ MYMIND_CONFIG_FILE: envFile, AI_DISABLED: '1' }, 'file');
+  const fromFile = launch({ NOUSCANVAS_CONFIG_FILE: envFile, AI_DISABLED: '1' }, 'file');
   const h1 = await health(fromFile);
   await stop(fromFile);
 
   // 2. Environment present -> it wins over the same file.
-  const fromEnv = launch({ MYMIND_CONFIG_FILE: envFile, AI_DISABLED: '1', MYMIND_EMAIL_VERIFICATION: '0' }, 'env');
+  const fromEnv = launch({ NOUSCANVAS_CONFIG_FILE: envFile, AI_DISABLED: '1', NOUSCANVAS_EMAIL_VERIFICATION: '0' }, 'env');
   const h2 = await health(fromEnv);
   await stop(fromEnv);
 
   // 3. No file, required value missing -> exit 1 with an actionable message.
-  const missing = launch({ MYMIND_CONFIG_FILE: path.join(root, 'nope.env'), AI_DISABLED: '' }, 'missing');
+  const missing = launch({ NOUSCANVAS_CONFIG_FILE: path.join(root, 'nope.env'), AI_DISABLED: '' }, 'missing');
   const r3 = await expectExit(missing);
 
   // 4. No file, only optional values -> code defaults, healthy startup.
-  const noFile = launch({ MYMIND_CONFIG_FILE: path.join(root, 'nope.env'), AI_DISABLED: '1' }, 'no-file');
+  const noFile = launch({ NOUSCANVAS_CONFIG_FILE: path.join(root, 'nope.env'), AI_DISABLED: '1' }, 'no-file');
   const h4 = await health(noFile);
   await stop(noFile);
 
   // 5. A config file that exists but cannot be read must fail loudly.
-  const broken = launch({ MYMIND_CONFIG_FILE: root, AI_DISABLED: '1' }, 'broken');
+  const broken = launch({ NOUSCANVAS_CONFIG_FILE: root, AI_DISABLED: '1' }, 'broken');
   const r5 = await expectExit(broken);
 
   out = {

@@ -83,7 +83,7 @@ nodes: Y.Map<nodeId, Y.Map {
 - 远端更新：`onYDocUpdate` 重新投影 `state.doc`、`recompute()`、刷新撤销按钮。
 - 本地更新：不重投影，直接发送增量。
 - 只读预览期间：远端更新仍合并进 Y.Doc，但不覆盖预览 `state.doc`，只标记“工作区已更新”；退出预览时从 Y.Doc 投影回当前文档。
-- 离线：每个 Yjs update 写入 `localStorage['mymind.yjs.<docId>']`；重连发送完整状态。
+- 离线：每个 Yjs update 写入 `localStorage['nouscanvas.yjs.<docId>']`；重连发送完整状态。
 - 撤销：`Y.UndoManager` 的 `trackedOrigins = new Set(['local'])`；远端更新不进入本地撤销栈。
 
 ## 5. 服务端细节
@@ -110,9 +110,9 @@ CRDT/WS 集成测试（需要临时服务，避免真实数据）：
 
 ```bash
 cd server
-PORT=8893 MYMIND_DATA_DIR=/tmp/mymind-crdt npm start
+PORT=8893 NOUSCANVAS_DATA_DIR=/tmp/nouscanvas-crdt npm start
 # 另一个终端
-MYMIND_BASE=http://127.0.0.1:8893 npm run test:crdt
+NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:crdt
 ```
 
 覆盖：

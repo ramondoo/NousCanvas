@@ -88,8 +88,10 @@ const backupDir = path.resolve(backupArg);
 const manifestPath = path.join(backupDir, 'manifest.json');
 if (!fs.existsSync(manifestPath)) fail('manifest.json not found in ' + backupDir);
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-if (manifest.format !== 'mymind-backup') fail('unsupported manifest format');
-const dbName = (manifest.db && manifest.db.file) || 'mymind.db';
+// Accept both manifest formats: backups taken before the rebrand carry
+// 'mymind-backup' and a mymind.db file name.
+if (manifest.format !== 'nouscanvas-backup' && manifest.format !== 'mymind-backup') fail('unsupported manifest format');
+const dbName = (manifest.db && manifest.db.file) || 'nouscanvas.db';
 const sourceDb = path.resolve(backupDir, dbName);
 if (!sourceDb.startsWith(backupDir + path.sep)) fail('invalid db path in manifest');
 if (!fs.existsSync(sourceDb)) fail('backup db missing: ' + sourceDb);
@@ -112,25 +114,27 @@ const explicitTarget = option('target');
 const force = flag('force');
 const cleanup = flag('cleanup');
 const noStart = flag('no-start');
-const liveDataDir = path.resolve(process.env.MYMIND_DATA_DIR || path.join(serverDir, 'data'));
+const liveDataDir = path.resolve(process.env.NOUSCANVAS_DATA_DIR || process.env.MYMIND_DATA_DIR || path.join(serverDir, 'data'));
 let target, temporary = false;
 if (explicitTarget) {
   target = path.resolve(explicitTarget);
   if (target === liveDataDir) console.error('WARN: target is the live data dir; stop the live server before restoring.');
-  const oldDb = path.join(target, 'mymind.db');
+  const oldDbs = [path.join(target, 'nouscanvas.db'), path.join(target, 'mymind.db')];
   const oldUploads = path.join(target, 'uploads');
-  const occupied = fs.existsSync(oldDb) || fs.existsSync(oldUploads);
-  if (occupied && !force) fail('target already has mymind.db/uploads; pass --force only after stopping the live server');
+  const occupied = oldDbs.some((p) => fs.existsSync(p)) || fs.existsSync(oldUploads);
+  if (occupied && !force) fail('target already has nouscanvas.db/uploads; pass --force only after stopping the live server');
   if (occupied) {
-    for (const f of [oldDb, oldDb + '-wal', oldDb + '-shm']) { try { fs.rmSync(f, { force: true }); } catch {} }
+    for (const base of oldDbs) {
+      for (const f of [base, base + '-wal', base + '-shm', base + '-journal']) { try { fs.rmSync(f, { force: true }); } catch {} }
+    }
     try { fs.rmSync(oldUploads, { recursive: true, force: true }); } catch {}
   }
   fs.mkdirSync(target, { recursive: true });
 } else {
-  target = fs.mkdtempSync(path.join(os.tmpdir(), 'mymind-restore-'));
+  target = fs.mkdtempSync(path.join(os.tmpdir(), 'nouscanvas-restore-'));
   temporary = true;
 }
-const targetDb = path.join(target, 'mymind.db');
+const targetDb = path.join(target, 'nouscanvas.db');
 const targetUploads = path.join(target, 'uploads');
 const started = Date.now();
 fs.copyFileSync(sourceDb, targetDb);
@@ -161,7 +165,7 @@ try {
     const base = 'http://127.0.0.1:' + port;
     child = spawn(process.execPath, ['src/server.js'], {
       cwd: serverDir,
-      env: { ...process.env, PORT: String(port), MYMIND_DATA_DIR: target, AI_DISABLED: '1' },
+      env: { ...process.env, PORT: String(port), NOUSCANVAS_DATA_DIR: target, AI_DISABLED: '1' },
       stdio: ['ignore', 'pipe', 'pipe']
     });
     child.stdout.on('data', (d) => { logs += String(d); });
@@ -190,7 +194,7 @@ try {
             .run(doc.id, uid, 'editor', now);
           db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
             .run(tokenHash, uid, now + 3600000, now);
-          drillCookie = 'mymind_session=' + token;
+          drillCookie = 'nouscanvas_session=' + token;
           drillDocId = doc.id;
         }
       } finally { db.close(); }
