@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v16';
+  var APP_VERSION = 'p5v17';
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
@@ -706,7 +706,7 @@
     }
     items.push({ label: tagMenuLabel, action: function () { choose(); openTagModal(nodeId); } });
     items.push({ sep: true });
-    items.push({ label: '复制子树', disabled: nodeId === state.doc.rootId, action: function () { choose(); copySelected(); } });
+    items.push({ label: '复制子树', action: function () { choose(); copySelected(); } });
     items.push({ label: '粘贴为子节点', disabled: !state.clipboardData, action: function () { choose(); pasteIntoSelected(); } });
     if (nodeId !== state.doc.rootId) items.push({ label: '剪切子树', action: function () { choose(); cutSelected(); } });
     items.push({ sep: true });
@@ -931,10 +931,6 @@
   function copySelected() {
     var nid = state.selectedNodeId;
     if (!nid || !state.doc.nodes[nid]) return;
-    // The root represents the whole document; copying it would paste an entire
-    // document snapshot inside a descendant (and its refs back into the tree),
-    // which explodes the instance tree. Treat it like cut: not copyable.
-    if (nid === state.doc.rootId) return;
     state.clipboardData = MM.serializeSubtree(state.doc, nid);
   }
   function fallbackCopyText(text) {
