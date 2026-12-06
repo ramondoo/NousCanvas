@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v14';
+  var APP_VERSION = 'p5v15';
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
@@ -676,7 +676,7 @@
     var home = findHomeInstance(nodeId);
     function choose() { setSelOnly(instanceId); }
     if (state.readOnly) {
-      var ro = [{ header: true, label: node.text }];
+      var ro = [];
       ro.push({ label: '只看这个分支', action: function () { setFocus(instanceId); } });
       if (home && home !== instanceId) ro.push({ label: '打开原始节点', action: function () { setFocus(home); } });
       if (node.post && String(node.post).trim()) ro.push({ label: '查看帖子…', action: function () { choose(); openPostEditor(nodeId); } });
@@ -690,14 +690,14 @@
       ro.push({ label: '返回当前文档', action: exitPreview });
       return ro;
     }
-    var items = [{ header: true, label: node.text }];
+    var items = [];
     items.push({ label: '新增子节点', action: function () { choose(); addChildToSelected(); } });
     if (nodeId !== state.doc.rootId) {
       items.push({ label: '新增同级节点', action: function () { choose(); addSiblingToSelected(); } });
       items.push({ label: '删除节点', action: function () { choose(); deleteSelected(); } });
     }
     items.push({ label: '重命名', action: function () { choose(); startRename(); } });
-    items.push({ label: '编辑帖子…', action: function () { choose(); openPostEditor(nodeId); } });
+    items.push({ label: '编辑详情…', action: function () { choose(); openPostEditor(nodeId); } });
     var menuTags = MM.nodeTags(node);
     var tagMenuLabel = '标签…';
     if (menuTags.length) {
@@ -707,7 +707,7 @@
     items.push({ label: tagMenuLabel, action: function () { choose(); openTagModal(nodeId); } });
     items.push({ sep: true });
     items.push({ label: '复制子树', action: function () { choose(); copySelected(); } });
-    items.push({ label: '粘贴为子节点', action: function () { choose(); pasteIntoSelected(); } });
+    items.push({ label: '粘贴为子节点', disabled: !state.clipboardData, action: function () { choose(); pasteIntoSelected(); } });
     if (nodeId !== state.doc.rootId) items.push({ label: '剪切子树', action: function () { choose(); cutSelected(); } });
     items.push({ sep: true });
     items.push({ label: '只看这个分支', action: function () { setFocus(instanceId); } });
