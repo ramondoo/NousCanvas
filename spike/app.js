@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v4';
+  var APP_VERSION = 'p5v5';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -41,6 +41,7 @@
     postNodeId: null, postEditor: null, postBefore: null, postDirty: false, milkdownPromise: null,
     tagNodeId: null, tagBefore: null, tagDirty: false, tagResults: [],
     searchName: '', searchIncludeTags: [], searchExcludeTags: [], searchTagSuggestions: [],
+    tagFilterInclude: [], tagFilterExclude: [],
     readOnly: false, previewVersion: null, previewStale: false,
     versions: [], versionsOpen: false, versionsBusy: false, aiOpen: false,
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
@@ -112,7 +113,22 @@
   function recompute() {
     state.instTree = MM.buildInstanceTree(state.doc, {});
     if (state.focusInstanceId && !state.instTree.instances[state.focusInstanceId]) state.focusInstanceId = null;
-    state.view = MM.applyView(state.doc, state.instTree, { focusInstanceId: state.focusInstanceId, depthLimit: state.depthLimit });
+    var tagFilter = null;
+    if (state.doc && (state.tagFilterInclude.length || state.tagFilterExclude.length)) {
+      tagFilter = MM.filterVisibleNodes(state.doc, {
+        includeTags: state.tagFilterInclude,
+        excludeTags: state.tagFilterExclude
+      });
+    }
+    if (tagFilter && state.focusInstanceId) {
+      var focusInst = state.instTree.instances[state.focusInstanceId];
+      if (!focusInst || !tagFilter.visible[focusInst.nodeId]) state.focusInstanceId = null;
+    }
+    state.view = MM.applyView(state.doc, state.instTree, {
+      focusInstanceId: state.focusInstanceId,
+      depthLimit: state.depthLimit,
+      visibleNodes: tagFilter ? tagFilter.visible : null
+    });
     var t0 = now();
     state.layoutResult = MM.layout(state.doc, state.view, state.mode);
     state.layoutMs = now() - t0;
@@ -218,8 +234,9 @@
     var saveMap = { idle: '未保存', saving: '保存中…', saved: '已保存', error: '保存失败', offline: '离线' };
     var saveText = state.readOnly ? '' : (saveMap[state.saveStatus] || '');
     var roText = state.readOnly ? ' · 只读预览' + (state.previewVersion ? ' v' + state.previewVersion.seq : '') : '';
+    var filterText = tagFilterActive() ? ' · 标签过滤 ' + (state.tagFilterInclude.length + state.tagFilterExclude.length) : '';
     hudEl.textContent = state.mode + ' · 可见实例 ' + vis + '/' + inst + ' · 节点 ' + total +
-      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 在线 ' + online + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps · v' + APP_VERSION + (saveText ? ' · ' + saveText : '') + roText;
+      ' · 引用 ' + state.refCount + ' · 选中 ' + selCount + ' · 在线 ' + online + ' · 布局 ' + state.layoutMs.toFixed(1) + 'ms · ' + fps + ' fps · v' + APP_VERSION + filterText + (saveText ? ' · ' + saveText : '') + roText;
     if (state.ws && state.ws.readyState === 1 && state.selectedNodeId !== state.lastPresenceNodeId) sendPresence();
   }
 
@@ -627,6 +644,10 @@
     }
     if (!document.getElementById('tagModal').hidden) {
       if (e.key === 'Escape') { e.preventDefault(); closeTagModal(); }
+      return;
+    }
+    if (!document.getElementById('tagFilterModal').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeTagFilterModal(); }
       return;
     }
     if (!document.getElementById('searchModal').hidden) {
@@ -1402,6 +1423,152 @@
       })(list[i]);
     }
   }
+  // ---------------------- canvas tag filter (view only) ----------------------
+  function tagFilterActive() { return state.tagFilterInclude.length > 0 || state.tagFilterExclude.length > 0; }
+  function tagFilterSelectedNames() { return state.tagFilterInclude.concat(state.tagFilterExclude); }
+  function hideTagFilterSuggest() {
+    var box = document.getElementById('tagFilterSuggest');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+  }
+  function applyTagFilterView() {
+    recompute();
+    if (state.layoutResult && state.layoutResult.count) fitView();
+  }
+  function renderTagFilterChips() {
+    var box = document.getElementById('tagFilterChips');
+    if (!box) return;
+    box.innerHTML = '';
+    function addChip(name, exclude) {
+      var chip = document.createElement('span');
+      chip.className = 'search-tag-chip' + (exclude ? ' exclude' : '');
+      chip.title = exclude ? '不包含：' + name : '包含：' + name;
+      var label = document.createElement('span');
+      label.textContent = name;
+      var btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'tag-remove'; btn.title = '删除过滤条件';
+      btn.setAttribute('aria-label', '删除过滤条件 ' + name);
+      btn.textContent = '×';
+      btn.addEventListener('click', function () { removeTagFilter(name, exclude, true); });
+      chip.appendChild(label); chip.appendChild(btn);
+      box.appendChild(chip);
+    }
+    var i;
+    for (i = 0; i < state.tagFilterInclude.length; i++) addChip(state.tagFilterInclude[i], false);
+    for (i = 0; i < state.tagFilterExclude.length; i++) addChip(state.tagFilterExclude[i], true);
+  }
+  function renderTagFilterBar() {
+    var bar = document.getElementById('tagFilterBar');
+    if (!bar) return;
+    bar.innerHTML = '';
+    if (!tagFilterActive()) { bar.hidden = true; return; }
+    var label = document.createElement('span');
+    label.className = 'tag-filter-label';
+    label.textContent = '标签过滤';
+    bar.appendChild(label);
+    function addChip(name, exclude) {
+      var chip = document.createElement('span');
+      chip.className = 'search-tag-chip' + (exclude ? ' exclude' : '');
+      chip.title = exclude ? '不包含：' + name : '包含：' + name;
+      var text = document.createElement('span');
+      text.textContent = name;
+      var btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'tag-remove'; btn.title = '删除过滤条件';
+      btn.setAttribute('aria-label', '删除过滤条件 ' + name);
+      btn.textContent = '×';
+      btn.addEventListener('click', function () { removeTagFilter(name, exclude, true); });
+      chip.appendChild(text); chip.appendChild(btn);
+      bar.appendChild(chip);
+    }
+    var i;
+    for (i = 0; i < state.tagFilterInclude.length; i++) addChip(state.tagFilterInclude[i], false);
+    for (i = 0; i < state.tagFilterExclude.length; i++) addChip(state.tagFilterExclude[i], true);
+    bar.hidden = false;
+  }
+  function clearTagFilter(refit) {
+    state.tagFilterInclude = [];
+    state.tagFilterExclude = [];
+    var input = document.getElementById('tagFilterInput');
+    if (input) input.value = '';
+    hideTagFilterSuggest();
+    renderTagFilterChips();
+    renderTagFilterBar();
+    if (refit) applyTagFilterView();
+  }
+  function openTagFilterModal() {
+    if (state.editingInput) state.editingInput.blur();
+    renderTagFilterChips();
+    var input = document.getElementById('tagFilterInput');
+    if (input) input.value = '';
+    hideTagFilterSuggest();
+    document.getElementById('tagFilterModal').hidden = false;
+    if (input) { try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); } }
+  }
+  function closeTagFilterModal() {
+    hideModal('tagFilterModal');
+    hideTagFilterSuggest();
+  }
+
+  function renderTagFilterSuggestions(keyword) {
+    var box = document.getElementById('tagFilterSuggest');
+    if (!box) return;
+    box.innerHTML = '';
+    var raw = String(keyword == null ? '' : keyword).trim();
+    if (!raw) { box.hidden = true; return; }
+    var list = MM.tagSuggestionsForSearch(state.doc, raw, tagFilterSelectedNames(), 8);
+    if (!list.length) {
+      var empty = document.createElement('div');
+      empty.className = 'tag-empty';
+      empty.textContent = '没有匹配的标签';
+      box.appendChild(empty); box.hidden = false; return;
+    }
+    for (var i = 0; i < list.length; i++) {
+      (function (item) {
+        var row = document.createElement('div');
+        row.className = 'search-tag-option';
+        var name = document.createElement('span');
+        name.className = 't-name'; name.textContent = item.name;
+        var meta = document.createElement('span');
+        meta.className = 't-meta'; meta.textContent = '已有 ' + item.count + ' 个节点';
+        var inc = document.createElement('button');
+        inc.type = 'button'; inc.className = 't-pick include'; inc.textContent = '包含';
+        inc.addEventListener('click', function () { addTagFilter(item.name, false); });
+        var exc = document.createElement('button');
+        exc.type = 'button'; exc.className = 't-pick exclude'; exc.textContent = '不包含';
+        exc.addEventListener('click', function () { addTagFilter(item.name, true); });
+        row.appendChild(name); row.appendChild(meta); row.appendChild(inc); row.appendChild(exc);
+        box.appendChild(row);
+      })(list[i]);
+    }
+    box.hidden = false;
+  }
+  function addTagFilter(name, exclude) {
+    name = String(name == null ? '' : name).replace(/^[#＃]+/, '').trim();
+    if (!name) return;
+    var key = name.toLowerCase();
+    state.tagFilterInclude = state.tagFilterInclude.filter(function (x) { return x.toLowerCase() !== key; });
+    state.tagFilterExclude = state.tagFilterExclude.filter(function (x) { return x.toLowerCase() !== key; });
+    (exclude ? state.tagFilterExclude : state.tagFilterInclude).push(name);
+    var input = document.getElementById('tagFilterInput');
+    if (input) input.value = '';
+    hideTagFilterSuggest();
+    renderTagFilterChips();
+    renderTagFilterBar();
+    applyTagFilterView();
+    if (input) { try { input.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function removeTagFilter(name, exclude, refit) {
+    var key = String(name == null ? '' : name).toLowerCase();
+    var list = exclude ? state.tagFilterExclude : state.tagFilterInclude;
+    var keep = [];
+    for (var i = 0; i < list.length; i++) if (list[i].toLowerCase() !== key) keep.push(list[i]);
+    if (exclude) state.tagFilterExclude = keep; else state.tagFilterInclude = keep;
+    renderTagFilterChips();
+    renderTagFilterBar();
+    var input = document.getElementById('tagFilterInput');
+    if (input) renderTagFilterSuggestions(input.value);
+    if (refit) applyTagFilterView();
+  }
+
   // Find a node in the current view (any placement), else focus its home
   // instance, then select + center it. Returns the instance id or null.
   function selectNode(nodeId) {
@@ -1788,6 +1955,10 @@
         items.push({ label: d === 0 ? '全部' : d + ' 层', checked: state.depthLimit === d, action: function () { setDepthLimit(d); } });
       })(depths[i]);
     }
+    items.push({ sep: true });
+    items.push({ header: true, label: '标签过滤' });
+    items.push({ label: tagFilterActive() ? '按标签过滤…（已启用）' : '按标签过滤…', action: openTagFilterModal });
+    items.push({ label: '清除标签过滤', disabled: !tagFilterActive(), action: function () { clearTagFilter(true); } });
     items.push({ sep: true });
     items.push({ label: '适配视图', action: fitView });
     var r = btn.getBoundingClientRect();
@@ -2192,6 +2363,46 @@
   document.getElementById('searchTagBox').addEventListener('click', function (e) {
     if (e.target === this || e.target.id === 'searchTagChips') searchTagEl.focus();
   });
+  var tagFilterInputEl = document.getElementById('tagFilterInput');
+  var tagFilterSuggestEl = document.getElementById('tagFilterSuggest');
+  document.getElementById('tagFilterDone').addEventListener('click', closeTagFilterModal);
+  document.getElementById('tagFilterClear').addEventListener('click', function () {
+    clearTagFilter(true);
+    tagFilterInputEl.value = '';
+    try { tagFilterInputEl.focus({ preventScroll: true }); } catch (e) {}
+  });
+  document.getElementById('tagFilterModal').addEventListener('mousedown', function (e) { if (e.target === this) closeTagFilterModal(); });
+  bindComposition(tagFilterInputEl);
+  tagFilterInputEl.addEventListener('input', function () { renderTagFilterSuggestions(tagFilterInputEl.value); });
+  tagFilterInputEl.addEventListener('focus', function () { renderTagFilterSuggestions(tagFilterInputEl.value); });
+  tagFilterInputEl.addEventListener('blur', function () {
+    setTimeout(function () {
+      if (document.activeElement !== tagFilterInputEl) hideTagFilterSuggest();
+    }, 120);
+  });
+  tagFilterSuggestEl.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  tagFilterInputEl.addEventListener('keydown', function (e) {
+    if (e.isComposing || e.keyCode === 229 || tagFilterInputEl._composing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      if (tagFilterSuggestEl && !tagFilterSuggestEl.hidden) hideTagFilterSuggest();
+      else closeTagFilterModal();
+      return;
+    }
+    if (e.key === 'Backspace' && !tagFilterInputEl.value) {
+      if (state.tagFilterExclude.length) { e.preventDefault(); e.stopPropagation(); removeTagFilter(state.tagFilterExclude[state.tagFilterExclude.length - 1], true, true); }
+      else if (state.tagFilterInclude.length) { e.preventDefault(); e.stopPropagation(); removeTagFilter(state.tagFilterInclude[state.tagFilterInclude.length - 1], false, true); }
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault(); e.stopPropagation();
+      var list = MM.tagSuggestionsForSearch(state.doc, tagFilterInputEl.value, tagFilterSelectedNames(), 8);
+      if (list.length) addTagFilter(list[0].name, false);
+    }
+  });
+  document.getElementById('tagFilterBox').addEventListener('click', function (e) {
+    if (e.target === this || e.target.id === 'tagFilterChips') tagFilterInputEl.focus();
+  });
   bindComposition(document.getElementById('refSearch'));
   document.getElementById('tagClose').addEventListener('click', closeTagModal);
   document.getElementById('tagModal').addEventListener('mousedown', function (e) { if (e.target === this) closeTagModal(); });
@@ -2546,6 +2757,7 @@
     state.docTitle = info ? info.title : '';
     state.role = info ? info.role : null;
     state.diffRun++;
+    clearTagFilter(false);
     setReadOnlyUI(); renderPreviewBanner();
     var dm = document.getElementById('docsModal'); if (dm) dm.hidden = true;
     var nm = document.getElementById('newDocModal'); if (nm) nm.hidden = true;

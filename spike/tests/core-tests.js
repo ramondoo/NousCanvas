@@ -305,6 +305,30 @@
   eq(MM.tagSuggestionsForSearch(ts, '', [], 8).length, 0, 'search tag suggestions stay hidden for empty input');
   eq(MM.tagSuggestionsForSearch(ts, '标签a', [], 8).map(function (x) { return x.name; }).join(',').indexOf('标签A') >= 0, true, 'search tag suggestions are case-insensitive');
 
+  // ---- canvas tag filter: matches + ancestors + descendants, exclude prunes subtree ----
+  eq(MM.filterVisibleNodes(ts, {}), null, 'no tag filter returns null');
+  var fB = MM.filterVisibleNodes(ts, { includeTags: ['标签B'] });
+  eq(Object.keys(fB.visible).sort().join(','), 'A,A1,A1x,A2,R', 'include filter keeps match, descendants and ancestor path');
+  eq(fB.matchCount, 2, 'include filter counts matching nodes');
+  var fC = MM.filterVisibleNodes(ts, { includeTags: ['标签C'] });
+  eq(Object.keys(fC.visible).sort().join(','), 'B,B1,R', 'include filter prunes other branches');
+  var fx = base();
+  MM.addNodeTag(fx, 'A', 'x');
+  MM.addNodeTag(fx, 'A1', 'x'); MM.addNodeTag(fx, 'A1', 'y');
+  MM.addNodeTag(fx, 'B', 'y');
+  MM.addNodeTag(fx, 'B1', 'x');
+  var fEx = MM.filterVisibleNodes(fx, { excludeTags: ['y'] });
+  eq(Object.keys(fEx.visible).sort().join(','), 'A,A2,R', 'exclude filter hides the tagged node and its whole subtree');
+  var fIncEx = MM.filterVisibleNodes(fx, { includeTags: ['x'], excludeTags: ['y'] });
+  eq(Object.keys(fIncEx.visible).sort().join(','), 'A,A2,R', 'include + exclude keeps matches outside pruned subtrees');
+  var fNone = MM.filterVisibleNodes(fx, { includeTags: ['不存在'] });
+  eq(Object.keys(fNone.visible).join(','), 'R', 'no include match keeps the root only');
+  var fView = MM.applyView(ts, MM.buildInstanceTree(ts, {}), { visibleNodes: fB.visible });
+  var fIds = {};
+  for (var fIid in fView.nodeOf) fIds[fView.nodeOf[fIid]] = true;
+  eq(Object.keys(fIds).sort().join(','), 'A,A1,A1x,A2,R', 'applyView drops instances outside the filtered node set');
+
+
   // ---- tags participate in version diff ----
   var tgBase = MM.cloneDoc(ts);
   var tgNext = MM.cloneDoc(ts);

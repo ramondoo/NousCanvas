@@ -21,6 +21,12 @@
   #crumb .seg:hover { background: #eff6ff; }
   #crumb .sep { color: var(--muted); }
   #crumb .cur { color: var(--ink); font-weight: 600; cursor: default; }
+  #tagFilterBar { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 42vw;
+    overflow-x: auto; white-space: nowrap; }
+  #tagFilterBar[hidden] { display: none; }
+  #tagFilterBar .tag-filter-label { color: var(--muted); font-size: 11px; flex: 0 0 auto; }
+  #tagFilterBar .search-tag-chip { font-size: 11px; padding: 1px 7px; }
+  @media (max-width: 900px) { #tagFilterBar { max-width: 62vw; } }
   #hud { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 1 auto; min-width: 0; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
   #userBox { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; flex: 0 0 auto; margin-left: auto; }
   @media (max-width: 900px) { #hud { display: none; } }
@@ -407,6 +413,7 @@
   </header>
   <div id="navbar">
     <div id="crumb"></div>
+    <div id="tagFilterBar" class="tag-filter-bar" hidden></div>
     <div id="hud">准备中…</div>
   </div>
   <canvas id="c"></canvas>
@@ -515,6 +522,24 @@
       <div id="tagHint" class="modal-hint"></div>
       <div class="modal-actions">
         <button id="tagClose">完成</button>
+      </div>
+    </div>
+  </div>
+  <div id="tagFilterModal" class="modal" hidden>
+    <div class="modal-panel">
+      <div class="modal-title">按标签过滤画布</div>
+      <label class="search-field-label" for="tagFilterInput">标签</label>
+      <div class="search-tag-field">
+        <div id="tagFilterBox" class="search-tag-box">
+          <div id="tagFilterChips" class="search-tag-chips"></div>
+          <input id="tagFilterInput" placeholder="输入文字筛选已有标签…" autocomplete="off" />
+        </div>
+        <div id="tagFilterSuggest" class="search-tag-suggest" hidden></div>
+      </div>
+      <div class="search-hint">包含的标签需同时满足；不包含的标签不能出现。被过滤掉的节点及其整棵子树会从画布隐藏。</div>
+      <div class="modal-actions">
+        <button id="tagFilterClear">清除过滤</button>
+        <button id="tagFilterDone">完成</button>
       </div>
     </div>
   </div>
@@ -659,8 +684,8 @@
   </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./core.js?v=p5v4"></script>
-<script src="./vendor/crdt.js?v=p5v4"></script>
-<script src="./app.js?v=p5v4"></script>
+<script src="./core.js?v=p5v5"></script>
+<script src="./vendor/crdt.js?v=p5v5"></script>
+<script src="./app.js?v=p5v5"></script>
 </body>
 </html>

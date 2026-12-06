@@ -314,6 +314,88 @@ var MM = (function () {
     return out;
   }
 
+  // Tag filter for the canvas view. Returns null when no filter is active.
+  // Rules:
+  //   - a node with an excluded tag and its whole subtree are hidden;
+  //   - when include tags are present, matching nodes + their descendants +
+  //     their ancestor path stay visible (other branches are pruned);
+  //   - when only exclude tags are present, every node outside the excluded
+  //     subtrees stays visible;
+  //   - if include tags match nothing, only the root stays visible.
+  function filterVisibleNodes(doc, opts) {
+    opts = opts || {};
+    var includeTags = normalizeTags(opts.includeTags);
+    var excludeTags = normalizeTags(opts.excludeTags);
+    if (!includeTags.length && !excludeTags.length) return null;
+    var incKeys = [], excKeys = [], i;
+    for (i = 0; i < includeTags.length; i++) incKeys.push(includeTags[i].toLowerCase());
+    for (i = 0; i < excludeTags.length; i++) excKeys.push(excludeTags[i].toLowerCase());
+    var nodes = (doc && doc.nodes) || {};
+    var blocked = {}, seen = {}, id;
+    function blockSubtree(startId) {
+      var stack = [startId];
+      while (stack.length) {
+        var cur = stack.pop();
+        if (!cur || seen[cur] || !nodes[cur]) continue;
+        seen[cur] = true; blocked[cur] = true;
+        var n = nodes[cur], j;
+        for (j = 0; j < n.children.length; j++) stack.push(n.children[j]);
+        for (j = 0; j < n.refs.length; j++) stack.push(n.refs[j]);
+      }
+    }
+    for (id in nodes) {
+      var tags = nodeTags(nodes[id]), hit = false;
+      var keys = [];
+      for (i = 0; i < tags.length; i++) keys.push(tags[i].toLowerCase());
+      for (i = 0; i < excKeys.length; i++) if (keys.indexOf(excKeys[i]) >= 0) { hit = true; break; }
+      if (hit) blockSubtree(id);
+    }
+    var visible = {}, matches = {}, matchCount = 0;
+    for (id in nodes) {
+      if (blocked[id]) continue;
+      if (!incKeys.length) { visible[id] = true; continue; }
+      var tagList = nodeTags(nodes[id]), tagKeys = [];
+      for (i = 0; i < tagList.length; i++) tagKeys.push(tagList[i].toLowerCase());
+      var ok = true;
+      for (i = 0; i < incKeys.length; i++) {
+        if (tagKeys.indexOf(incKeys[i]) < 0) { ok = false; break; }
+      }
+      if (ok) { matches[id] = true; matchCount++; }
+    }
+    function markPath(nodeId) {
+      var cur = nodeId, guard = 0;
+      while (cur && nodes[cur] && !blocked[cur] && guard++ < 10000) {
+        visible[cur] = true;
+        cur = nodes[cur].parentId;
+      }
+    }
+    function markSubtree(startId) {
+      var stack = [startId], local = {};
+      while (stack.length) {
+        var cur = stack.pop();
+        if (!cur || local[cur] || !nodes[cur] || blocked[cur]) continue;
+        local[cur] = true; visible[cur] = true;
+        var n = nodes[cur], j;
+        for (j = 0; j < n.children.length; j++) stack.push(n.children[j]);
+        for (j = 0; j < n.refs.length; j++) stack.push(n.refs[j]);
+      }
+    }
+    if (incKeys.length) {
+      if (!matchCount) {
+        if (doc && nodes[doc.rootId] && !blocked[doc.rootId]) visible[doc.rootId] = true;
+      } else {
+        for (id in matches) {
+          markPath(id);
+          markSubtree(id);
+        }
+      }
+    }
+    // The center node is structural context; keep it even when its subtree is
+    // fully filtered out (otherwise the canvas would be empty and un-recoverable).
+    if (doc && nodes[doc.rootId]) visible[doc.rootId] = true;
+    return { visible: visible, matchCount: matchCount, includeTags: includeTags, excludeTags: excludeTags };
+  }
+
   function canReference(doc, parentNodeId, targetNodeId) {
     if (!doc.nodes[parentNodeId] || !doc.nodes[targetNodeId]) return false;
     return !wouldCreateCycle(doc, parentNodeId, targetNodeId);
@@ -393,14 +475,23 @@ var MM = (function () {
     opts = opts || {};
     var focus = (opts.focusInstanceId && tree.instances[opts.focusInstanceId]) ? opts.focusInstanceId : tree.rootId;
     var depthLimit = (opts.depthLimit == null || opts.depthLimit <= 0) ? Infinity : opts.depthLimit;
+    var nodeFilter = opts.visibleNodes || null;
     var visible = {}, childrenOf = {}, nodeOf = {}, kindOf = {}, depthOf = {}, hasHidden = {}, order = [];
     function walk(iid, depth) {
-      var inst = tree.instances[iid], node = doc.nodes[inst.nodeId];
+      var inst = tree.instances[iid];
+      if (nodeFilter && !nodeFilter[inst.nodeId]) return;
+      var node = doc.nodes[inst.nodeId];
       visible[iid] = true; nodeOf[iid] = inst.nodeId; kindOf[iid] = inst.kind; depthOf[iid] = depth; order.push(iid);
       childrenOf[iid] = [];
-      if (depth >= depthLimit) { if (inst.children.length) hasHidden[iid] = true; return; }
-      if (node.collapsed) { if (inst.children.length) hasHidden[iid] = true; return; }
-      for (var i = 0; i < inst.children.length; i++) { var cid = inst.children[i]; childrenOf[iid].push(cid); walk(cid, depth + 1); }
+      var kids = [], i;
+      for (i = 0; i < inst.children.length; i++) {
+        var cid = inst.children[i];
+        if (nodeFilter && !nodeFilter[tree.instances[cid].nodeId]) continue;
+        kids.push(cid);
+      }
+      if (!kids.length) return;
+      if (depth >= depthLimit || node.collapsed) { hasHidden[iid] = true; return; }
+      for (i = 0; i < kids.length; i++) { childrenOf[iid].push(kids[i]); walk(kids[i], depth + 1); }
     }
     walk(focus, 1);
     return { rootId: focus, visible: visible, childrenOf: childrenOf, nodeOf: nodeOf, kindOf: kindOf, depthOf: depthOf, hasHidden: hasHidden, order: order, tree: tree };
@@ -855,6 +946,7 @@ var MM = (function () {
     addReference: addReference, wouldCreateCycle: wouldCreateCycle, normalSubtreeSize: normalSubtreeSize,
     searchNodes: searchNodes, searchNodesAdvanced: searchNodesAdvanced,
     searchNodesFiltered: searchNodesFiltered,
+    filterVisibleNodes: filterVisibleNodes,
     tagSuggestionsForSearch: tagSuggestionsForSearch,
     parseSearchQuery: parseSearchQuery, matchesSearchQuery: matchesSearchQuery,
     normalizeTags: normalizeTags, nodeTags: nodeTags, collectTags: collectTags,
