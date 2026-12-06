@@ -9,15 +9,20 @@ var MM = (function () {
 
   // ----------------------------- Measurement -----------------------------
   var CHAR_W = 8, LINE_H = 20, PAD_X = 14, PAD_Y = 8, MIN_W = 44, MAX_TEXT_W = 260;
-  function approxMeasure(text) {
+  var TAG_LINE_H = 15, TAG_CHAR_W = 6;
+  function approxMeasure(text, tags) {
     var s = String(text == null ? '' : text), lines = s.split('\n'), w = 0;
     for (var i = 0; i < lines.length; i++) { var lw = lines[i].length * CHAR_W; if (lw > w) w = lw; }
+    var tagList = normalizeTags(tags), tagW = 0;
+    if (tagList.length) tagW = tagList.join(' · ').length * TAG_CHAR_W;
+    if (tagW > w) w = tagW;
     var width = Math.max(MIN_W, Math.min(MAX_TEXT_W, w + PAD_X * 2));
-    return { w: width, h: lines.length * LINE_H + PAD_Y * 2 };
+    var height = lines.length * LINE_H + PAD_Y * 2 + (tagList.length ? TAG_LINE_H : 0);
+    return { w: width, h: height };
   }
   var measureFn = approxMeasure;
   function setMeasurer(fn) { measureFn = fn || approxMeasure; }
-  function measure(text) { return measureFn(text); }
+  function measure(text, tags) { return measureFn(text, tags); }
 
   // ------------------------------- Model --------------------------------
   // Node.children : normal child ids (owned; child.parentId === node.id)
@@ -642,7 +647,8 @@ var MM = (function () {
   var H_GAP = 52, V_GAP = 14;
 
   function computeBlockHeights(doc, view, iid, out) {
-    var m = measure(doc.nodes[view.nodeOf[iid]].text);
+    var node = doc.nodes[view.nodeOf[iid]];
+    var m = measure(node.text, nodeTags(node));
     out.size[iid] = m;
     var kids = view.childrenOf[iid] || []; out.kids[iid] = kids;
     var stack = 0;

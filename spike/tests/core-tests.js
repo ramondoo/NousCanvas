@@ -240,6 +240,12 @@
   eq(MM.nodeTags(tg.nodes[tgNew]).join(','), '标签A,标签C', 'paste preserves tags');
   var tgPaste = MM.pasteSubtree(tg, 'A', 'A1');
   eq(MM.nodeTags(tg.nodes[tgPaste]).join(','), '标签B', 'pasteSubtree preserves tags');
+  var baseLayout = MM.layout(base(), MM.applyView(base(), MM.buildInstanceTree(base(), {}), {}), 'right');
+  var tagDoc = base();
+  tagDoc.nodes.A.tags = ['标签A', '标签B'];
+  var tagLayout = MM.layout(tagDoc, MM.applyView(tagDoc, MM.buildInstanceTree(tagDoc, {}), {}), 'right');
+  eq(tagLayout.size['root#0'].h, baseLayout.size['root#0'].h + 15, 'layout reserves a tag line height');
+  ok(tagLayout.size['root#0'].w > baseLayout.size['root#0'].w, 'layout widens the node for tag names');
 
   // ---- tag-aware search: include AND, exclude, keywords ----
   var ts = base();

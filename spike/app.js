@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v5';
+  var APP_VERSION = 'p5v6';
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -93,14 +93,20 @@
   }
 
   function makeMeasurer() {
-    return function (text) {
+    return function (text, tags) {
       var lines = String(text == null ? '' : text).split('\n');
       ctx.save();
       ctx.font = '13px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
       var maxW = 0;
       for (var i = 0; i < lines.length; i++) maxW = Math.max(maxW, ctx.measureText(lines[i]).width);
+      var tagList = MM.normalizeTags(tags);
+      var tagW = 0;
+      if (tagList.length) {
+        ctx.font = '10px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+        tagW = ctx.measureText(tagList.join(' · ')).width;
+      }
       ctx.restore();
-      return { w: Math.max(44, Math.min(320, maxW + 28)), h: lines.length * 20 + 16 };
+      return { w: Math.max(44, Math.min(320, Math.max(maxW, tagW) + 28)), h: lines.length * 20 + 16 + (tagList.length ? 15 : 0) };
     };
   }
 
@@ -250,6 +256,14 @@
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
   }
+  // Truncate a single line so it fits the node's inner width. The caller sets
+  // ctx.font before calling (used for the tag line).
+  function fitCanvasText(text, maxW) {
+    if (ctx.measureText(text).width <= maxW) return text;
+    var s = String(text);
+    while (s.length > 1 && ctx.measureText(s + '…').width > maxW) s = s.slice(0, -1);
+    return s + '…';
+  }
 
   function draw() {
     var w = canvas.clientWidth, h = canvas.clientHeight;
@@ -291,9 +305,13 @@
       ctx.setLineDash([]);
 
       var lines = String(node.text).split('\n');
+      var tagList = MM.nodeTags(node);
+      var contentH = lines.length * 20 + (tagList.length ? 15 : 0);
+      var contentTop = p.cy - contentH / 2;
       ctx.fillStyle = isRef ? '#6b21a8' : '#0f172a';
       ctx.textAlign = 'left';
-      var startY = p.cy - (lines.length - 1) * 10;
+      ctx.textBaseline = 'middle';
+      var startY = contentTop + 10;
       for (var li = 0; li < lines.length; li++) ctx.fillText((li === 0 && isRef ? '↗ ' : '') + lines[li], p.x + 12, startY + li * 20);
 
       if (node.post && String(node.post).trim()) {
@@ -303,14 +321,14 @@
         ctx.textAlign = 'left';
       }
 
-      var tagList = MM.nodeTags(node);
       if (tagList.length) {
         ctx.save();
-        ctx.font = '9px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
-        ctx.fillStyle = isRef ? '#a855f7' : '#0ea5e9';
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'top';
-        ctx.fillText('#' + tagList.length, p.x + p.w - 5, p.y + 4);
+        ctx.font = '10px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+        ctx.fillStyle = isRef ? '#a855f7' : '#0284c7';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        var tagText = fitCanvasText(tagList.join(' · '), p.w - 24);
+        ctx.fillText(tagText, p.x + 12, contentTop + lines.length * 20 + 7);
         ctx.restore();
       }
 
