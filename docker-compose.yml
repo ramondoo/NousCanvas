@@ -4,10 +4,14 @@ services:
     user: "1000:1000"
     restart: unless-stopped
     env_file:
-      # Optional: the app falls back to code defaults when the file is absent.
-      # Requires Docker Compose >= 2.24 for the long syntax.
-      - path: config/env
-        required: false
+      # Short syntax on purpose: the long form ({path, required: false}) needs
+      # Docker Compose >= 2.24 and older versions (e.g. docker-compose v1) fail
+      # with "Env_file.0 must be a string".
+      # The file therefore has to exist; create it once with:
+      #   cp config/env.example config/env
+      # An empty file is valid and means "defaults only" (required values are
+      # still checked by the server, which exits with a clear message).
+      - config/env
     environment:
       NODE_ENV: production
       PORT: 8787

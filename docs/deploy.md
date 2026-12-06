@@ -59,7 +59,10 @@ AI_API_KEY=...
 启动时按下面的顺序取值，**宿主机直接运行和容器运行规则完全一致**：
 
 1. **环境变量**（shell `export` / `docker compose environment` / `docker run -e` / `--env-file`）
-2. **`config/env`**（只补环境变量没有设置的键；文件不存在也正常）
+2. **`config/env`**（只补环境变量没有设置的键）
+
+> 容器部署时 Compose 会先校验 `env_file` 路径，所以 `config/env` 必须存在（`cp config/env.example config/env`，内容可以为空）。
+> 直接运行 `node src/server.js` 时文件缺失也正常，缺值按下一步处理。
 3. **代码默认值**（仅可选键；必选键仍然缺失就报错退出）
 
 配置文件位置可以用 `MYMIND_CONFIG_FILE=/abs/path` 覆盖 —— 它只能用环境变量指定（不能写在文件里）。
