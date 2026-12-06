@@ -18,7 +18,7 @@
 - [roadmap.md](./roadmap.md) — 路线图 v2（多文档+账号+分享；不做分支合并；工程化后置）
 
 
-- [demo.mov](./demo.mov) — 自动演示短视频（约 16s：加子节点/加同级/重命名/切布局/加引用/聚焦/历史回退）
+- [images/](./images) — README 内嵌动图：`demo-edit.gif`（键盘编辑）、`demo-post.gif`（帖子）、`demo-versions.gif`（版本历史）、`demo-diff.gif`（版本对比），由 `scripts/record-demo.mjs` 驱动 Safari 录制生成
 
 
 ## 里程碑

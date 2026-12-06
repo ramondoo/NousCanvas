@@ -6,3 +6,7 @@ server/data/
 server/backups/
 .env
 config/env
+
+# 演示视频不入库，只保留 README 用的动图
+docs/*.mov
+docs/*.mp4
