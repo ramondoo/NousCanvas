@@ -1,7 +1,7 @@
 /* MyMind M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v10';
+  var APP_VERSION = 'p5v12';
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
@@ -41,6 +41,7 @@
     saveStatus: 'idle', saveTimer: null, savePromise: null,
     clientId: null, clientName: '', clientColor: '#2563eb',
     ws: null, wsStatus: 'offline', connId: null, remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceNodeId: null,
+    wsBackoff: 1000, wsConnectTimer: null, wsHeartbeatTimer: null, lastWsMessageAt: 0, ySyncPending: false,
     postNodeId: null, postEditor: null, postBefore: null, postDirty: false, milkdownPromise: null,
     tagNodeId: null, tagBefore: null, tagDirty: false, tagResults: [],
     searchName: '', searchIncludeTags: [], searchExcludeTags: [], searchTagSuggestions: [],
@@ -2776,6 +2777,8 @@
   function teardownDocumentSession(persistY) {
     if (state.postNodeId) { try { closePostEditor(); } catch (e) {} }
     clearReconnectTimer();
+    clearWsConnectTimer();
+    stopWsHeartbeat();
     closeAIPanel();
     if (state.ws) {
       var old = state.ws;
@@ -2788,7 +2791,7 @@
       try { state.ydoc.destroy(); } catch (e) {}
     }
     if (state.yUndo) { try { state.yUndo.destroy(); } catch (e) {} }
-    state.connId = null; state.wsStatus = 'offline'; state.remoteUsers = [];
+    state.connId = null; state.wsStatus = 'offline'; state.remoteUsers = []; state.wsBackoff = 1000; state.lastWsMessageAt = 0; state.ySyncPending = false;
     state.crdtActive = false; state.ydoc = null; state.yUndo = null; state.yWaiters = {}; state.yAckSeq = 0; state.yLastSent = 0;
     state.doc = null; state.layoutResult = null;
     state.previewVersion = null; state.previewStale = false; state.readOnly = false;
@@ -2871,10 +2874,16 @@
     try {
       var url = new URL(location.href); url.searchParams.set('doc', id); history.replaceState(null, '', url.toString());
     } catch (e) {}
-    loadDocument().then(function () {
+    // Start the collaboration socket in parallel with the content fetch so the
+    // online-users panel fills in as soon as possible (instead of waiting for
+    // the document download to finish first).
+    var loadPromise = loadDocument();
+    connectWS();
+    loadPromise.then(function () {
       if (!state.doc) return;
       updateDocChrome();
-      recompute(); centerOnRoot(0.85); connectWS();
+      recompute(); centerOnRoot(0.85);
+      flushPendingYSync();
       if (/[?&]demo=1\b/.test(location.search)) setTimeout(runDemo, 300);
     });
   }
@@ -3346,26 +3355,135 @@
     if (!state.crdtActive || !state.ydoc) return;
     try { window.MyCRDT.Y.applyUpdate(state.ydoc, update, 'remote'); } catch (e) {}
   }
+  // --- WebSocket lifecycle -------------------------------------------------
+  // The socket can drop for many reasons (laptop sleep, proxy idle timeout,
+  // network flap, server restart). We reconnect with capped exponential backoff
+  // and, crucially, detect the two cases where a naive reconnect loop stalls:
+  //   1. the socket never reaches OPEN (stuck in CONNECTING) -> connect timeout
+  //   2. the TCP connection dies silently (no close event) -> liveness heartbeat
+  // Without these the presence panel can sit on "未连接" forever even though the
+  // browser is back online.
+  var WS_CONNECT_TIMEOUT = 12000;   // give up a stuck handshake after this long
+  var WS_HEARTBEAT_INTERVAL = 25000; // probe cadence while connected
+  var WS_DEAD_TIMEOUT = 60000;       // no inbound traffic for this long => dead
+  var WS_MAX_BACKOFF = 15000;
+
+  function clearWsConnectTimer() {
+    if (state.wsConnectTimer) { clearTimeout(state.wsConnectTimer); state.wsConnectTimer = null; }
+  }
+  function stopWsHeartbeat() {
+    if (state.wsHeartbeatTimer) { clearInterval(state.wsHeartbeatTimer); state.wsHeartbeatTimer = null; }
+  }
+  function wsScheduleReconnect() {
+    clearReconnectTimer();
+    var base = Math.min(WS_MAX_BACKOFF, state.wsBackoff || 1000);
+    // Backoff plus a little jitter so many clients don't hammer a restarting server.
+    var delay = base + Math.floor(Math.random() * Math.min(1000, base));
+    state.wsBackoff = Math.min(WS_MAX_BACKOFF, base * 2);
+    state.wsReconnectTimer = setTimeout(function () { state.wsReconnectTimer = null; connectWS(); }, delay);
+  }
+  // Called whenever the active socket is gone (real close, or abandoned by the
+  // connect timeout). Clears presence state and schedules a retry.
+  function onWsDown() {
+    state.wsStatus = 'offline'; state.remoteUsers = []; state.yWaiters = {}; state.ySyncPending = false;
+    if (state.crdtActive) state.saveStatus = 'offline';
+    stopWsHeartbeat();
+    renderPresence(); updateHUD();
+    wsScheduleReconnect();
+  }
   function connectWS() {
     clearReconnectTimer();
+    clearWsConnectTimer();
+    if (!state.docId) return; // nothing to join yet
+    // Never open a second socket while one is still connecting/open.
+    if (state.ws && (state.ws.readyState === 0 || state.ws.readyState === 1)) return;
     try {
       var proto = location.protocol === 'https:' ? 'wss' : 'ws';
       var ws = new WebSocket(proto + '://' + location.host + '/ws');
       state.ws = ws;
-    ws.onopen = function () { state.wsStatus = 'online'; sendJoin(); sendPresence(); updateHUD(); };
+      state.wsStatus = 'connecting';
+      state.lastWsMessageAt = Date.now();
+      renderPresence();
+      state.wsConnectTimer = setTimeout(function () {
+        state.wsConnectTimer = null;
+        // Handshake never completed: abandon it and retry. This also covers
+        // browsers that never fire onclose for a stuck CONNECTING socket.
+        if (state.ws === ws && ws.readyState !== 1) {
+          try { ws.close(); } catch (e) {}
+          if (state.ws === ws) { state.ws = null; onWsDown(); }
+        }
+      }, WS_CONNECT_TIMEOUT);
+      ws.onopen = function () {
+        if (state.ws !== ws) { try { ws.close(); } catch (e) {} return; }
+        clearWsConnectTimer();
+        state.wsBackoff = 1000; // healthy again: reset backoff
+        state.lastWsMessageAt = Date.now();
+        state.wsStatus = 'online';
+        sendJoin(); sendPresence(); startWsHeartbeat(); updateHUD();
+      };
       ws.onmessage = function (ev) {
+        if (state.ws !== ws) return;
+        state.lastWsMessageAt = Date.now();
         var msg = null; try { msg = JSON.parse(ev.data); } catch (e) { return; }
         handleWsMessage(msg);
       };
-      ws.onclose = function () {
-        state.wsStatus = 'offline'; state.ws = null; state.remoteUsers = []; state.yWaiters = {};
-        if (state.crdtActive) state.saveStatus = 'offline';
-        renderPresence(); updateHUD();
-        clearReconnectTimer();
-        state.wsReconnectTimer = setTimeout(function () { state.wsReconnectTimer = null; connectWS(); }, 2000);
+      ws.onclose = function (ev) {
+        clearWsConnectTimer();
+        if (state.ws !== ws) return; // stale socket from an earlier attempt
+        state.ws = null;
+        var code = ev && ev.code;
+        // 4401/4403 are terminal: the session expired or this document is no
+        // longer accessible. Retrying the socket would loop forever, so surface
+        // the right UI and stop until the user acts (login / pick a document).
+        if (code === 4401 || code === 4403) {
+          state.wsStatus = 'offline'; state.remoteUsers = []; state.yWaiters = {};
+          if (state.crdtActive) state.saveStatus = 'offline';
+          stopWsHeartbeat();
+          renderPresence(); updateHUD();
+          if (code === 4401) showAuth(true);
+          else openDocsModal();
+          return;
+        }
+        onWsDown();
       };
-      ws.onerror = function () {};
-    } catch (e) { state.wsStatus = 'offline'; setTimeout(connectWS, 3000); }
+      ws.onerror = function () {
+        if (state.ws !== ws) return;
+        // onclose normally follows; closing here guarantees a retry if it does not.
+        try { ws.close(); } catch (e) {}
+      };
+    } catch (e) {
+      state.wsStatus = 'offline';
+      wsScheduleReconnect();
+    }
+  }
+  // While the socket is open, prove the link is alive: the server answers a
+  // presence message with a broadcast, so a long silence means the connection
+  // is half-open and must be replaced.
+  function startWsHeartbeat() {
+    stopWsHeartbeat();
+    state.lastWsMessageAt = Date.now();
+    state.wsHeartbeatTimer = setInterval(function () {
+      if (!state.ws || state.ws.readyState !== 1) return;
+      if (Date.now() - (state.lastWsMessageAt || 0) > WS_DEAD_TIMEOUT) {
+        var dead = state.ws;
+        try { dead.close(); } catch (e) {}
+        // Some browsers never fire onclose for a dead link; force a replacement
+        // if nothing happened shortly after asking the socket to close.
+        setTimeout(function () {
+          if (state.ws === dead) { state.ws = null; onWsDown(); }
+        }, 2000);
+        return;
+      }
+      sendPresence();
+    }, WS_HEARTBEAT_INTERVAL);
+  }
+  // If the socket opened before the document/CRDT finished loading, send the
+  // initial Yjs state now that it is ready.
+  function flushPendingYSync() {
+    if (!state.ySyncPending) return;
+    if (state.wsStatus !== 'online' || !state.crdtActive) return;
+    state.ySyncPending = false;
+    sendYFullSync();
   }
   function sendJoin() {
     if (state.ws && state.ws.readyState === 1) {
@@ -3386,7 +3504,9 @@
       if (msg.connId) state.connId = msg.connId;
       if (typeof msg.revision === 'number') state.revision = msg.revision;
       sendPresence();
-      if (state.crdtActive) sendYFullSync();
+      // The socket may open before the document has finished loading; in that
+      // case CRDT isn't ready yet, so remember to sync once initCRDT runs.
+      if (state.crdtActive) { state.ySyncPending = false; sendYFullSync(); } else state.ySyncPending = true;
       updateHUD();
     } else if (msg.type === 'presence') {
       state.remoteUsers = msg.users || []; renderPresence(); updateHUD();
@@ -3437,12 +3557,19 @@
     }).catch(function () {});
   }
   function renderPresence() {
+    var panel = document.getElementById('presencePanel');
+    var hasDoc = !!state.docId;
+    // Presence is per-document: with no active document (login page, or all
+    // documents deleted) there is nothing to show, so hide the panel instead of
+    // leaving a confusing "在线 / 未连接".
+    if (panel) panel.hidden = !hasDoc;
     var box = document.getElementById('presenceList'); if (!box) return;
     box.innerHTML = '';
+    if (!hasDoc) return;
     var users = state.remoteUsers || [];
     if (!users.length) {
       var e = document.createElement('div'); e.className = 'presence-empty';
-      e.textContent = state.wsStatus === 'online' ? '暂无其他在线' : '未连接';
+      e.textContent = state.wsStatus === 'online' ? '暂无其他在线' : (state.wsStatus === 'connecting' ? '连接中…' : '未连接');
       box.appendChild(e); return;
     }
     for (var i = 0; i < users.length; i++) {
@@ -3542,6 +3669,16 @@
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'hidden') persistYLocal();
       if (document.visibilityState === 'hidden' && state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; doSave(); }
+      // Background tabs throttle timers, so a drop that happened while hidden may
+      // still be waiting on a delayed retry. On return, reconnect right away.
+      if (document.visibilityState === 'visible') {
+        if (!state.ws || state.ws.readyState >= 2) connectWS();
+      }
+    });
+    // The browser regained network: retry immediately instead of waiting out the
+    // backoff timer.
+    window.addEventListener('online', function () {
+      if (!state.ws || state.ws.readyState >= 2) connectWS();
     });
     state.history = new MM.History(100);
     ensureClientIdentity();
