@@ -1,7 +1,7 @@
 /* Nous Canvas M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v20';
+  var APP_VERSION = 'p5v21';
   // UI language: i18n.js resolves Chinese/English from the browser or the
   // saved preference and exposes T(source, vars). Missing strings fall back to
   // the Chinese source text.
@@ -50,7 +50,7 @@
     clientId: null, clientName: '', clientColor: '#2563eb',
     ws: null, wsStatus: 'offline', connId: null, remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceKey: null,
     wsBackoff: 1000, wsConnectTimer: null, wsHeartbeatTimer: null, lastWsMessageAt: 0, ySyncPending: false,
-    postNodeId: null, postEditor: null, postBefore: null, postDirty: false, milkdownPromise: null,
+    postNodeId: null, postEditor: null, postBefore: null, postDirty: false, milkdownPromise: null, postMountSeq: 0,
     tagNodeId: null, tagBefore: null, tagDirty: false, tagResults: [],
     searchName: '', searchIncludeTags: [], searchExcludeTags: [], searchTagSuggestions: [],
     tagFilterInclude: [], tagFilterExclude: [],
@@ -807,6 +807,8 @@
       return;
     }
     if (state.editingInput || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    // A shortcut is a canvas action: dismiss any open context/toolbar menu.
+    hideMenu();
     if (e.shiftKey && e.key === 'Tab') { e.preventDefault(); openRefModal(); return; }
     if (tag === 'BUTTON') return;
     var meta = e.metaKey || e.ctrlKey;
@@ -1753,25 +1755,44 @@
     document.getElementById('postFallback').value = node.post || '';
     document.getElementById('postPage').classList.toggle('readonly', state.readOnly);
     document.getElementById('postPage').hidden = false;
-    mountPost(node.post || '');
+    // Paint the overlay + placeholder first: mounting Milkdown is heavy, and
+    // doing it in the same tick would leave the overlay blank until it finishes.
+    showPostLoading();
+    setTimeout(function () {
+      if (state.postNodeId !== nodeId) return; // closed or swapped before we got here
+      mountPost(node.post || '');
+    }, 0);
+  }
+  function showPostLoading() {
+    var host = document.getElementById('postEditor'), fb = document.getElementById('postFallback');
+    if (host) { host.hidden = false; host.innerHTML = '<div class="post-loading">' + T('正在加载编辑器…') + '</div>'; }
+    if (fb) fb.hidden = true;
   }
   function mountPost(markdown) {
-    var host = document.getElementById('postEditor'), fb = document.getElementById('postFallback');
     if (state.postEditor && state.postEditor.destroy) { try { state.postEditor.destroy(); } catch (e) {} state.postEditor = null; }
-    host.innerHTML = ''; host.hidden = false; fb.hidden = true;
-    if (window.MyMilkdown) { mountMilkdownNow(markdown); return; }
-    loadMilkdown().then(function (ok) { if (ok) mountMilkdownNow(markdown); else showPostFallback(markdown); });
+    var seq = ++state.postMountSeq;
+    if (window.MyMilkdown) { mountMilkdownNow(markdown, seq); return; }
+    // The bundle is still downloading/parsing; keep the placeholder visible so
+    // the user sees that something is happening instead of a blank card.
+    showPostLoading();
+    loadMilkdown().then(function (ok) {
+      if (state.postNodeId == null || seq !== state.postMountSeq) return; // closed/reopened while loading
+      if (ok) mountMilkdownNow(markdown, seq); else showPostFallback(markdown);
+    });
   }
-  function mountMilkdownNow(markdown) {
-    var host = document.getElementById('postEditor');
+  function mountMilkdownNow(markdown, seq) {
+    if (seq != null && seq !== state.postMountSeq) return;
+    var host = document.getElementById('postEditor'), fb = document.getElementById('postFallback');
     host.innerHTML = '';
+    if (fb) fb.hidden = true;
     try {
       window.MyMilkdown.mount(host, markdown, onPostChange, uploadPostImage).then(function (inst) {
+        if (seq != null && seq !== state.postMountSeq) { try { if (inst && inst.destroy) inst.destroy(); } catch (e) {} return; }
         state.postEditor = inst;
         applyPostReadOnly();
         setTimeout(function () { var pm = document.querySelector('#postEditor .ProseMirror'); if (pm && !state.readOnly) pm.focus(); }, 60);
-      }).catch(function () { showPostFallback(markdown); });
-    } catch (e) { showPostFallback(markdown); }
+      }).catch(function () { if (seq == null || seq === state.postMountSeq) showPostFallback(markdown); });
+    } catch (e) { if (seq == null || seq === state.postMountSeq) showPostFallback(markdown); }
   }
   function applyPostReadOnly() {
     var page = document.getElementById('postPage');
@@ -1809,6 +1830,7 @@
       else { state.history.record(state.postBefore); scheduleSave(); }
     }
     state.postDirty = false; state.postBefore = null; state.postNodeId = null;
+    state.postMountSeq++; // invalidate any in-flight mount for the closed editor
     page.hidden = true;
     page.classList.remove('readonly');
     recompute();
@@ -3693,6 +3715,25 @@
   function init() {
     MM.setMeasurer(makeMeasurer());
     initModalDrag();
+    // A mouse click leaves the toolbar/menu button focused, and the canvas key
+    // handler ignores shortcuts while a button has focus. Blur buttons after
+    // pointer clicks so shortcuts keep working; keyboard activation
+    // (e.detail === 0) keeps its focus for accessibility.
+    document.addEventListener('click', function (e) {
+      if (!e.detail) return;
+      var t = e.target;
+      var btn = t && t.closest ? t.closest('button') : null;
+      if (btn && btn.blur) btn.blur();
+    }, true);
+    // The Milkdown bundle is ~2.7 MB. Warm it once the app has loaded so the
+    // first "编辑详情" opens instantly instead of waiting on the download/parse.
+    function warmPostEditor() { try { loadMilkdown(); } catch (e) {} }
+    function scheduleWarm() {
+      if (window.requestIdleCallback) window.requestIdleCallback(warmPostEditor, { timeout: 3000 });
+      else setTimeout(warmPostEditor, 1200);
+    }
+    if (document.readyState === 'complete') scheduleWarm();
+    else window.addEventListener('load', scheduleWarm);
     var hudBar = document.getElementById('hudbar');
     if (hudBar) hudBar.hidden = !HUD_ENABLED;
     resize();

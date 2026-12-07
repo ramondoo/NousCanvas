@@ -167,6 +167,7 @@
 
     /* ---------------- post editor / versions ---------------- */
     '用 Markdown 写点什么…': 'Write something in Markdown…',
+    '正在加载编辑器…': 'Loading editor…',
     '只读预览': 'Read-only preview',
     '自动保存中…': 'Auto-saving…',
     '已自动保存': 'Auto-saved',
@@ -443,6 +444,32 @@
   var lang = detect();
   var DICT = lang === 'en' ? EN : null;
 
+  // Shortcut hints are authored with macOS glyphs (⌘ / ⇧). Windows and Linux
+  // users need the key names their keyboard actually prints, so rewrite the
+  // glyphs in every displayed string when we are not on a Mac.
+  var IS_MAC = (function () {
+    try {
+      var p = '';
+      if (navigator.userAgentData && navigator.userAgentData.platform) p = navigator.userAgentData.platform;
+      if (!p) p = navigator.platform || '';
+      if (p) return /mac|iphone|ipad|ipod/i.test(p);
+      // Some hardened browsers blank out platform; fall back to the UA string.
+      return /mac os x|macintosh|iphone|ipad|ipod/i.test(navigator.userAgent || '');
+    } catch (e) { return false; }
+  })();
+
+  function platformKeys(text) {
+    if (IS_MAC || typeof text !== 'string') return text;
+    if (text.indexOf('⌘') === -1 && text.indexOf('⇧') === -1) return text;
+    return text
+      .replace(/⇧⌘/g, 'Ctrl+Shift+')
+      .replace(/⌘⇧/g, 'Ctrl+Shift+')
+      .replace(/⌘/g, 'Ctrl+')
+      .replace(/⇧/g, 'Shift+');
+  }
+  // Exposed so callers can build key hints without going through T().
+  window.MMI18N_PLATFORM = { isMac: IS_MAC, keys: platformKeys };
+
   function interpolate(text, vars) {
     if (!vars) return text;
     return String(text).replace(/\{(\w+)\}/g, function (m, key) {
@@ -463,7 +490,7 @@
         out = (count === 1) ? out[1] : out[0];
       }
     }
-    return interpolate(out, vars);
+    return platformKeys(interpolate(out, vars));
   }
 
   // Translate the static markup once at load. Elements carry their Chinese
