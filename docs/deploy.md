@@ -131,6 +131,16 @@ NOUSCANVAS_SMTP_FROM=Nous Canvas <no-reply@nouscanvas.com>
 
 ## 2. 构建并启动
 
+镜像架构必须和运行它的机器一致，否则容器启动时会报 `exec format error`。
+EC2 常见的 Intel/AMD 实例是 `x86_64`，对应镜像平台 `linux/amd64`；Graviton 实例是
+`aarch64`，对应 `linux/arm64`：
+
+```bash
+uname -m        # x86_64 → linux/amd64；aarch64 / arm64 → linux/arm64
+```
+
+构建机和运行机架构一致时（例如直接在 EC2 上构建），直接：
+
 ```bash
 docker compose build
 docker compose up -d
@@ -143,7 +153,81 @@ docker compose logs -f --tail=100
 curl http://127.0.0.1:8787/api/health
 ```
 
-默认只绑定本机 `127.0.0.1:8787`，建议通过 HTTPS 反向代理对外提供访问。
+> `docker-compose.yml` 示例映射是 `8787:8787`（监听所有网卡）。放到 nginx / Caddy 反向代理
+> 后面时，改成 `127.0.0.1:8787:8787`，只允许本机代理访问，公网不要直接暴露 8787。
+
+### 2.1 构建 linux/amd64 镜像（Apple Silicon 构建、EC2 x86_64 运行）
+
+在 arm64 的 Mac（Apple Silicon）上直接 `docker compose build` 得到的是 `linux/arm64`
+镜像，拿到 x86_64 EC2 上无法运行，必须显式指定 `--platform linux/amd64`。
+
+**方式 A：构建并推送到镜像仓库（推荐）**
+
+```bash
+docker login                                     # Docker Hub / AWS ECR / 私有 registry
+
+docker buildx build \
+  --platform linux/amd64 \
+  -t <registry>/nouscanvas:latest \
+  --push .
+
+docker buildx imagetools inspect <registry>/nouscanvas:latest   # 确认是 linux/amd64
+```
+
+EC2 上只需要 `docker-compose.yml` 和 `config/env`，把 compose 里的 `image` 换成仓库地址
+（不需要 `build:` 和源码）：
+
+```yaml
+services:
+  nouscanvas:
+    image: <registry>/nouscanvas:latest
+```
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+**方式 B：不经过 registry，导出 tar 再 scp**
+
+```bash
+docker buildx build --platform linux/amd64 -t nouscanvas:latest --load .
+docker save nouscanvas:latest | gzip > nouscanvas-amd64.tar.gz
+scp nouscanvas-amd64.tar.gz ec2-user@<ec2-ip>:/tmp/
+
+# EC2 上：
+gunzip -c /tmp/nouscanvas-amd64.tar.gz | docker load
+docker compose up -d
+```
+
+**方式 C：用 Compose 直接交叉构建**
+
+```bash
+DOCKER_DEFAULT_PLATFORM=linux/amd64 docker compose build
+docker compose up -d
+```
+
+也可以在 `docker-compose.yml` 中固定平台：
+
+```yaml
+services:
+  nouscanvas:
+    image: nouscanvas:latest
+    platform: linux/amd64
+```
+
+**验证镜像架构**
+
+```bash
+docker image inspect nouscanvas:latest -f '{{.Os}}/{{.Architecture}}'
+# 期望：linux/amd64
+```
+
+> - Docker Desktop 自带 QEMU/binfmt，首次 `--platform` 构建会自动准备模拟环境；
+>   原生 Linux 宿主机可执行 `docker run --privileged --rm tonistiigi/binfmt --install amd64`。
+> - 交叉构建时 `npm ci` 走模拟会明显变慢，但只影响构建阶段，镜像运行性能不受影响。
+> - 也可以直接确认镜像内的架构：
+>   `docker run --rm --entrypoint sh nouscanvas:latest -c uname -m`（应输出 `x86_64`）。
 
 ### 首次部署：`data` 目录为空也可以
 
@@ -242,18 +326,28 @@ tar czf "backups/nouscanvas-$(date +%F).tar.gz" -C server/data .
 
 ## 5. 直接使用 Dockerfile
 
-sudo chown -R 1000:1000 /volume1/docker/nouscanvas/data
-sudo chmod -R u+rwX /volume1/docker/nouscanvas/data
+Linux 宿主机（EC2）上先让数据目录可被容器内的 `node` 用户（uid 1000）写入：
 
 ```bash
-docker build -t nouscanvas .
+mkdir -p server/data
+sudo chown -R 1000:1000 server/data
+sudo chmod -R u+rwX server/data
+```
+
+```bash
+# 在 x86_64 EC2 上直接构建：镜像架构自动等于宿主机 → linux/amd64
+docker build -t nouscanvas:latest .
+
+# 在 Apple Silicon 上为 x86_64 EC2 交叉构建
+docker buildx build --platform linux/amd64 -t nouscanvas:latest --load .
+
 docker run -d \
   --name nouscanvas \
   --restart unless-stopped \
   -p 127.0.0.1:8787:8787 \
   --env-file config/env \
   -v "$PWD/server/data:/app/data" \
-  nouscanvas
+  nouscanvas:latest
 ```
 
 > 只在 `127.0.0.1` 上监听，HTTPS 由前面的反向代理负责；本机没有 HTTPS 时需要临时
@@ -261,10 +355,30 @@ docker run -d \
 
 ## 6. 更新
 
+在 EC2（x86_64）上直接构建：
+
 ```bash
 git pull
-docker compose build
+docker compose build --pull
 docker compose up -d
+```
+
+在 Apple Silicon 上构建并推送 `linux/amd64` 镜像，然后在 EC2 上拉取：
+
+```bash
+git pull
+docker buildx build --platform linux/amd64 -t <registry>/nouscanvas:latest --push .
+
+# EC2 上
+docker compose pull
+docker compose up -d
+```
+
+更新后确认服务正常：
+
+```bash
+curl -s http://127.0.0.1:8787/api/health
+docker compose logs -f --tail=100
 ```
 
 数据卷不会因容器重建丢失。
