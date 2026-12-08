@@ -59,6 +59,17 @@
 - 界面语言跟随浏览器：中文浏览器显示中文，其它语言显示英文。
 - 想固定语言：URL 加 `?lang=zh` 或 `?lang=en`（会被记住），也可以在「帮助 → Language / 语言」菜单里一键切换。
 
+### 先试用，再决定
+
+- 打开 `/try` 可以**不注册**直接用完整画布：服务器会开一个临时沙盒（默认 24 小时）
+  并附一张示例导图。
+- 觉得好用就点右上角「注册保存」：沙盒会**原地升级成正式账号**，试用期间做的所有
+  内容都会保留。
+- 沙盒能做的事和正式账号几乎一样（编辑、引用、标签、搜索、帖子、版本、导出），只是
+  不能邀请成员、上传附件或使用 AI（避免被匿名刷额度）；过期后数据自动清理。
+- 运维开关：`NOUSCANVAS_GUEST=0` 关闭试用入口，`NOUSCANVAS_GUEST_TTL_HOURS` /
+  `NOUSCANVAS_GUEST_MAX_DOCS` 控制期限与文档数，详见 `config/env.example`。
+
 ### 数据是你自己的
 
 - 部署在自己的机器或 NAS 上，所有内容存在自己的数据目录里，不依赖任何第三方服务。
@@ -152,3 +163,15 @@ npm run restore:drill -- <备份目录> --cleanup
 ## License
 
 仓库暂未附带开源许可证。
+
+
+
+docker run -d \
+--name nouscanvas \
+--restart unless-stopped \
+--user 1000:1000 \
+--env-file config/env \
+-e NODE_ENV=production -e PORT=8787 -e NOUSCANVAS_DATA_DIR=/app/data \
+-p 80:8787 \
+-v "/opt/nouscanvas/data:/app/data" \
+nouscanvas:latest

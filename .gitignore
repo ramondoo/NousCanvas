@@ -10,3 +10,6 @@ config/env
 # 演示视频不入库，只保留 README 用的动图
 docs/*.mov
 docs/*.mp4
+
+# 本地构建的镜像包（体积很大，用 Dockerfile 重新构建即可）
+*.tar.gz

@@ -2,6 +2,8 @@
 
 > 状态：**MVP 已实现**
 > 账号：邮箱 + 用户名 + 密码；**邮箱确认可选**（默认关闭，`NOUSCANVAS_EMAIL_VERIFICATION=1` 开启）；无匿名账号。
+> 例外：`/try` 的**试用沙盒**是一个临时的 `users` 记录（`is_guest=1`，24 小时后自动删除），
+> 不属于"匿名账号"：它同样受 `requireDoc` 约束，且不能邀请、上传或使用 AI，详见第 7 节。
 > 文档：一个账号可拥有/加入多个文档；只有成员能访问。
 > 邀请：拥有者按邮箱邀请；未受邀用户访问返回 403。
 
@@ -130,12 +132,53 @@ POST   /api/documents/:docId/invites  邀请（owner）
 - 多角色（当前 owner/editor）
 - 审计日志
 
-## 7. 测试
+## 7. 试用沙盒 /try（无需登录）
+
+> 目标：让访客**不注册**就能用完整应用，且服务器可随时清空。
+> 实现方式：访客不是"假会话"，而是一条普通的 `users` 记录（`is_guest = 1` +
+> `guest_expires_at`），因此 `requireDoc`、WebSocket `join`、版本、内容读写等**所有
+> 既有鉴权路径原样复用**，只在少数入口额外限制。
+
+```text
+POST /api/guest/session   创建/复用沙盒会话（无会话时新建用户 + 起始文档）
+POST /api/guest/upgrade   把当前沙盒原地升级为正式账号（保留全部文档）
+GET  /try                 同一份前端；客户端检测路径后改走 /api/guest/session
+```
+
+- 会话：同样的 HttpOnly Cookie，但有效期取 `min(TTL, 30 天)`；请求时若已过期，
+  `userFromCookie()` 直接拒绝（401）并删除该 session
+- 起始文档：`guestStarterContent()` 生成一份带标签、引用实例和帖子的示例，落在
+  `Try Nous Canvas`，避免空白画布
+- 邮箱：`guest-<random>@guest.invalid`（`.invalid` 永久保留、不可能收信，也不会与真实
+  注册冲突）；`/api/auth/me`、WS `welcome`、成员列表都通过 `publicUser()` 隐藏它
+- 沙盒限制（返回 `403 { code: "guest_restricted" }`）：
+  - 邀请成员 `POST /api/documents/:id/invites`
+  - 附件上传 `POST /api/documents/:id/upload`、`POST /api/upload`
+  - AI 四个接口（除非 `NOUSCANVAS_GUEST_AI=1`）
+  - 文档数量：`NOUSCANVAS_GUEST_MAX_DOCS`（默认 3，含起始文档），超限
+    `409 { code: "guest_doc_limit" }`
+  - 反馈限流 3 次/小时/账号
+- 清理：启动时 + 每 `NOUSCANVAS_GUEST_SWEEP_MS`（默认 30 分钟）执行 `sweepGuests()`，
+  删除过期沙盒的文档（含版本、成员、上传文件）、session、令牌和用户行；`feedback`
+  记录保留（唯一的试用信号）
+- 升级（`POST /api/guest/upgrade`）：
+  - 邮箱验证关闭（默认）：立即把同一行改成正式账号（`is_guest = 0`、清空过期时间），
+    密码重新 scrypt 加盐，**文档/版本/成员关系全部保留**，会话继续有效
+  - 邮箱验证开启：凭据先写入 `guest_upgrades`，沙盒**保持 guest 状态**直到确认链接被
+    点击（避免未验证账号抢占他人邮箱）；点击后 `GET /api/auth/verify-email` 应用升级，
+    成功重定向 `?verified=1&upgraded=1`，邮箱/用户名被占用则 `?verify=conflict`
+- 关停：`NOUSCANVAS_GUEST=0` 时 `/try` 302 到 `/`，`/api/guest/session` 返回 403
+
+配置项见 `config/env.example` 的「Guest sandbox (/try)」一节；`GET /api/health`
+返回 `guest: true|false` 便于巡检。
+
+## 8. 测试
 
 ```bash
 cd server
 npm run test:auth        # 强制 NOUSCANVAS_EMAIL_VERIFICATION=1，覆盖确认链接流程
 npm run test:email-off   # 默认关闭验证：注册即登录、不发邮件
+npm run test:guest       # 试用沙盒：创建/复用、限制、文档上限、原地升级、过期清理
 ```
 
 覆盖：
@@ -151,3 +194,7 @@ npm run test:email-off   # 默认关闭验证：注册即登录、不发邮件
 - 上传图片只有成员可读
 - 版本提交/列表需要成员权限
 - 旧 `shared` 首个注册账号认领
+- 试用沙盒：`/try` 返回前端、访客会话带 Cookie 且 `user.isGuest`、起始文档有内容、
+  内容可读写、邀请/上传/AI 全部 403 `guest_restricted`、成员邮箱被隐藏、重复调用复用同一
+  沙盒、文档上限 409 `guest_doc_limit`、原地升级后文档数不变且邀请恢复可用、过期后 401
+  并被 sweep 删除（含文档）

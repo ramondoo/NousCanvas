@@ -1,7 +1,7 @@
 /* Nous Canvas M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v22';
+  var APP_VERSION = 'p5v23';
   // UI language: i18n.js resolves Chinese/English from the browser or the
   // saved preference and exposes T(source, vars). Missing strings fall back to
   // the Chinese source text.
@@ -13,6 +13,10 @@
   // Debug-only system status row (mode / instances / FPS / version). For a
   // release build set this to false, or open the app with ?hud=0 to hide it.
   var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
+  // /try serves this same application to visitors without an account. Instead of
+  // the login page, boot() asks the server for a disposable sandbox session
+  // (POST /api/guest/session) and the UI marks every account-only feature.
+  var TRY_MODE = /^\/try\/?$/.test(location.pathname) || /[?&]try=1\b/.test(location.search);
   function docApi() { return '/api/documents/' + encodeURIComponent(state.docId || 'shared'); }
   function showError(msg) {
     var b = document.getElementById('errBanner');
@@ -59,6 +63,7 @@
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
     crdtActive: false, ydoc: null, yUndo: null, yAckSeq: 0, yLastSent: 0, yWaiters: {},
     user: null, docId: null, docTitle: '', role: null, documents: [], docsOpen: false, deletingDoc: null, wsReconnectTimer: null, members: [], invites: [], authMode: 'login', authBusy: false, lastAuthEmail: '',
+    isGuest: false, guest: null,
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -1732,6 +1737,9 @@
   }
   function uploadPostImage(file) {
     return new Promise(function (resolve, reject) {
+      // Images are stored on the server and billed to the instance, which is why
+      // the sandbox cannot upload: say so instead of failing with a bare 403.
+      if (state.isGuest) { reject(new Error(T('试用模式不支持上传图片，注册后可用'))); return; }
       var reader = new FileReader();
       reader.onload = function () {
         fetch(docApi() + '/upload', {
@@ -2672,6 +2680,35 @@
     // Browser tab title: "Nous Canvas · <文档名>" (or just "Nous Canvas" with no document).
     var name = String(state.docTitle || '').trim();
     document.title = name ? ('Nous Canvas · ' + name) : 'Nous Canvas';
+    updateGuestChrome();
+  }
+  // Sandbox chrome: the "试用模式" badge replaces the sign-out button, AI is hidden
+  // when the server does not allow it for guests, and account-only actions route to
+  // the register form (which upgrades the sandbox in place).
+  function updateGuestChrome() {
+    var badge = document.getElementById('guestBadge');
+    if (badge) badge.hidden = !state.isGuest;
+    var label = document.getElementById('guestBadgeText');
+    if (label) {
+      var expiresAt = state.guest && state.guest.expiresAt;
+      var hours = expiresAt ? Math.max(0, Math.round((expiresAt - Date.now()) / 3600000)) : 0;
+      label.textContent = hours >= 1
+        ? T('试用模式 · 约 {h} 小时后自动清理', { h: hours })
+        : T('试用模式 · 数据会自动清理');
+    }
+    var logout = document.getElementById('logoutBtn');
+    if (logout) logout.hidden = !!state.isGuest;
+    var ai = document.getElementById('aiBtn');
+    if (ai) ai.hidden = !!(state.isGuest && !(state.guest && state.guest.ai));
+  }
+  // One call-to-action for everything a sandbox cannot do: open the auth card in
+  // "register" mode, which posts to /api/guest/upgrade and keeps the documents.
+  function promptGuestUpgrade(message) {
+    if (!state.isGuest) return false;
+    showAuth(true);
+    setAuthMode('register');
+    showAuthNotice(message || T('注册后即可云端保存、邀请成员并使用 AI；当前试用内容会一并保留。'), null);
+    return true;
   }
   function showAuth(show) {
     var p = document.getElementById('authPage');
@@ -2723,6 +2760,12 @@
       showAuth(true);
       var err = document.getElementById('authError');
       if (err) err.textContent = T('确认链接无效或已过期，请重新发送确认邮件。');
+    } else if (p.get('verify') === 'conflict') {
+      // A sandbox upgrade could not take the address: someone else registered it
+      // between the request and the click.
+      showAuth(true);
+      setAuthMode('register');
+      showAuthNotice(T('该邮箱或用户名已被占用，请换一个再试（试用内容仍在本浏览器里）。'), null);
     }
   }
   function setAuthMode(mode) {
@@ -2777,7 +2820,12 @@
     var body = state.authMode === 'register'
       ? { email: email, username: username, password: password, passwordConfirm: passwordConfirm }
       : { email: email, password: password };
-    apiJson('/api/auth/' + state.authMode, {
+    // A sandbox that registers keeps its documents: the upgrade endpoint converts
+    // the same user row instead of creating a second, empty account.
+    var endpoint = (state.isGuest && state.authMode === 'register')
+      ? '/api/guest/upgrade'
+      : '/api/auth/' + state.authMode;
+    apiJson(endpoint, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     }).then(function (res) {
       if (!res.ok) {
@@ -2806,29 +2854,86 @@
   function logout() {
     fetch('/api/auth/logout', { method: 'POST' }).catch(function () {}).then(function () { location.reload(); });
   }
+  // The boot splash (index.html) hides #app until we know whether the visitor
+  // is signed in; otherwise the editable canvas flashes before the login page.
+  function hideBootScreen() {
+    var b = document.getElementById('bootScreen');
+    if (b) b.hidden = true;
+  }
+  // Applies an /api/auth/me or /api/guest/session payload. Both return the same
+  // shape, so the signed-in and sandbox paths share one code path from here on.
+  function applySession(res) {
+    if (!res || !res.user) return false;
+    state.user = res.user;
+    state.documents = res.documents || [];
+    state.isGuest = !!res.user.isGuest;
+    state.guest = res.guest || null;
+    state.clientName = res.user.username || state.clientName;
+    showAuth(false);
+    updateDocChrome();
+    updateGuestChrome();
+    if (!state.documents.length) {
+      openNewDocModal();
+      return true;
+    }
+    var wanted = '';
+    try { wanted = new URLSearchParams(location.search).get('doc') || ''; } catch (e) {}
+    var pick = null;
+    for (var i = 0; i < state.documents.length; i++) if (state.documents[i].id === wanted) pick = state.documents[i];
+    if (!pick) pick = state.documents[0];
+    openDocument(pick.id);
+    return true;
+  }
+  // /try without a session: ask the server for a disposable sandbox. Any failure
+  // (disabled, rate limited, offline) degrades to the normal login page.
+  function startGuestSession(done) {
+    apiJson('/api/guest/session', { method: 'POST' }).then(function (res) {
+      if (!res.ok) {
+        showAuth(true);
+        if (res.status === 429) {
+          showAuthNotice(T('试用名额暂时用完，请稍后再试，或直接注册账号。'), null);
+        } else if (res.j && res.j.code === 'guest_disabled') {
+          showAuthNotice(T('试用模式已关闭，请注册或登录后使用。'), null);
+        } else {
+          showAuthNotice(T('试用会话创建失败，请注册或登录后使用。'), null);
+        }
+        return;
+      }
+      applySession(res.j);
+    }).catch(function () {
+      showAuth(true);
+      showAuthNotice(T('试用会话创建失败，请注册或登录后使用。'), null);
+    }).then(function () { if (done) done(); });
+  }
   function boot() {
+    var settled = false;
+    // A hung /api/auth/me must not leave the splash up forever: fall back to the
+    // login page, which lets the visitor retry (e.g. reload or sign in).
+    var failsafe = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      showAuth(true);
+      hideBootScreen();
+    }, 10000);
+    function finish() {
+      settled = true;
+      clearTimeout(failsafe);
+      hideBootScreen();
+    }
     fetch('/api/auth/me', { cache: 'no-store' }).then(function (r) {
       if (r.status === 401) return null;
       if (!r.ok) throw new Error('http ' + r.status);
       return r.json();
     }).then(function (res) {
-      if (!res) { showAuth(true); handleVerifyQuery(); return; }
-      state.user = res.user;
-      state.documents = res.documents || [];
-      state.clientName = state.user.username;
-      showAuth(false);
-      updateDocChrome();
-      if (!state.documents.length) {
-        openNewDocModal();
-        return;
+      if (!res) {
+        // No session: /try starts a sandbox instead of showing the login form.
+        if (TRY_MODE) { startGuestSession(finish); return; }
+        showAuth(true); handleVerifyQuery(); finish(); return;
       }
-      var wanted = '';
-      try { wanted = new URLSearchParams(location.search).get('doc') || ''; } catch (e) {}
-      var pick = null;
-      for (var i = 0; i < state.documents.length; i++) if (state.documents[i].id === wanted) pick = state.documents[i];
-      if (!pick) pick = state.documents[0];
-      openDocument(pick.id);
-    }).catch(function () { showAuth(true); });
+      // Reveal the app only after the auth decision, and before any modal opens.
+      finish();
+      applySession(res);
+    }).catch(function () { showAuth(true); finish(); });
   }
   function clearReconnectTimer() {
     if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
@@ -3023,6 +3128,9 @@
   }
   function openShareModal() {
     if (!state.user || !state.docId) return;
+    // A sandbox has a single member and cannot invite: send the user to sign up
+    // (which upgrades this sandbox in place, keeping the document).
+    if (state.isGuest) { promptGuestUpgrade(T('注册后即可邀请成员协作；当前试用内容会一并保留。')); return; }
     closeDocsModal();
     closeNewDocModal();
     var m = document.getElementById('shareModal');
@@ -3133,7 +3241,15 @@
     apiJson('/api/documents', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title || T('新文档') })
     }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || T('创建失败'));
+      if (!res.ok) {
+        // Sandbox document budget: turn the limit into the upgrade prompt.
+        if (res.j && res.j.code === 'guest_doc_limit') {
+          closeNewDocModal();
+          promptGuestUpgrade(T('试用沙盒最多 {n} 个文档，注册后即可创建更多。', { n: (state.guest && state.guest.maxDocs) || 3 }));
+          return;
+        }
+        throw new Error((res.j && res.j.error) || T('创建失败'));
+      }
       if (input) input.value = '';
       closeNewDocModal();
       return loadDocuments().then(function () {
@@ -3157,6 +3273,11 @@
   }
   function openAIPanel() {
     if (!state.user) return;
+    // AI is paid upstream, so sandboxes are excluded unless the server opts in.
+    if (state.isGuest && !(state.guest && state.guest.ai)) {
+      promptGuestUpgrade(T('注册后即可使用 AI 整理文档；当前试用内容会一并保留。'));
+      return;
+    }
     if (state.aiOpen) { closeAIPanel(); return; }
     closeVersionsPanel();
     state.aiOpen = true;
@@ -3805,7 +3926,20 @@
     });
     document.getElementById('authResend').addEventListener('click', resendVerification);
     document.getElementById('logoutBtn').addEventListener('click', logout);
+    // Sandbox entry point on the login page; only meaningful when /try is served
+    // (in sandbox mode this page is what the visitor is already looking at).
+    var tryBtn = document.getElementById('authTry');
+    if (tryBtn) {
+      tryBtn.hidden = TRY_MODE;
+      tryBtn.addEventListener('click', function () { location.href = '/try'; });
+    }
+    var upgradeBtn = document.getElementById('guestUpgradeBtn');
+    if (upgradeBtn) upgradeBtn.addEventListener('click', function () { promptGuestUpgrade(); });
     requestAnimationFrame(loop);
+    // Only now is the boot handshake (which hides the splash) actually running.
+    // If init throws earlier, the inline failsafe in index.html reveals the app
+    // so the error banner is visible instead of a stuck splash.
+    window.__nousCanvasBooted = true;
     boot();
   }
   init();

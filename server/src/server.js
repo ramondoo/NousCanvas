@@ -111,6 +111,28 @@ if (!userCols.some((c) => c.name === 'email_verified')) {
   // Grandfather accounts that existed before email verification was introduced.
   db.exec('UPDATE users SET email_verified = 1, email_verified_at = created_at');
 }
+// Guest sandbox accounts (/try): a real row in `users` so every existing
+// permission check keeps working unchanged, flagged with is_guest and an
+// expiry. `guest_expires_at` drives both the lazy check on each request and the
+// periodic sweep that deletes the sandbox and all of its documents.
+if (!userCols.some((c) => c.name === 'is_guest')) {
+  db.exec('ALTER TABLE users ADD COLUMN is_guest INTEGER NOT NULL DEFAULT 0');
+}
+if (!userCols.some((c) => c.name === 'guest_expires_at')) {
+  db.exec('ALTER TABLE users ADD COLUMN guest_expires_at INTEGER');
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_users_guest ON users(is_guest, guest_expires_at)');
+// A guest upgrading while email verification is ON cannot take the address yet
+// (unverified accounts must not squat someone else's email), so the credentials
+// wait here until the confirmation link is clicked.
+db.exec(`CREATE TABLE IF NOT EXISTS guest_upgrades (
+  user_id TEXT PRIMARY KEY,
+  email TEXT NOT NULL COLLATE NOCASE,
+  username TEXT NOT NULL COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  password_salt TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);`);
 db.exec(`CREATE TABLE IF NOT EXISTS email_verification_tokens (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -211,13 +233,33 @@ function userFromCookie(token) {
   if (!token) return null;
   const tokenHash = hashToken(token);
   const row = db.prepare(
-    `SELECT u.id, u.email, u.username, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`
+    `SELECT u.id, u.email, u.username, u.is_guest, u.guest_expires_at, s.expires_at
+     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`
   ).get(tokenHash);
   if (!row || row.expires_at <= Date.now()) {
     if (row) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
     return null;
   }
-  return { id: row.id, email: row.email, username: row.username };
+  // An expired sandbox behaves like a signed-out visitor: the sweep deletes it
+  // shortly, and the client falls back to a fresh guest session or the login page.
+  if (row.is_guest && (!row.guest_expires_at || row.guest_expires_at <= Date.now())) {
+    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+    return null;
+  }
+  return {
+    id: row.id,
+    email: row.email,
+    username: row.username,
+    isGuest: !!row.is_guest,
+    guestExpiresAt: row.guest_expires_at || null
+  };
+}
+// What the client may see. A guest's placeholder address is never useful to it,
+// so it is withheld instead of being rendered as a "real" email.
+function publicUser(user) {
+  if (!user) return null;
+  if (user.isGuest) return { id: user.id, email: '', username: user.username, isGuest: true };
+  return { id: user.id, email: user.email, username: user.username, isGuest: false };
 }
 function sessionToken(header) {
   return parseCookies(header)[SESSION_COOKIE] || '';
@@ -240,11 +282,12 @@ function setSessionCookie(reply, token) {
 function clearSessionCookie(reply) {
   reply.header('Set-Cookie', SESSION_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + cookieSecureSuffix());
 }
-function createSession(userId) {
+function createSession(userId, ttlMs) {
   const token = crypto.randomBytes(32).toString('hex');
   const now = Date.now();
+  const ttl = Number(ttlMs) > 0 ? Number(ttlMs) : 30 * 86400 * 1000;
   db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-    .run(hashToken(token), userId, now + 30 * 86400 * 1000, now);
+    .run(hashToken(token), userId, now + ttl, now);
   return token;
 }
 // ---- public URL / host trust ----
@@ -454,16 +497,21 @@ function defaultContent(title) {
   const t = String(title || '新文档').slice(0, 120);
   return { rootId: 'root', nodes: { root: { id: 'root', parentId: null, text: t, children: [], refs: [], collapsed: false, post: '' } } };
 }
-function createDocument(userId, title) {
+// Shared insert used by both the regular "new document" flow and the guest
+// sandbox (which seeds a starter tree instead of a bare root node).
+function insertDocument(userId, title, content) {
   const id = newId('d_');
   const t = String(title || '新文档').trim().slice(0, 120) || '新文档';
   const now = Date.now();
-  const content = defaultContent(t);
+  const doc = content || defaultContent(t);
   db.prepare('INSERT INTO documents (id, schema_version, content, revision, updated_at, owner_id, title) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(id, 1, JSON.stringify(content), 1, now, userId, t);
+    .run(id, 1, JSON.stringify(doc), 1, now, userId, t);
   db.prepare('INSERT OR IGNORE INTO document_members (document_id, user_id, role, created_at) VALUES (?, ?, ?, ?)')
     .run(id, userId, 'owner', now);
   return { id, title: t, revision: 1, updatedAt: now, role: 'owner' };
+}
+function createDocument(userId, title) {
+  return insertDocument(userId, title, null);
 }
 function claimLegacyShared(userId) {
   const row = db.prepare("SELECT id, owner_id, title FROM documents WHERE id = 'shared'").get();
@@ -559,6 +607,151 @@ function deleteDocumentData(docId) {
   return { uploads: uploads.length };
 }
 
+// ---- guest sandbox (Try page) ----
+// A guest is an ordinary `users` row flagged is_guest with an expiry, so every
+// existing permission path (requireDoc, WS join, versions, content) keeps working
+// unchanged. What differs is deliberate: no invitations, no uploads, no AI spend,
+// a small document budget, and the whole sandbox is deleted when it expires.
+function envFlag(name, fallback) {
+  const raw = env(name);
+  if (raw == null || String(raw).trim() === '') return fallback;
+  return /^(1|true|yes|on)$/i.test(String(raw).trim());
+}
+function envNumber(name, fallback, min, max) {
+  const raw = env(name);
+  if (raw == null || String(raw).trim() === '') return fallback;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+const GUEST_ENABLED = envFlag('GUEST', true);
+// Fractions are allowed (the smoke test uses a few seconds); the floor keeps the
+// sweep meaningful and the ceiling stops an accidental "forever" sandbox.
+const GUEST_TTL_HOURS = envNumber('GUEST_TTL_HOURS', 24, 1 / 3600, 24 * 30);
+const GUEST_MAX_DOCS = Math.floor(envNumber('GUEST_MAX_DOCS', 3, 1, 20));
+const GUEST_AI_ENABLED = envFlag('GUEST_AI', false);
+const GUEST_SESSIONS_PER_IP = Math.floor(envNumber('GUEST_SESSIONS_PER_IP', 20, 1, 1000));
+const GUEST_SESSIONS_PER_DAY = Math.floor(envNumber('GUEST_SESSIONS_PER_DAY', 500, 10, 100000));
+const GUEST_SWEEP_MS = Math.floor(envNumber('GUEST_SWEEP_MS', 30 * 60 * 1000, 200, 24 * 60 * 60 * 1000));
+function guestTtlMs() { return Math.round(GUEST_TTL_HOURS * 3600 * 1000); }
+function isGuest(user) { return !!(user && user.isGuest); }
+function guestMeta(user) {
+  if (!isGuest(user)) return null;
+  return {
+    enabled: true,
+    expiresAt: user.guestExpiresAt || null,
+    ttlHours: GUEST_TTL_HOURS,
+    maxDocs: GUEST_MAX_DOCS,
+    ai: GUEST_AI_ENABLED
+  };
+}
+// One shared 403 for everything a sandbox must not consume (cost / abuse).
+function guestBlocked(reply, user, what) {
+  if (!isGuest(user)) return false;
+  reply.code(403).send({
+    error: (what || 'this feature') + ' is not available in the guest sandbox',
+    code: 'guest_restricted'
+  });
+  return true;
+}
+
+// A starter tree so /try opens on something meaningful instead of a single root.
+function guestStarterContent() {
+  const nodes = {};
+  const add = (id, parentId, text, extra) => {
+    nodes[id] = Object.assign(
+      { id, parentId, text, post: '', tags: [], children: [], refs: [], collapsed: false },
+      extra || {}
+    );
+  };
+  add('root', null, 'Try Nous Canvas');
+  add('n1', 'root', '无限画布');
+  add('n2', 'root', '引用与聚焦');
+  add('n3', 'root', '版本与协作');
+  add('n11', 'n1', 'Tab 新增子节点');
+  add('n12', 'n1', 'Enter 新增同级节点');
+  add('n21', 'n2', '双击节点聚焦分支');
+  add('n31', 'n3', '⌘Z 撤销 · ⇧⌘Z 重做');
+  nodes.root.children = ['n1', 'n2', 'n3'];
+  nodes.n1.children = ['n11', 'n12'];
+  nodes.n2.children = ['n21'];
+  nodes.n3.children = ['n31'];
+  // A reference instance (dashed node) is the hardest feature to discover, so the
+  // starter document demonstrates it directly.
+  nodes.n2.refs = ['n31'];
+  nodes.n1.tags = ['画布'];
+  nodes.n2.tags = ['交互'];
+  nodes.root.post = '这是试用沙盒：过期后数据会自动删除，注册账号即可长期保存。\n\n'
+    + '· 双击节点聚焦分支\n· Tab / Enter 新增节点\n· Shift+Tab 添加引用\n· 右键查看更多操作';
+  return { rootId: 'root', nodes };
+}
+// Guests get an address in the reserved .invalid TLD: it can never receive mail
+// and can never collide with a real registration.
+function createGuestUser() {
+  const now = Date.now();
+  const expiresAt = now + guestTtlMs();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const id = newId('u_guest_');
+    const email = 'guest-' + crypto.randomBytes(8).toString('hex') + '@guest.invalid';
+    const username = '来访者 ' + crypto.randomBytes(3).toString('hex').toUpperCase();
+    const pw = makePassword(crypto.randomBytes(18).toString('hex'));
+    try {
+      db.prepare(
+        `INSERT INTO users (id, email, username, password_hash, password_salt, created_at,
+                            email_verified, email_verified_at, is_guest, guest_expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, ?)`
+      ).run(id, email, username, pw.hash, pw.salt, now, now, expiresAt);
+      return { id, email, username, isGuest: true, guestExpiresAt: expiresAt };
+    } catch (e) {
+      // Username/email collision is astronomically unlikely; retry rather than fail.
+      if (attempt === 4) throw e;
+    }
+  }
+  throw new Error('could not create guest account');
+}
+// Deletes every expired sandbox: documents (with versions/uploads/files),
+// memberships it joined, sessions and tokens. Feedback rows are kept on purpose —
+// they are the only signal a sandbox leaves behind.
+function sweepGuests(now) {
+  const at = Number(now) || Date.now();
+  const rows = db.prepare('SELECT id FROM users WHERE is_guest = 1 AND guest_expires_at IS NOT NULL AND guest_expires_at <= ?').all(at);
+  let removed = 0;
+  for (const row of rows) {
+    const owned = db.prepare('SELECT id FROM documents WHERE owner_id = ?').all(row.id);
+    for (const doc of owned) {
+      try { deleteDocumentData(doc.id); } catch {}
+    }
+    // A remaining membership would belong to someone else's document: drop only the row.
+    db.prepare('DELETE FROM document_members WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM users WHERE id = ?').run(row.id);
+    removed++;
+  }
+  return removed;
+}
+// Turns a sandbox into a real account in place, so every document, version and
+// membership it already has stays attached to the same user id.
+function applyGuestUpgrade(userId, email, username, password, verified) {
+  const pw = makePassword(password);
+  const now = Date.now();
+  db.prepare(
+    `UPDATE users SET email = ?, username = ?, password_hash = ?, password_salt = ?,
+                      is_guest = 0, guest_expires_at = NULL,
+                      email_verified = ?, email_verified_at = ?
+     WHERE id = ?`
+  ).run(email, username, pw.hash, pw.salt, verified ? 1 : 0, verified ? now : null, userId);
+  db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(userId);
+  return { id: userId, email, username, isGuest: false };
+}
+function guestDocCount(userId) {
+  const row = db.prepare(
+    "SELECT count(*) AS c FROM documents d JOIN document_members m ON m.document_id = d.id WHERE m.user_id = ? AND m.role = 'owner'"
+  ).get(userId);
+  return row ? row.c : 0;
+}
+
 // ---- configuration validation ----
 // Optional values all have defaults, so leaving them unset never blocks startup.
 // Required values are conditional: one only becomes mandatory when the feature
@@ -611,10 +804,28 @@ function validateConfig() {
   if (smtpPort && !isPortNumber(smtpPort)) {
     errors.push('NOUSCANVAS_SMTP_PORT="' + smtpPort + '" must be an integer between 1 and 65535');
   }
-  for (const name of ['AI_DISABLED', 'NOUSCANVAS_AI_DISABLED', 'NOUSCANVAS_COOKIE_SECURE', 'NOUSCANVAS_TRUST_PROXY']) {
+  for (const name of ['AI_DISABLED', 'NOUSCANVAS_AI_DISABLED', 'NOUSCANVAS_COOKIE_SECURE', 'NOUSCANVAS_TRUST_PROXY',
+    'NOUSCANVAS_GUEST', 'NOUSCANVAS_GUEST_AI']) {
     const value = String(process.env[name] || '').trim();
     if (value && value !== '0' && value !== '1') {
       errors.push(name + '="' + value + '" must be 0 or 1');
+    }
+  }
+  // Guest sandbox numbers are parsed silently at runtime, so a typo here is
+  // rejected at startup instead of quietly falling back to the default.
+  const guestNumbers = [
+    ['NOUSCANVAS_GUEST_TTL_HOURS', 1 / 3600, 24 * 30],
+    ['NOUSCANVAS_GUEST_MAX_DOCS', 1, 20],
+    ['NOUSCANVAS_GUEST_SESSIONS_PER_IP', 1, 1000],
+    ['NOUSCANVAS_GUEST_SESSIONS_PER_DAY', 10, 100000],
+    ['NOUSCANVAS_GUEST_SWEEP_MS', 200, 24 * 60 * 60 * 1000]
+  ];
+  for (const [name, min, max] of guestNumbers) {
+    const raw = String(process.env[name] || '').trim();
+    if (!raw) continue;
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < min || num > max) {
+      errors.push(name + '="' + raw + '" must be a number between ' + min + ' and ' + max);
     }
   }
 
@@ -1266,6 +1477,28 @@ const wss = new WebSocketServer({
   maxPayload: MAX_WS_PAYLOAD,
   perMessageDeflate: false
 });
+// A busy port otherwise surfaces as an unhandled 'error' event on the
+// WebSocketServer (it shares the HTTP server), which buries the real cause in a
+// stack trace. Explain the two fixes instead and exit with a normal status code.
+function explainListenError(err) {
+  if (!err) return;
+  const usedPort = String(process.env.PORT || 8787);
+  if (err.code === 'EADDRINUSE') {
+    console.error('[nouscanvas] port ' + usedPort + ' is already in use.');
+    console.error('  hint: see what holds it with `lsof -nP -iTCP:' + usedPort + ' -sTCP:LISTEN`,');
+    console.error('        stop that process, or start on another port: PORT=8788 npm start');
+    process.exit(1);
+  }
+  if (err.code === 'EACCES') {
+    console.error('[nouscanvas] no permission to listen on port ' + usedPort + ' (ports < 1024 need root).');
+    console.error('  hint: use an unprivileged port, e.g. PORT=8787 npm start');
+    process.exit(1);
+  }
+  console.error('[nouscanvas] server error: ' + (err && err.message ? err.message : err));
+}
+app.server.on('error', explainListenError);
+wss.on('error', explainListenError);
+
 function wsOriginAllowed(origin, req) {
   let parsed;
   try { parsed = new URL(String(origin)); } catch { return false; }
@@ -1322,7 +1555,7 @@ wss.on('connection', (socket, req) => {
       const color = /^#[0-9a-f]{3,8}$/i.test(rawColor) ? rawColor.toLowerCase() : '#2563eb';
       if (existing) { existing.sockets.add(socket); existing.name = user.username; existing.color = color; }
       else room.set(roomKey, { clientId: cid, userId: user.id, name: user.username, color, selection: null, sockets: new Set([socket]) });
-      wsSend(socket, { type: 'welcome', clientId: cid, connId, docId, role: access.role, user: { id: user.id, username: user.username, email: user.email }, revision: currentRevision(docId) });
+      wsSend(socket, { type: 'welcome', clientId: cid, connId, docId, role: access.role, user: publicUser(user), revision: currentRevision(docId) });
       broadcastPresence(docId);
     } else if (msg.type === 'presence' && currentDoc && roomKey) {
       const room = rooms.get(currentDoc);
@@ -1449,7 +1682,7 @@ function uploadResponse(reply, docId, user, body) {
   if (r.error) return reply.code(r.status).send({ error: r.error });
   return { url: r.url, id: r.id };
 }
-app.get('/api/health', async () => ({ ok: true, emailVerification: emailVerificationEnabled() }));
+app.get('/api/health', async () => ({ ok: true, emailVerification: emailVerificationEnabled(), guest: GUEST_ENABLED }));
 
 // ---- auth ----
 app.post('/api/auth/register', async (req, reply) => {
@@ -1491,7 +1724,7 @@ app.post('/api/auth/register', async (req, reply) => {
     activateUser({ id, email, username });
     const user = { id, email, username };
     setSessionCookie(reply, createSession(id));
-    return { ok: true, verification_required: false, email, user, documents: listDocuments(id) };
+    return { ok: true, verification_required: false, email, user: publicUser(user), documents: listDocuments(id), guest: null };
   }
   const token = createVerificationToken(id);
   let link;
@@ -1536,13 +1769,13 @@ app.post('/api/auth/login', async (req, reply) => {
   acceptPendingInvites(user);
   const token = createSession(user.id);
   setSessionCookie(reply, token);
-  return { user, documents: listDocuments(user.id) };
+  return { user: publicUser(user), documents: listDocuments(user.id), guest: null };
 });
 
 app.get('/api/auth/me', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  return { user, documents: listDocuments(user.id) };
+  return { user: publicUser(user), documents: listDocuments(user.id), guest: guestMeta(user) };
 });
 
 app.post('/api/auth/logout', async (req, reply) => {
@@ -1550,6 +1783,106 @@ app.post('/api/auth/logout', async (req, reply) => {
   if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
   clearSessionCookie(reply);
   return { ok: true };
+});
+
+// ---- guest sandbox (Try page): start a session / upgrade it to an account ----
+app.post('/api/guest/session', async (req, reply) => {
+  if (!GUEST_ENABLED) {
+    return reply.code(403).send({ error: 'guest sandbox is disabled', code: 'guest_disabled' });
+  }
+  const existing = currentUser(req);
+  // Idempotent: a browser that already has a live session (guest or real) reuses
+  // it, so reloading /try never piles up empty sandboxes.
+  if (existing) {
+    return {
+      user: publicUser(existing),
+      documents: listDocuments(existing.id),
+      guest: guestMeta(existing),
+      reused: true
+    };
+  }
+  const byIp = rateLimited('guest:ip:' + clientIp(req), GUEST_SESSIONS_PER_IP, 60 * 60 * 1000);
+  const daily = rateLimited('guest:day', GUEST_SESSIONS_PER_DAY, 24 * 60 * 60 * 1000);
+  if (byIp.limited || daily.limited) return tooMany(reply, Math.max(byIp.retryAfter, daily.retryAfter));
+  const user = createGuestUser();
+  const doc = insertDocument(user.id, 'Try Nous Canvas', guestStarterContent());
+  setSessionCookie(reply, createSession(user.id, Math.min(guestTtlMs(), 30 * 86400 * 1000)));
+  return {
+    user: publicUser(user),
+    documents: listDocuments(user.id),
+    guest: guestMeta(user),
+    reused: false,
+    docId: doc.id
+  };
+});
+
+// Converts the current sandbox into a real account in place: same user id, so
+// every document/version/membership already created in /try is kept.
+app.post('/api/guest/upgrade', async (req, reply) => {
+  const user = requireUser(req, reply);
+  if (!user) return;
+  if (!isGuest(user)) {
+    return reply.code(400).send({ error: 'this session is already a real account', code: 'not_guest' });
+  }
+  const body = req.body || {};
+  const email = normalizeEmail(body.email);
+  const username = normalizeUsername(body.username);
+  const password = String(body.password || '');
+  const passwordConfirm = String(body.passwordConfirm || '');
+  const limit = rateLimited('guest:upgrade:' + clientIp(req), 10, 60 * 60 * 1000);
+  if (limit.limited) return tooMany(reply, limit.retryAfter);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: 'invalid email' });
+  if (username.length < 2 || username.length > 32) return reply.code(400).send({ error: 'username must be 2-32 chars' });
+  if (password.length < 8 || password.length > 200) return reply.code(400).send({ error: 'password must be 8-200 chars' });
+  if (password !== passwordConfirm) return reply.code(400).send({ error: 'passwords do not match' });
+  const taken = db.prepare('SELECT id FROM users WHERE (email = ? OR username = ?) AND id <> ?').get(email, username, user.id);
+  if (taken) return reply.code(409).send({ error: 'email or username already registered' });
+  if (emailVerificationEnabled()) {
+    if (!mailConfigured() && process.env.NODE_ENV === 'production') {
+      return reply.code(503).send({ error: 'email service is not configured' });
+    }
+    // The address is not proven yet, so the sandbox keeps its is_guest flag (and
+    // its expiry) until the confirmation link is clicked. Otherwise an unverified
+    // row could squat an address that its real owner still wants to register.
+    const pw = makePassword(password);
+    db.prepare(
+      `INSERT INTO guest_upgrades (user_id, email, username, password_hash, password_salt, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET email = excluded.email, username = excluded.username,
+         password_hash = excluded.password_hash, password_salt = excluded.password_salt,
+         created_at = excluded.created_at`
+    ).run(user.id, email, username, pw.hash, pw.salt, Date.now());
+    const token = createVerificationToken(user.id);
+    let link;
+    try {
+      link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
+    } catch (e) {
+      if (e && e.code === 'UNTRUSTED_HOST') {
+        req.log.warn('refusing to build a verification link for an untrusted host; set NOUSCANVAS_PUBLIC_URL or NOUSCANVAS_ALLOWED_HOSTS');
+        return reply.code(500).send({ error: 'server public URL is not configured' });
+      }
+      throw e;
+    }
+    let delivery;
+    try {
+      delivery = await sendVerificationEmail(email, username, link);
+    } catch (e) {
+      req.log.error(e);
+      return reply.code(500).send({ error: 'failed to send verification email' });
+    }
+    const out = { ok: true, verification_required: true, email, message: 'verification email sent' };
+    if (delivery.devUrl) out.devVerificationUrl = delivery.devUrl;
+    return out;
+  }
+  const upgraded = applyGuestUpgrade(user.id, email, username, password, true);
+  acceptPendingInvites(upgraded);
+  claimLegacyShared(upgraded.id);
+  return {
+    ok: true,
+    verification_required: false,
+    user: publicUser(upgraded),
+    documents: listDocuments(upgraded.id)
+  };
 });
 
 app.get('/api/auth/verify-email', async (req, reply) => {
@@ -1573,6 +1906,28 @@ app.get('/api/auth/verify-email', async (req, reply) => {
   }
   // The token is single use even when the account is already verified.
   db.prepare('DELETE FROM email_verification_tokens WHERE token_hash = ?').run(hashToken(token));
+  // A sandbox that was upgraded while verification was on becomes a real account
+  // only now, i.e. once the address is actually proven.
+  const pending = db.prepare('SELECT * FROM guest_upgrades WHERE user_id = ?').get(row.id);
+  if (pending) {
+    const taken = db.prepare('SELECT id FROM users WHERE (email = ? OR username = ?) AND id <> ?')
+      .get(pending.email, pending.username, row.id);
+    if (taken) {
+      db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(row.id);
+      return reply.redirect(base + '/?verify=conflict');
+    }
+    db.prepare(
+      `UPDATE users SET email = ?, username = ?, password_hash = ?, password_salt = ?,
+                        is_guest = 0, guest_expires_at = NULL, email_verified = 1, email_verified_at = ?
+       WHERE id = ?`
+    ).run(pending.email, pending.username, pending.password_hash, pending.password_salt, Date.now(), row.id);
+    db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(row.id);
+    const upgraded = { id: row.id, email: pending.email, username: pending.username };
+    acceptPendingInvites(upgraded);
+    claimLegacyShared(upgraded.id);
+    if (!listDocuments(upgraded.id).length) createDocument(upgraded.id, 'My Nous');
+    return reply.redirect(base + '/?verified=1&email=' + encodeURIComponent(pending.email) + '&upgraded=1');
+  }
   if (!row.email_verified) activateUser({ id: row.id, email: row.email, username: row.username });
   return reply.redirect(base + '/?verified=1&email=' + encodeURIComponent(row.email));
 });
@@ -1626,11 +1981,16 @@ app.get('/api/documents', async (req, reply) => {
 app.post('/api/documents', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
-  const owned = db.prepare(
-    "SELECT count(*) AS c FROM documents d JOIN document_members m ON m.document_id = d.id WHERE m.user_id = ? AND m.role = 'owner'"
-  ).get(user.id);
-  if (owned && owned.c >= MAX_DOCUMENTS_PER_USER) {
-    return reply.code(409).send({ error: 'document limit reached (max ' + MAX_DOCUMENTS_PER_USER + ')' });
+  // Sandboxes get a small budget so a guest account cannot be used as free storage.
+  const owned = guestDocCount(user.id);
+  const cap = isGuest(user) ? GUEST_MAX_DOCS : MAX_DOCUMENTS_PER_USER;
+  if (owned >= cap) {
+    return reply.code(409).send({
+      error: isGuest(user)
+        ? 'guest sandbox document limit reached (max ' + GUEST_MAX_DOCS + '); create an account for unlimited documents'
+        : 'document limit reached (max ' + MAX_DOCUMENTS_PER_USER + ')',
+      code: isGuest(user) ? 'guest_doc_limit' : 'doc_limit'
+    });
   }
   const title = String((req.body && req.body.title) || '').trim().slice(0, 120) || '新文档';
   return { document: createDocument(user.id, title), documents: listDocuments(user.id) };
@@ -1657,6 +2017,11 @@ app.delete('/api/documents/:docId', async (req, reply) => {
 app.post('/api/feedback', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  // Sandboxes are cheap to obtain, so their feedback is rate limited per account.
+  if (isGuest(user)) {
+    const limit = rateLimited('feedback:guest:' + user.id, 3, 60 * 60 * 1000);
+    if (limit.limited) return tooMany(reply, limit.retryAfter);
+  }
   const body = req.body || {};
   const message = String(body.message || '').trim().slice(0, 4000);
   if (message.length < 2) return reply.code(400).send({ error: 'feedback message required' });
@@ -1674,6 +2039,8 @@ app.post('/api/feedback', async (req, reply) => {
 app.post('/api/ai/summary', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  // AI calls cost real money upstream; sandboxes are excluded by default.
+  if (isGuest(user) && !GUEST_AI_ENABLED) return guestBlocked(reply, user, 'AI');
   if (aiRateLimited(reply, user)) return;
   const body = req.body || {};
   const content = body.content;
@@ -1692,6 +2059,8 @@ app.post('/api/ai/summary', async (req, reply) => {
 app.post('/api/ai/report', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  // AI calls cost real money upstream; sandboxes are excluded by default.
+  if (isGuest(user) && !GUEST_AI_ENABLED) return guestBlocked(reply, user, 'AI');
   if (aiRateLimited(reply, user)) return;
   const body = req.body || {};
   const content = body.content;
@@ -1717,6 +2086,8 @@ app.post('/api/ai/report', async (req, reply) => {
 app.post('/api/ai/mindmap', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  // AI calls cost real money upstream; sandboxes are excluded by default.
+  if (isGuest(user) && !GUEST_AI_ENABLED) return guestBlocked(reply, user, 'AI');
   if (aiRateLimited(reply, user)) return;
   const body = req.body || {};
   const text = String(body.text || '').trim().slice(0, 20000);
@@ -1739,6 +2110,8 @@ app.post('/api/ai/mindmap', async (req, reply) => {
 app.post('/api/ai/edit', async (req, reply) => {
   const user = requireUser(req, reply);
   if (!user) return;
+  // AI calls cost real money upstream; sandboxes are excluded by default.
+  if (isGuest(user) && !GUEST_AI_ENABLED) return guestBlocked(reply, user, 'AI');
   if (aiRateLimited(reply, user)) return;
   const body = req.body || {};
   const content = body.content;
@@ -1794,9 +2167,12 @@ app.get('/api/documents/:docId/members', async (req, reply) => {
     'SELECT email, role, created_at AS createdAt FROM document_invites WHERE document_id = ? AND accepted_at IS NULL ORDER BY created_at DESC'
   ).all(docId);
   // Only the owner may see member addresses; editors see names and roles.
+  // A sandbox owner sees its own placeholder address only as a masked value,
+  // because @guest.invalid is not a real mailbox.
   const isOwner = access.role === 'owner';
+  const visibleEmail = (email) => (isOwner && email && !/@guest\.invalid$/i.test(email) ? email : null);
   return {
-    members: members.map((m) => ({ ...m, email: isOwner ? m.email : null })),
+    members: members.map((m) => ({ ...m, email: visibleEmail(m.email) })),
     invites: isOwner ? invites : [],
     role: access.role
   };
@@ -1806,6 +2182,8 @@ app.post('/api/documents/:docId/invites', async (req, reply) => {
   const docId = String(req.params.docId || '');
   const access = requireDoc(req, reply, docId, true);
   if (!access) return;
+  // A sandbox is single-user by design: nothing to share it with yet.
+  if (guestBlocked(reply, access.user, 'inviting members')) return;
   const email = normalizeEmail(req.body && req.body.email);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: 'invalid email' });
   if (email === access.user.email.toLowerCase()) return reply.code(400).send({ error: 'cannot invite yourself' });
@@ -1828,6 +2206,8 @@ app.post('/api/documents/:docId/upload', async (req, reply) => {
   const docId = String(req.params.docId || '');
   const access = requireDoc(req, reply, docId);
   if (!access) return;
+  // Uploads land on disk and are billed to the instance: not for sandboxes.
+  if (guestBlocked(reply, access.user, 'uploading files')) return;
   return uploadResponse(reply, docId, access.user, req.body);
 });
 
@@ -1835,6 +2215,7 @@ app.post('/api/documents/:docId/upload', async (req, reply) => {
 app.post('/api/upload', async (req, reply) => {
   const access = requireDoc(req, reply, 'shared');
   if (!access) return;
+  if (guestBlocked(reply, access.user, 'uploading files')) return;
   return uploadResponse(reply, 'shared', access.user, req.body);
 });
 
@@ -1946,6 +2327,16 @@ app.get('/api/documents/:docId/versions/:id', async (req, reply) => {
   return { ...rowMeta(row), doc };
 });
 
+// /try — the same application, but a visitor without an account gets a sandbox
+// session instead of the login page (the client detects this path and calls
+// POST /api/guest/session). When the sandbox is disabled the path just redirects.
+if (GUEST_ENABLED) {
+  app.get('/try', async (req, reply) => reply.sendFile('index.html'));
+  app.get('/try/', async (req, reply) => reply.redirect('/try', 302));
+} else {
+  app.get('/try', async (req, reply) => reply.redirect('/', 302));
+  app.get('/try/', async (req, reply) => reply.redirect('/', 302));
+}
 // The web root is the repository's spike/ directory. A source checkout also
 // contains test harness files there; they are not part of the app and must not
 // be downloadable. (The Docker image already excludes them.)
@@ -1961,3 +2352,26 @@ app.setNotFoundHandler((req, reply) => {
 const port = Number(process.env.PORT || 8787);
 await app.listen({ port, host: '0.0.0.0' });
 console.log('Nous Canvas server on http://localhost:' + port);
+if (GUEST_ENABLED) {
+  // Expired sandboxes are removed shortly after they expire; the boot-time sweep
+  // covers a server that was down while they aged out.
+  try {
+    const removed = sweepGuests();
+    if (removed) console.log('[guest] removed ' + removed + ' expired sandbox(es) at startup');
+  } catch (e) {
+    console.error('[guest] startup sweep failed: ' + (e && e.message ? e.message : e));
+  }
+  const sweepTimer = setInterval(() => {
+    try {
+      const removed = sweepGuests();
+      if (removed) console.log('[guest] removed ' + removed + ' expired sandbox(es)');
+    } catch (e) {
+      console.error('[guest] sweep failed: ' + (e && e.message ? e.message : e));
+    }
+  }, GUEST_SWEEP_MS);
+  sweepTimer.unref();
+  console.log('[guest] sandbox enabled: ttl=' + GUEST_TTL_HOURS + 'h, maxDocs=' + GUEST_MAX_DOCS
+    + ', ai=' + (GUEST_AI_ENABLED ? 'on' : 'off') + ', sweep=' + GUEST_SWEEP_MS + 'ms');
+} else {
+  console.log('[guest] sandbox disabled (NOUSCANVAS_GUEST=0): /try redirects to /');
+}

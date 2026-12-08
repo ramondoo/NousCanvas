@@ -42,6 +42,29 @@
     '系统状态（调试信息）': 'System status (debug info)',
     '准备中…': 'Preparing…',
 
+    /* ---------------- guest sandbox (/try) ---------------- */
+    '试用模式': 'Trial mode',
+    '注册保存': 'Save to account',
+    '注册账号以长期保存，当前试用内容会一并保留': 'Create an account to keep this work; everything you made so far comes with it',
+    '试用模式 · 约 {h} 小时后自动清理': 'Trial mode · cleaned up in about {h}h',
+    '试用模式 · 数据会自动清理': 'Trial mode · this workspace is temporary',
+    '先试用，无需注册': 'Try it without signing up',
+    '注册后即可云端保存、邀请成员并使用 AI；当前试用内容会一并保留。':
+      'Sign up to save to the cloud, invite members and use AI. Your trial content is kept.',
+    '注册后即可邀请成员协作；当前试用内容会一并保留。':
+      'Sign up to invite members. Your trial content is kept.',
+    '注册后即可使用 AI 整理文档；当前试用内容会一并保留。':
+      'Sign up to use AI on this document. Your trial content is kept.',
+    '试用模式不支持上传图片，注册后可用': 'Image upload is not available in trial mode; sign up to use it',
+    '试用沙盒最多 {n} 个文档，注册后即可创建更多。':
+      'The trial workspace holds up to {n} documents. Sign up to create more.',
+    '试用名额暂时用完，请稍后再试，或直接注册账号。':
+      'No trial slots left right now. Try again later, or create an account.',
+    '试用模式已关闭，请注册或登录后使用。': 'Trial mode is turned off. Please sign up or sign in.',
+    '试用会话创建失败，请注册或登录后使用。': 'Could not start a trial session. Please sign up or sign in.',
+    '该邮箱或用户名已被占用，请换一个再试（试用内容仍在本浏览器里）。':
+      'That email or username is taken. Try another one (your trial content stays in this browser).',
+
     /* ---------------- canvas / hud ---------------- */
     '中心主题': 'Central topic',
     '{mode} · 可见实例 {vis}/{inst} · 节点 {nodes} · 引用 {refs} · 选中 {sel} · 在线 {online} · 布局 {ms}ms · {fps} fps · v{version}':

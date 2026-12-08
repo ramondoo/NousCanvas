@@ -60,7 +60,25 @@
   @media (max-width: 900px) { #hudbar { display: none; } }
   #userBox .uname { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #userBox button { padding: 2px 8px; font-size: 12px; }
+  /* Sandbox (guest) chrome: replaces #logoutBtn inside #userBox while /try has no account. */
+  #guestBadge { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  #guestBadge #guestBadgeText { white-space: nowrap; }
+  #guestUpgradeBtn { padding: 2px 8px; font-size: 12px; background: var(--accent); border-color: var(--accent); color: #fff; }
+  .auth-try { width: 100%; margin-top: 10px; padding: 8px 10px; font-size: 13px; }
+  .auth-try[hidden] { display: none; }
 
+  /* Boot splash: covers the editor until /api/auth/me settles, so an
+     unauthenticated load never flashes the editable canvas before the login
+     page appears (and a signed-in load never flashes the login form). */
+  .boot-screen { position: fixed; inset: 0; z-index: 300; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+    background: linear-gradient(160deg, #eff6ff, #f8fafc 45%, #eef2ff); }
+  .boot-screen[hidden] { display: none; }
+  .boot-mark { font-size: 26px; font-weight: 700; letter-spacing: -.5px; color: var(--ink); }
+  .boot-spinner { width: 26px; height: 26px; border-radius: 50%; border: 3px solid #dbeafe;
+    border-top-color: var(--accent); animation: boot-spin .8s linear infinite; }
+  @keyframes boot-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .boot-spinner { animation-duration: 2.4s; } }
   .auth-page { position: fixed; inset: 0; z-index: 200; background: linear-gradient(160deg, #eff6ff, #f8fafc 45%, #eef2ff);
     display: flex; overflow: auto; padding: 24px; }
   .auth-page[hidden] { display: none; }
@@ -448,6 +466,23 @@
 </style>
 </head>
 <body>
+<div id="bootScreen" class="boot-screen" role="status" aria-live="polite">
+  <div class="boot-mark">Nous Canvas</div>
+  <div class="boot-spinner" aria-hidden="true"></div>
+  <div class="boot-text" data-i18n="正在加载…">正在加载…</div>
+</div>
+<script>
+  // If app.js never boots (failed download/parse), the splash must not stay up
+  // forever. app.js sets __nousCanvasBooted when it starts the boot handshake;
+  // that handshake removes the splash once /api/auth/me settles.
+  window.addEventListener('load', function () {
+    setTimeout(function () {
+      if (window.__nousCanvasBooted) return;
+      var b = document.getElementById('bootScreen');
+      if (b) b.hidden = true;
+    }, 6000);
+  });
+</script>
 <div id="app">
 <header id="topbar">
     <button id="fileBtn" data-i18n="文件" data-i18n-title="文件：新建、我的文档、分享当前文档" title="文件：新建、我的文档、分享当前文档">文件</button>
@@ -457,6 +492,10 @@
     <button id="displayBtn" data-i18n="显示" data-i18n-title="显示：布局、层级、适配视图" title="显示：布局、层级、适配视图">显示</button>
     <button id="helpBtn" data-i18n="帮助" data-i18n-title="帮助：演示 / 样例、反馈问题" title="帮助：演示 / 样例、反馈问题">帮助</button>
     <div id="userBox">
+      <span id="guestBadge" hidden>
+        <span id="guestBadgeText" data-i18n="试用模式">试用模式</span>
+        <button id="guestUpgradeBtn" data-i18n="注册保存" data-i18n-title="注册账号以长期保存，当前试用内容会一并保留" title="注册账号以长期保存，当前试用内容会一并保留">注册保存</button>
+      </span>
       <span id="userName" class="uname"></span>
       <button id="logoutBtn" data-i18n="退出" data-i18n-title="退出登录" title="退出登录">退出</button>
     </div>
@@ -664,6 +703,7 @@
         <button id="authResend" class="auth-resend" type="button" hidden data-i18n="重新发送确认邮件">重新发送确认邮件</button>
         <button id="authSubmit" class="auth-submit" type="submit" data-i18n="登录">登录</button>
         </form>
+        <button id="authTry" class="auth-try" type="button" hidden data-i18n="先试用，无需注册">先试用，无需注册</button>
         <p class="auth-note" data-i18n="注册后即可开始使用；若服务端开启邮箱验证（NOUSCANVAS_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。">注册后即可开始使用；若服务端开启邮箱验证（NOUSCANVAS_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。</p>
       </div>
     </div>
@@ -750,9 +790,9 @@
   </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./i18n.js?v=p5v22"></script>
-<script src="./core.js?v=p5v22"></script>
-<script src="./vendor/crdt.js?v=p5v22"></script>
-<script src="./app.js?v=p5v22"></script>
+<script src="./i18n.js?v=p5v23"></script>
+<script src="./core.js?v=p5v23"></script>
+<script src="./vendor/crdt.js?v=p5v23"></script>
+<script src="./app.js?v=p5v23"></script>
 </body>
 </html>
