@@ -1,7 +1,7 @@
 /* Nous Canvas M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v21';
+  var APP_VERSION = 'p5v22';
   // UI language: i18n.js resolves Chinese/English from the browser or the
   // saved preference and exposes T(source, vars). Missing strings fall back to
   // the Chinese source text.
@@ -241,6 +241,7 @@
   }
 
   function fitView() {
+    if (!state.layoutResult || !state.layoutResult.bounds) return;
     var b = state.layoutResult.bounds, w = canvas.clientWidth, h = canvas.clientHeight, pad = 60;
     var sx = b.w > 0 ? (w - pad * 2) / b.w : 1;
     var sy = b.h > 0 ? (h - pad * 2) / b.h : 1;
@@ -252,6 +253,7 @@
   }
 
   function centerOnRoot(scale) {
+    if (!state.layoutResult || !state.layoutResult.pos) return;
     var root = state.layoutResult.pos[state.view.rootId];
     if (!root) return;
     var w = canvas.clientWidth, h = canvas.clientHeight;
@@ -261,7 +263,7 @@
   }
 
   function centerOnInstance(iid, minScale) {
-    var p = iid ? state.layoutResult.pos[iid] : null;
+    var p = (iid && canvasReady()) ? state.layoutResult.pos[iid] : null;
     if (!p) return;
     var w = canvas.clientWidth, h = canvas.clientHeight;
     var sc = state.camera.scale;
@@ -273,7 +275,7 @@
 
   // Keep the node visible with minimal panning (no forced centering / no view jump).
   function ensureInstanceVisible(iid, minScale) {
-    var p = iid ? state.layoutResult.pos[iid] : null;
+    var p = (iid && canvasReady()) ? state.layoutResult.pos[iid] : null;
     if (!p) return;
     var w = canvas.clientWidth, h = canvas.clientHeight;
     if (minScale && state.camera.scale < minScale) {
@@ -470,6 +472,12 @@
   // ------------------------------ events ------------------------------
   function screenToWorld(sx, sy) { var c = state.camera; return { x: (sx - c.tx) / c.scale, y: (sy - c.ty) / c.scale }; }
   function localXY(ev) { var r = canvas.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; }
+  // A document can be missing or not laid out yet (login screen, document
+  // switch, fetch in flight, deleted doc). Canvas input must be a no-op then,
+  // otherwise handlers dereference state.layoutResult / state.view = null.
+  function canvasReady() {
+    return !!(state.doc && state.view && state.layoutResult && state.layoutResult.pos);
+  }
   function setFocus(iid) {
     state.focusInstanceId = iid;
     if (iid) { state.selectedIid = iid; state.selectedNodeId = state.view.nodeOf[iid]; state.multiSel = {}; }
@@ -524,6 +532,7 @@
     if (e.button !== 0 && e.button !== 1) return;
     if (state.editingInput) state.editingInput.blur();
     e.preventDefault();
+    if (!canvasReady()) { ptr = null; return; }
     var p = localXY(e), w = screenToWorld(p.x, p.y);
     ptr = { startClientX: e.clientX, startClientY: e.clientY, startPxX: p.x, startPxY: p.y, lastX: e.clientX, lastY: e.clientY, moved: false, mode: null };
     if (e.button === 1 || state.spaceDown) { ptr.mode = 'pan'; canvas.classList.add('dragging'); return; }
@@ -561,7 +570,7 @@
       state.camera.tx += (e.clientX - ptr.lastX); state.camera.ty += (e.clientY - ptr.lastY);
     } else if (ptr.mode === 'node' && ptr.moved) {
       var p = localXY(e), w = screenToWorld(p.x, p.y);
-      var over = MM.hitTest(state.layoutResult, w.x, w.y);
+      var over = canvasReady() ? MM.hitTest(state.layoutResult, w.x, w.y) : null;
       state.dragDrop = computeDrop(ptr.nodeId, over);
       state.dragTargetIid = state.dragDrop ? state.dragDrop.targetIid : null;
       canvas.classList.add('dragging');
@@ -581,6 +590,7 @@
     updateHUD();
   });
   canvas.addEventListener('dblclick', function (e) {
+    if (!canvasReady()) return;
     var p = localXY(e), w = screenToWorld(p.x, p.y);
     var hit = MM.hitTest(state.layoutResult, w.x, w.y);
     if (hit) setFocus(hit);
@@ -588,9 +598,11 @@
 
   function finalizeBox() {
     var b = state.box; if (!b) return;
+    var L = state.layoutResult;
+    if (!L || !L.pos) { setSelOnly(null); return; }
     var a = screenToWorld(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
     var z = screenToWorld(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
-    var hits = [], L = state.layoutResult;
+    var hits = [];
     for (var iid in L.pos) {
       var q = L.pos[iid];
       if (q.x < z.x && q.x + q.w > a.x && q.y < z.y && q.y + q.h > a.y) hits.push(iid);
@@ -737,6 +749,7 @@
   canvas.addEventListener('contextmenu', function (e) {
     e.preventDefault();
     if (state.editingInput) state.editingInput.blur();
+    if (!canvasReady()) { hideMenu(); return; }
     var p = localXY(e), w = screenToWorld(p.x, p.y);
     var hit = MM.hitTest(state.layoutResult, w.x, w.y);
     if (hit) {
@@ -802,6 +815,9 @@
       return;
     }
     var tag = (document.activeElement && document.activeElement.tagName) || '';
+    // Keyboard shortcuts act on the current canvas projection; ignore them
+    // while no document is loaded/laid out (login, document switch, fetch).
+    if (!state.doc || !state.view || !state.layoutResult) return;
     if (state.readOnly) {
       if (e.key === 'Escape' && tag !== 'INPUT' && tag !== 'TEXTAREA') { e.preventDefault(); exitPreview(); }
       return;
@@ -883,16 +899,18 @@
   }
   function selectNewChild(parentIid, nodeId) {
     var pick = null;
-    if (parentIid && state.instTree.instances[parentIid]) {
+    var pos = (state.layoutResult && state.layoutResult.pos) || {};
+    if (parentIid && state.instTree && state.instTree.instances[parentIid]) {
       var kids = state.instTree.instances[parentIid].children;
       for (var i = 0; i < kids.length; i++) {
         if (state.instTree.instances[kids[i]].nodeId === nodeId) { pick = kids[i]; break; }
       }
     }
-    if (!pick || !state.layoutResult.pos[pick]) {
-      var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
-      if (home && state.layoutResult.pos[home]) pick = home;
+    if (!pick || !pos[pick]) {
+      var home = (state.doc && state.instTree) ? MM.findHomeInstance(state.doc, state.instTree, nodeId) : null;
+      if (home && pos[home]) pick = home;
     }
+    if (pick && !pos[pick]) pick = null;
     if (!pick) { state.selectedIid = null; state.selectedNodeId = nodeId; state.multiSel = {}; updateHUD(); return false; }
     state.selectedIid = pick; state.selectedNodeId = nodeId; state.multiSel = {};
     ensureInstanceVisible(pick, 0.85);
@@ -1013,6 +1031,7 @@
   }
   function startRename() {
     if (state.readOnly || state.editingInput || !state.selectedIid) return;
+    if (!canvasReady()) return;
     var iid = state.selectedIid, p = state.layoutResult.pos[iid];
     if (!p) return;
     var nodeId = state.view.nodeOf[iid], node = state.doc.nodes[nodeId];
@@ -1097,15 +1116,15 @@
     state.suppressVisitRecord = true;   // clicking history must NOT modify history
     try {
       var iid = entry.iid;
-      if (iid && state.instTree.instances[iid]) {
-        if (state.layoutResult.pos[iid]) {
+      if (iid && state.instTree && state.instTree.instances[iid]) {
+        if (canvasReady() && state.layoutResult.pos[iid]) {
           state.selectedIid = iid; state.selectedNodeId = entry.nodeId; state.multiSel = {};
           centerOnInstance(iid, 0.85); updateHUD();
         } else { setFocus(iid); }
       } else {
-        var home = MM.findHomeInstance(state.doc, state.instTree, entry.nodeId);
+        var home = (state.doc && state.instTree) ? MM.findHomeInstance(state.doc, state.instTree, entry.nodeId) : null;
         if (home) {
-          if (state.layoutResult.pos[home]) {
+          if (canvasReady() && state.layoutResult.pos[home]) {
             state.selectedIid = home; state.selectedNodeId = entry.nodeId; state.multiSel = {};
             centerOnInstance(home, 0.85); updateHUD();
           } else { setFocus(home); }
@@ -1173,8 +1192,8 @@
   function chooseRefTarget(nodeId) {
     state.refPendingTargetId = nodeId;
     renderRefResults(document.getElementById('refSearch').value);
-    var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
-    if (home && state.layoutResult.pos[home]) {
+    var home = (state.doc && state.instTree) ? MM.findHomeInstance(state.doc, state.instTree, nodeId) : null;
+    if (home && canvasReady() && state.layoutResult.pos[home]) {
       state.selectedIid = home; state.selectedNodeId = nodeId; state.multiSel = {};
       centerOnInstance(home, 0.85);
       updateHUD();
@@ -1197,7 +1216,7 @@
       var kids = state.instTree.instances[pIid].children;
       for (var i = kids.length - 1; i >= 0; i--) {
         var c = kids[i];
-        if (state.instTree.instances[c].kind === 'ref' && state.instTree.instances[c].nodeId === target && state.layoutResult.pos[c]) {
+        if (state.instTree.instances[c].kind === 'ref' && state.instTree.instances[c].nodeId === target && state.layoutResult && state.layoutResult.pos[c]) {
           state.selectedIid = c; state.selectedNodeId = target; state.multiSel = {}; centerOnInstance(c, 0.85); recordVisit(target, c); break;
         }
       }
@@ -2570,8 +2589,8 @@
     el.hidden = false; el.textContent = text;
   }
   function demoSelectNode(nodeId) {
-    var home = MM.findHomeInstance(state.doc, state.instTree, nodeId);
-    if (home && state.layoutResult.pos[home]) {
+    var home = (state.doc && state.instTree) ? MM.findHomeInstance(state.doc, state.instTree, nodeId) : null;
+    if (home && canvasReady() && state.layoutResult.pos[home]) {
       state.selectedIid = home; state.selectedNodeId = nodeId;
       centerOnInstance(home, 0.85); updateHUD(); renderVisit();
     }
@@ -3608,7 +3627,7 @@
       recompute();
       if (keepNode && state.doc.nodes[keepNode]) {
         var home = MM.findHomeInstance(state.doc, state.instTree, keepNode);
-        if (home && state.layoutResult.pos[home]) { state.selectedIid = home; state.selectedNodeId = keepNode; }
+        if (home && state.layoutResult && state.layoutResult.pos[home]) { state.selectedIid = home; state.selectedNodeId = keepNode; }
       }
       updateHUD();
     }).catch(function () {});

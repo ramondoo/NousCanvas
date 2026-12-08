@@ -83,6 +83,21 @@
   var pp = Lr.pos[anyIid];
   eq(MM.hitTest(Lr, pp.x + pp.w / 2, pp.cy), anyIid, 'hit test returns instance id');
 
+  // ---- geometry helpers must tolerate a missing layout ----
+  // The canvas stays interactive while a document loads/switches, so handlers
+  // can call these with state.layoutResult === null. They must not throw
+  // "Cannot read properties of null (reading 'pos')".
+  var nullLayoutOk = true, nullHit = 'unset', nullOverlaps = 'unset';
+  try {
+    nullHit = MM.hitTest(null, 0, 0);
+    nullOverlaps = MM.findOverlaps(null);
+  } catch (err) { nullLayoutOk = false; }
+  ok(nullLayoutOk, 'hitTest/findOverlaps accept null layout without throwing');
+  eq(nullHit, null, 'hitTest(null) returns null');
+  eq(nullOverlaps.length, 0, 'findOverlaps(null) returns []');
+  eq(MM.hitTest({}, 1, 2), null, 'hitTest without pos returns null');
+  eq(MM.findOverlaps({}).length, 0, 'findOverlaps without pos returns []');
+
   // ---- M1 editing ops + history ----
   var e = base();
   var ec0 = Object.keys(e.nodes).length;

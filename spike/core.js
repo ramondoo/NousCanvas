@@ -931,10 +931,16 @@ var MM = (function () {
   }
 
   // ------------------------------ Geometry ------------------------------
+  // Layout results can legitimately be missing while a document is loading,
+  // switching or just closed (the canvas stays interactive). Never assume a
+  // layout result was passed in, otherwise pointer handlers throw
+  // "Cannot read properties of null (reading 'pos')".
   function hitTest(layoutResult, wx, wy) {
-    var pos = layoutResult.pos;
+    var pos = layoutResult && layoutResult.pos;
+    if (!pos) return null;
     for (var iid in pos) {
       var p = pos[iid];
+      if (!p) continue;
       if (wx >= p.x && wx <= p.x + p.w && wy >= p.y && wy <= p.y + p.h) return iid;
     }
     return null;
@@ -943,10 +949,11 @@ var MM = (function () {
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   }
   function findOverlaps(layoutResult) {
-    var ids = Object.keys(layoutResult.pos), hits = [];
+    var pos = (layoutResult && layoutResult.pos) || {}, hits = [];
+    var ids = Object.keys(pos);
     for (var i = 0; i < ids.length; i++) {
       for (var j = i + 1; j < ids.length; j++) {
-        if (rectsOverlap(layoutResult.pos[ids[i]], layoutResult.pos[ids[j]])) hits.push([ids[i], ids[j]]);
+        if (rectsOverlap(pos[ids[i]], pos[ids[j]])) hits.push([ids[i], ids[j]]);
       }
     }
     return hits;
