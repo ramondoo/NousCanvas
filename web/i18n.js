@@ -108,8 +108,8 @@
       'Real-time collaboration: edit the same map together, changes merge instantly',
     '节点即笔记：每个节点都能写成一整篇可排版的详细内容':
       'Nodes are notes: every node can hold a full formatted document',
-    '数据是自己的：可部署在自己的机器或 NAS 上':
-      'Your data stays yours: deploy on your own machine or NAS',
+    'AI 帮你整理：总结、报告、文字生成导图，一句话就能改图':
+      'AI organisation: summaries, reports, text-to-map, and one-sentence edits',
     '一个账号可以拥有多个思维导图，也可以邀请同事一起写。':
       'One account can hold many maps, and you can invite teammates to write together.',
     '密码使用 scrypt 加盐保存；第三方登录自动创建或关联同一邮箱的账号。':
@@ -132,16 +132,16 @@
     'AI 帮你整理': 'Let AI organise it',
     '一键总结、生成报告、把一段文字变成导图，或用一句话让它直接改这张图。':
       'Summarise, generate a report, turn text into a map, or edit the map with one sentence.',
-    '数据放在自己手里': 'Your data stays in your hands',
-    '可部署在自己的机器或 NAS 上，内容存本地数据目录，不依赖任何第三方服务。':
-      'Deploy on your own machine or NAS; content lives in a local data directory without third-party services.',
+    'AI 能力持续进化': 'AI that keeps improving',
+    '总结、报告、文字生成导图、一句话改图都已支持；我们会持续投入模型与提示词，让结果更准确、更贴近你的表达。':
+      'Summaries, reports, text-to-map and one-sentence edits are supported today. We keep investing in models and prompts so results become more accurate and closer to what you mean.',
     '订阅计划': 'Subscription plans',
     '现在可以免费试用；付费计划还在准备中，先留个位置，上线后会在这里公布。':
       'Trial is free today. Paid plans are still being prepared; this section is reserved for them.',
     '无需信用卡': 'No credit card needed',
     '2 小时完整画布': 'Full canvas for 2 hours',
     '可原地升级为正式账号': 'Upgrade in place to a full account',
-    '不支持邀请、附件与 AI': 'No invites, attachments or AI',
+    '邀请、附件与 AI 需注册后使用': 'Invites, attachments and AI need an account',
     '立即试用': 'Start the trial',
     '个人': 'Personal',
     '即将推出': 'Coming soon',
@@ -153,8 +153,8 @@
     '成员与权限管理': 'Members and permissions',
     '团队共享空间': 'Shared team space',
     '审计与备份策略': 'Audit and backup policies',
-    '先试用，再决定。数据可以放在自己的机器上。':
-      'Try first, decide later. Your data can live on your own machine.',
+    '先试用，再决定。让 AI 帮你把想法整理成方案。':
+      'Try first, decide later. Let AI turn your ideas into a plan.',
     '请输入有效的邮箱地址': 'Please enter a valid email address',
     '正在进入…': 'Entering…',
     '该邮箱或用户名已被占用，请换一个再试。': 'That email or username is taken. Try another one.',
