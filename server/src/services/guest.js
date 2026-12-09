@@ -1,0 +1,157 @@
+// Guest sandbox (the /try page).
+//
+// A guest is an ordinary `users` row flagged is_guest with an expiry, so every
+// existing permission path (requireDoc, WS join, versions, content) keeps working
+// unchanged. What differs is deliberate: no invitations, no uploads, no AI spend,
+// a small document budget, and the whole sandbox is deleted when it expires.
+import crypto from 'node:crypto';
+import {
+  GUEST_AI_ENABLED,
+  GUEST_MAX_DOCS,
+  GUEST_TTL_HOURS,
+  adminEmails,
+  guestTtlMs,
+  unverifiedTtlMs
+} from '../config.js';
+import { db } from '../db.js';
+import { makePassword } from '../auth/passwords.js';
+import { newId } from '../lib/util.js';
+import { deleteDocumentData } from './documents.js';
+
+/** True for a sandbox account. */
+export function isGuest(user) {
+  return !!(user && user.isGuest);
+}
+
+/** Client-facing sandbox limits and expiry (null for real accounts). */
+export function guestMeta(user) {
+  if (!isGuest(user)) return null;
+  return {
+    enabled: true,
+    expiresAt: user.guestExpiresAt || null,
+    ttlHours: GUEST_TTL_HOURS,
+    maxDocs: GUEST_MAX_DOCS,
+    ai: GUEST_AI_ENABLED
+  };
+}
+
+/** One shared 403 for everything a sandbox must not consume (cost / abuse). */
+export function guestBlocked(reply, user, what) {
+  if (!isGuest(user)) return false;
+  reply.code(403).send({
+    error: (what || 'this feature') + ' is not available in the guest sandbox',
+    code: 'guest_restricted'
+  });
+  return true;
+}
+
+/** A starter tree so /try opens on something meaningful instead of a root. */
+export function guestStarterContent() {
+  const nodes = {};
+  const add = (id, parentId, text, extra) => {
+    nodes[id] = Object.assign(
+      { id, parentId, text, post: '', tags: [], children: [], refs: [], collapsed: false },
+      extra || {}
+    );
+  };
+  add('root', null, 'Try Nous Canvas');
+  add('n1', 'root', '无限画布');
+  add('n2', 'root', '引用与聚焦');
+  add('n3', 'root', '版本与协作');
+  add('n11', 'n1', 'Tab 新增子节点');
+  add('n12', 'n1', 'Enter 新增同级节点');
+  add('n21', 'n2', '双击节点聚焦分支');
+  add('n31', 'n3', '⌘Z 撤销 · ⇧⌘Z 重做');
+  nodes.root.children = ['n1', 'n2', 'n3'];
+  nodes.n1.children = ['n11', 'n12'];
+  nodes.n2.children = ['n21'];
+  nodes.n3.children = ['n31'];
+  // A reference instance (dashed node) is the hardest feature to discover, so the
+  // starter document demonstrates it directly.
+  nodes.n2.refs = ['n31'];
+  nodes.n1.tags = ['画布'];
+  nodes.n2.tags = ['交互'];
+  nodes.root.post = '这是试用沙盒：过期后数据会自动删除，注册账号即可长期保存。\n\n'
+    + '· 双击节点聚焦分支\n· Tab / Enter 新增节点\n· Shift+Tab 添加引用\n· 右键查看更多操作';
+  return { rootId: 'root', nodes };
+}
+
+/**
+ * Create a sandbox account. Guests get an address in the reserved .invalid TLD:
+ * it can never receive mail and can never collide with a real registration.
+ */
+export function createGuestUser() {
+  const now = Date.now();
+  const expiresAt = now + guestTtlMs();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const id = newId('u_guest_');
+    const email = 'guest-' + crypto.randomBytes(8).toString('hex') + '@guest.invalid';
+    const username = '来访者 ' + crypto.randomBytes(3).toString('hex').toUpperCase();
+    const pw = makePassword(crypto.randomBytes(18).toString('hex'));
+    try {
+      db.prepare(
+        `INSERT INTO users (id, email, username, password_hash, password_salt, created_at,
+                            email_verified, email_verified_at, is_guest, guest_expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, ?)`
+      ).run(id, email, username, pw.hash, pw.salt, now, now, expiresAt);
+      return { id, email, username, isGuest: true, guestExpiresAt: expiresAt };
+    } catch (e) {
+      // Username/email collision is astronomically unlikely; retry rather than fail.
+      if (attempt === 4) throw e;
+    }
+  }
+  throw new Error('could not create guest account');
+}
+
+/** Delete every expired sandbox and everything it owns. */
+export function sweepGuests(now) {
+  const at = Number(now) || Date.now();
+  const rows = db.prepare('SELECT id FROM users WHERE is_guest = 1 AND guest_expires_at IS NOT NULL AND guest_expires_at <= ?').all(at);
+  let removed = 0;
+  for (const row of rows) {
+    const owned = db.prepare('SELECT id FROM documents WHERE owner_id = ?').all(row.id);
+    for (const doc of owned) {
+      try { deleteDocumentData(doc.id); } catch {}
+    }
+    // A remaining membership would belong to someone else's document: drop only the row.
+    db.prepare('DELETE FROM document_members WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM oauth_accounts WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM users WHERE id = ?').run(row.id);
+    removed++;
+  }
+  return removed;
+}
+
+/**
+ * Turn a sandbox into a real account in place, so every document, version and
+ * membership it already has stays attached to the same user id.
+ */
+export function applyGuestUpgrade(userId, email, username, password, verified) {
+  const pw = makePassword(password);
+  const now = Date.now();
+  db.prepare(
+    `UPDATE users SET email = ?, username = ?, password_hash = ?, password_salt = ?,
+                      password_set = 1, is_guest = 0, guest_expires_at = NULL,
+                      email_verified = ?, email_verified_at = ?, unverified_expires_at = ?
+     WHERE id = ?`
+  ).run(email, username, pw.hash, pw.salt, verified ? 1 : 0, verified ? now : null,
+    verified ? null : now + unverifiedTtlMs(), userId);
+  db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(userId);
+  return {
+    id: userId, email, username, isGuest: false,
+    emailVerified: !!verified,
+    isAdmin: adminEmails.has(email),
+    unverifiedExpiresAt: verified ? null : now + unverifiedTtlMs()
+  };
+}
+
+/** Number of documents a sandbox owns (its storage budget). */
+export function guestDocCount(userId) {
+  const row = db.prepare(
+    "SELECT count(*) AS c FROM documents d JOIN document_members m ON m.document_id = d.id WHERE m.user_id = ? AND m.role = 'owner'"
+  ).get(userId);
+  return row ? row.c : 0;
+}
