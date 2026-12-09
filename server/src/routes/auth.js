@@ -19,7 +19,7 @@ import { createVerificationToken, sendVerificationEmail } from '../auth/mail.js'
 import { clientIp, loginRateLimited, rateLimited, tooMany } from '../security/rate-limit.js';
 import { publicBase } from '../security/host.js';
 import { hashToken, newId, normalizeEmail, normalizeUsername } from '../lib/util.js';
-import { claimLegacyShared, createDocument, listDocuments } from '../services/documents.js';
+import { createDocument, listDocuments } from '../services/documents.js';
 import { guestMeta } from '../services/guest.js';
 import { oauthProvidersForUser } from '../services/oauth.js';
 import { acceptPendingInvites, activateUser, sweepUnverifiedAccounts } from '../services/users.js';
@@ -62,8 +62,8 @@ export function registerAuthRoutes(app) {
       return reply.code(409).send({ error: 'email or username already registered' });
     }
     if (!verify) {
-      // Verification is disabled: activate immediately (pending invites, legacy
-      // shared claim, starter document) and start the session right away.
+      // Verification is disabled: activate immediately (pending invites and a
+      // starter document) and start the session right away.
       activateUser({ id, email, username });
       const user = { id, email, username, emailVerified: true, isAdmin: adminEmails.has(email) };
       setSessionCookie(reply, createSession(id));
@@ -134,7 +134,7 @@ export function registerAuthRoutes(app) {
         return reply.code(401).send({ error: 'invalid email or password' });
       }
       if (!emailVerificationEnabled()) {
-        // Verification is off: activate legacy unverified accounts on first login.
+        // Verification is off: activate unverified accounts on first login.
         activateUser({ id: row.id, email: row.email, username: row.username });
         row.email_verified = 1;
       }
@@ -207,7 +207,6 @@ export function registerAuthRoutes(app) {
       const upgraded = { id: row.id, email: pending.email, username: pending.username };
       applyAdminFlag(upgraded);
       acceptPendingInvites(upgraded);
-      claimLegacyShared(upgraded.id);
       if (!listDocuments(upgraded.id).length) createDocument(upgraded.id, 'My Nous');
       return reply.redirect(base + '/?verified=1&email=' + encodeURIComponent(pending.email) + '&upgraded=1');
     }

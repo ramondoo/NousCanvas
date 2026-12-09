@@ -6,15 +6,15 @@
 
 | 层 | 选型 |
 |---|---|
-| 前端 | 无构建的经典脚本（`spike/`）+ Canvas 2D 图形层 + DOM 覆盖层 |
-| 富文本 | Milkdown Crepe（帖子编辑器），esbuild 预打包为 `spike/vendor/milkdown.js` |
-| 协作 | Yjs（`spike/vendor/crdt.js` + 服务端 `Y.Doc`） |
+| 前端 | 无构建的经典脚本（`web/`）+ Canvas 2D 图形层 + DOM 覆盖层 |
+| 富文本 | Milkdown Crepe（帖子编辑器），esbuild 预打包为 `web/vendor/milkdown.js` |
+| 协作 | Yjs（`web/vendor/crdt.js` + 服务端 `Y.Doc`） |
 | 后端 | Node.js ≥ 24、Fastify 5、`ws`、`node:sqlite`、`nodemailer`、`@fastify/static` |
 | 存储 | 单个 SQLite 文件 + `uploads/` 图片目录 |
 | 部署 | 单进程；Docker 镜像或直接 `node server/src/server.js` |
 
 ```
-浏览器 (spike/)
+浏览器 (web/)
   index.html / landing.html
   core.js   纯逻辑：模型、实例树、投影、布局、Diff
   app.js    Canvas 渲染、交互、状态、网络、面板
@@ -32,8 +32,8 @@
 
 | 路径 | 职责 |
 |---|---|
-| `spike/` | **生产前端**（名字是历史遗留），由后端直接静态托管 |
-| `editor/` | 前端 vendor 包的构建工程：`milkdown-entry.js`、`crdt-entry.js` |
+| `web/` | 生产前端（静态站点），由后端直接静态托管 |
+| `tools/bundles/` | 浏览器 vendor 包的构建工程：Milkdown 编辑器与 Yjs/CRDT 两个入口 |
 | `shared/yjs-model.js` | 前后端共用的 Yjs 投影：hydrate / project / sync |
 | `server/src/` | 后端全部代码 |
 | `server/test/` | HTTP/WS 集成冒烟测试 |
@@ -48,7 +48,7 @@
 | `server.js` | 进程入口：建 app → listen → 启动过期清理定时器 |
 | `app.js` | 装配：安全头、路由注册、静态资源、WebSocket |
 | `config.js` | 环境变量 / `config/env` / 启动校验 / 派生配置 / 限额 |
-| `db.js` | SQLite schema、向前迁移、共享读取查询 |
+| `db.js` | SQLite schema、共享读取查询 |
 | `lib/` | id/哈希/Cookie 解析；日志接缝；文档结构校验 |
 | `security/` | 可信 Host、`publicBase`、WS Origin；限流；安全响应头 |
 | `auth/` | 密码（scrypt）、会话、角色、验证邮件 |
@@ -85,9 +85,9 @@ db → config
 构建（只有 vendor 需要）：
 
 ```bash
-cd editor
+cd tools/bundles
 npm ci
-npm run build:all   # → spike/vendor/milkdown.js + crdt.js
+npm run build:all   # → web/vendor/milkdown.js + crdt.js
 ```
 
 ## 3. 数据模型
@@ -118,7 +118,7 @@ npm run build:all   # → spike/vendor/milkdown.js + crdt.js
 
 ### 3.2 SQLite 表
 
-数据库默认在 `server/data/nouscanvas.db`。schema 在 `db.js` 中创建，并用“检测缺列 → `ALTER TABLE`”向前迁移。
+数据库默认在 `server/data/nouscanvas.db`。schema 在 `db.js` 中一次性创建；**不做列迁移**——项目尚未上线，只支持空数据目录/新库。
 
 | 表 | 用途 |
 |---|---|
@@ -134,6 +134,16 @@ npm run build:all   # → spike/vendor/milkdown.js + crdt.js
 | `oauth_states` | OAuth state（只存哈希，一次性、10 分钟过期） |
 | `email_verification_tokens` | 邮箱验证令牌（只存哈希，24 小时） |
 | `feedback` | 用户反馈（沙盒过期后仍保留） |
+
+上传文件平铺在 `server/data/uploads/`，**文件名就是 `uploads.id`**；`GET /uploads/:file` 先查表拿到 `document_id`，再做成员校验，因此路径本身不承载权限。
+
+启动时 `reconcileUploads()` 会对账：
+
+- 行在、文件不在（或所属文档已删除）→ 删除该行；
+- 文件在、行不在，但被某个文档的 post 引用 `/uploads/<id>` → 恢复归属到该文档；
+- 文件在、无人引用 → 移到 `uploads/orphans/` 保留待人工处理，不自动删除。
+
+上传写文件后如果数据库插入失败，会立即删除已写入的文件，避免产生孤儿。
 
 ### 3.3 Yjs 结构（仅实时同步层）
 
@@ -180,14 +190,14 @@ doc → buildInstanceTree（DAG → 实例树）
 | 节点内容 | 右键「编辑帖子…」（Milkdown：表格/代码/图片/LaTeX）、「标签…」 |
 | 查找 | `Cmd/Ctrl+F` 搜索：名称关键词（AND）+ 标签包含/排除 |
 | 标签过滤 | 「显示 → 按标签过滤…」，条件显示在导航栏，可随时删除 |
-| 版本 | 工具栏「历史」：保存版本、列表、只读预览、两版本对比（结构 + 帖子行级） |
+| 版本 | 工具栏「历史」：保存版本、列表、只读预览、恢复到工作区、两版本对比（结构 + 帖子行级） |
 | AI | 工具栏「AI」：总结、生成报告、文字生成导图、自然语言修改当前图 |
 | 账号 | 登录/注册、第三方登录、试用倒计时、未验证倒计时、文档列表、成员/邀请 |
 | 其他 | 访问历史面板、演示模式 `?demo=1`、中英文切换、可拖动弹窗 |
 
 ### 4.4 只读预览
 
-预览历史版本时 `state.readOnly` 生效：编辑命令、拖拽、粘贴、帖子保存、自动保存全部禁用；收到他人的 `doc` 广播也不覆盖预览，只提示“工作区已更新”。退出预览重新拉取当前工作区。**没有恢复/回滚入口。**
+预览历史版本时 `state.readOnly` 生效：编辑命令、拖拽、粘贴、帖子保存、自动保存全部禁用；收到普通 `doc` 广播不覆盖预览，只提示“工作区已更新”。退出预览重新拉取当前工作区。预览横幅和版本列表提供「恢复」入口（见 7.5）。
 
 ## 5. 实时协作与离线
 
@@ -205,7 +215,7 @@ S→C  { type: "yjs-state",  docId, update: "<base64>", revision }
 S→C  { type: "yjs-update", docId, update: "<base64>", connId }
 S→C  { type: "yjs-ack",    docId, seq }
 
-S→C  { type: "doc",      docId, revision, updatedAt, crdt?, clientId?, connId? }
+S→C  { type: "doc",      docId, revision, updatedAt, crdt?, restored?, epoch?, versionSeq?, clientId?, connId? }
 S→C  { type: "version",  docId, ...version }
 S→C  { type: "doc-deleted", docId }
 S→C  { type: "error", error }
@@ -229,7 +239,8 @@ S→C  { type: "error", error }
 
 - 每个 Yjs update 写入 localStorage；重连发送完整状态后由服务端合并。
 - `Y.UndoManager` 的 `trackedOrigins = new Set(['local'])`：只撤销本机操作，远端更新不进入本地撤销栈。
-- 只读预览期间仍接收并合并远端更新到 Y.Doc，但不覆盖预览内容，退出时再从 Y.Doc 投影回工作区。
+- 只读预览期间仍接收并合并普通远端更新到 Y.Doc，但不覆盖预览内容，退出时再从 Y.Doc 投影回工作区。
+- 版本恢复例外：服务端重建 Y.Doc 并广播 `restored`，客户端会清空本地缓存、退出预览并重新同步。
 - 已知限制：帖子编辑器（Milkdown）尚未直接绑定 `Y.Text`，远端改动正在编辑的帖子时需要重开；localStorage 容量有限，大文档后续应换 IndexedDB。
 
 ## 6. 账号、权限与试用
@@ -268,7 +279,7 @@ S→C  { type: "error", error }
 
 - 权限：`owner`（读/写/邀请/改名/删除文档）、`editor`（读/写）；非成员一律 403。
 - 邀请按邮箱：对方已有账号则直接成为 `editor`；否则写入 `document_invites`，注册（并完成验证）后自动接受。
-- 第一个注册账号会认领旧版 `shared` 文档（`owner_id IS NULL` 时），原有节点/版本/图片继续可用。
+- 新账号没有文档时自动创建默认文档 `My Nous`；不存在跨账号的共享/旧文档。
 - 所有内容、版本、CRDT、上传都按 `:docId` 做成员校验。
 
 ### 6.5 试用沙盒 `/try`
@@ -292,14 +303,15 @@ S→C  { type: "error", error }
 
 ## 7. 版本历史与 Diff
 
-> 定位：类似 Git 的「提交 / 历史 / 只读回看 / 对比」。**不提供恢复、回滚、导出**，不引入分支与合并。
+> 定位：类似 Git 的「提交 / 历史 / 回看 / 对比 / 恢复」。可以把旧版本恢复为当前工作区（覆盖前提示）；**不提供版本导出**，不引入分支与合并。
 
 ### 7.1 语义
 
 - 「保存版本」= 服务端抓取当前工作区（优先取内存中的 Y.Doc）生成不可变快照。
 - 提交**不修改**工作区，不影响正在编辑的人；只广播 `version` 事件刷新历史面板。
+- 「恢复」= 用某个快照**覆盖当前工作区**（未保存改动会丢失），并同步给所有在线协作者；版本列表本身不变，恢复后仍可再选其他版本。
 - 历史是线性的：`seq` 在文档内自增，`parent_id` 指向同文档上一条。
-- 版本不是数据库备份：它无法恢复账号/权限/上传文件，仍需 `docs/backup.md` 的备份流程。
+- 版本恢复只覆盖文档内容，不能恢复账号/权限/上传文件；数据库备份见 `docs/backup.md`。
 
 ### 7.2 存储与接口
 
@@ -309,9 +321,10 @@ S→C  { type: "error", error }
 POST /api/documents/:docId/versions       body { message }（≤200 字）
 GET  /api/documents/:docId/versions?limit=50&before=<seq>
 GET  /api/documents/:docId/versions/:id   返回元信息 + doc 快照
+POST /api/documents/:docId/versions/:id/restore   恢复该版本（见 7.5）
 ```
 
-每文档最多 500 个版本；提交使用 `BEGIN IMMEDIATE` 保证 `seq` 连续。**没有 restore 接口。**
+每文档最多 500 个版本；提交使用 `BEGIN IMMEDIATE` 保证 `seq` 连续。恢复不新增版本。
 
 ### 7.3 Diff
 
@@ -321,7 +334,18 @@ GET  /api/documents/:docId/versions/:id   返回元信息 + doc 快照
 
 ### 7.4 只读预览
 
-流程：拉取版本快照 → `state.doc = snapshot` 并重算布局 → 进入 `readOnly` → 横幅「只读预览 · 返回当前」。退出时重新拉取工作区。预览期间收到 `doc` 广播只提示“工作区已更新”，不覆盖预览，也不触发自动保存。
+流程：拉取版本快照 → `state.doc = snapshot` 并重算布局 → 进入 `readOnly` → 横幅「只读预览 · 恢复此版本 · 返回当前」。退出时重新拉取工作区。预览期间收到普通 `doc` 广播只提示“工作区已更新”，不覆盖预览，也不触发自动保存；收到 `restored` 广播则退出预览并重新加载。
+
+### 7.5 恢复旧版本
+
+- 入口：版本列表的「恢复」按钮，或预览横幅的「恢复此版本」。
+- 客户端先 `confirm` 明确提示：**会用该版本覆盖当前工作区，未保存的改动会丢失，并同步给所有协作者**；建议先保存当前版本。
+- 服务端把快照写入 `documents`（`revision + 1`），并用快照重建该文档的 `Y.Doc`，然后广播 `{ type: "doc", restored: true, versionSeq }`。
+- 所有客户端收到后清空本地 Yjs 缓存（localStorage + Y.Doc/UndoManager），重新拉取内容并重新同步；发起方用响应内容立即刷新，不等待广播。
+- 恢复会提升该文档房间的“代次”：恢复前连接发来的增量更新会被丢弃，客户端重新 `yjs-sync` 后才继续接受，避免旧编辑把已覆盖的内容写回来。
+- 权限：文档成员（owner/editor）均可恢复；恢复不新增版本，也不改变现有版本。
+
+> 恢复是“覆盖工作区”的破坏性操作，和“保存版本”“只读预览”是三个独立动作。
 
 ## 8. AI
 
@@ -378,13 +402,10 @@ GET  /api/documents/:docId/versions/:id   返回元信息 + doc 快照
   POST /api/documents/:docId/versions
   GET  /api/documents/:docId/versions
   GET  /api/documents/:docId/versions/:id
+  POST /api/documents/:docId/versions/:id/restore
 
 AI
   POST /api/ai/summary | /report | /mindmap | /edit
-
-旧版兼容（要求登录且能访问 shared）
-  GET|PUT /api/document
-  POST    /api/upload
 ```
 
 ## 10. 资源限额与限流
@@ -413,6 +434,7 @@ npm run test:guest      # 沙盒创建/复用、限制、额度、升级、过�
 npm run test:oauth      # 第三方登录、账号关联、四种角色、过期清理
 npm run test:ai         # OpenAI/Anthropic 两种方言与自动推断
 npm run test:landing    # 首页、/app、/try 与登录后入口
+npm run test:uploads    # 上传/删除、启动对账、未引用文件移入 orphans
 
 # ws/versions/crdt 需要先启动一个临时实例：
 PORT=8893 NOUSCANVAS_DATA_DIR=/tmp/nouscanvas-test AI_DISABLED=1 npm start
@@ -421,15 +443,15 @@ NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:versions
 NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:crdt
 ```
 
-前端内核自测：`./spike/run-tests.sh`（布局、投影、引用、History、Diff）。
+前端内核自测：`./web/run-tests.sh`（布局、投影、引用、History、Diff）。
 
 ## 12. 已知限制
 
-- 历史**只读**：可回看/对比，不能回滚，也不能导出某个版本。
-- 没有图片/PDF/Markdown 导入导出，没有主题换肤。
+- 历史可查看/对比/恢复到工作区；**恢复会覆盖当前工作区**，且不能恢复账号/权限/上传文件。
+- 没有版本导出，也没有图片/PDF/Markdown 导入导出，没有主题换肤。
 - 单机单进程：没有多副本/集群，备份需自行定时（见 `backup.md`）。
 - 桌面浏览器体验最佳，移动端未适配。
 - 没有找回密码、成员移除/转让、文档回收站。
 - 帖子编辑器尚未与 `Y.Text` 双向绑定；远端改动正在编辑的帖子时需重开。
 - 离线缓存用 localStorage，大文档后续应换 IndexedDB。
-- 旧版 `/api/document`、`/api/upload` 仍保留兼容；新客户端不再使用 PUT 整篇文档。
+- 只提供多文档 API；没有单文档兼容接口，也没有旧数据迁移层。

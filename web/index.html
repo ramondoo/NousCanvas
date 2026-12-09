@@ -511,7 +511,7 @@
     <button id="fileBtn" data-i18n="文件" data-i18n-title="文件：新建、我的文档、分享当前文档" title="文件：新建、我的文档、分享当前文档">文件</button>
     <button id="editBtn" data-i18n="编辑" data-i18n-title="编辑菜单：⌘F 搜索 / Tab 新增子节点 / Shift+Tab 新增引用子节点 / Enter 新增同级节点 / F2 重命名 / Delete 删除" title="编辑菜单：⌘F 搜索 / Tab 新增子节点 / Shift+Tab 新增引用子节点 / Enter 新增同级节点 / F2 重命名 / Delete 删除">编辑</button>
     <button id="aiBtn" data-i18n-title="AI：生成报告 / 修改当前文档" title="AI：生成报告 / 修改当前文档">AI</button>
-    <button id="historyBtn" data-i18n="历史" data-i18n-title="历史：保存版本 / 查看版本历史" title="历史：保存版本 / 查看版本历史">历史</button>
+    <button id="historyBtn" data-i18n="历史" data-i18n-title="历史：保存版本 / 恢复版本 / 查看版本历史" title="历史：保存版本 / 恢复版本 / 查看版本历史">历史</button>
     <button id="displayBtn" data-i18n="显示" data-i18n-title="显示：布局、层级、适配视图" title="显示：布局、层级、适配视图">显示</button>
     <button id="helpBtn" data-i18n="帮助" data-i18n-title="帮助：演示 / 样例、反馈问题" title="帮助：演示 / 样例、反馈问题">帮助</button>
     <div id="userBox">
@@ -575,11 +575,12 @@
       <input id="versionMessage" class="modal-input" maxlength="200" data-i18n-placeholder="这次改了什么？" placeholder="这次改了什么？" />
       <button id="versionCommit" data-i18n="保存版本">保存版本</button>
     </div>
-    <div id="versionsHint" class="versions-hint" data-i18n="只读历史 · 不支持恢复/导出">只读历史 · 不支持恢复/导出</div>
+    <div id="versionsHint" class="versions-hint" data-i18n="可恢复历史 · 不支持导出">可恢复历史 · 不支持导出</div>
     <div id="versionsList" class="versions-list"></div>
   </div>
   <div id="previewBanner" hidden>
     <span id="previewText" data-i18n="只读预览">只读预览</span>
+    <button id="previewRestore" data-i18n="恢复此版本">恢复此版本</button>
     <button id="previewExit" data-i18n="返回当前">返回当前</button>
   </div>
   <div id="diffPage" class="diff-page" hidden>
@@ -709,7 +710,7 @@
           <li data-i18n="无限画布思维导图：展开、引用与聚焦节点，快速梳理复杂信息。">无限画布思维导图：展开、引用与聚焦节点，快速梳理复杂信息。</li>
           <li data-i18n="实时协作编辑：基于 CRDT 的多人同步，改动即时合并，支持成员邀请与权限。">实时协作编辑：基于 CRDT 的多人同步，改动即时合并，支持成员邀请与权限。</li>
           <li data-i18n="AI 辅助整理：用自然语言指令生成报告或改写当前导图，修改可随时撤销。">AI 辅助整理：用自然语言指令生成报告或改写当前导图，修改可随时撤销。</li>
-          <li data-i18n="版本历史与分享：自动保存版本快照，可回溯任意时刻，并安全地分享文档。">版本历史与分享：自动保存版本快照，可回溯任意时刻，并安全地分享文档。</li>
+          <li data-i18n="版本历史与分享：手动保存版本快照，可恢复到任意已保存版本，并安全地分享文档。">版本历史与分享：手动保存版本快照，可恢复到任意已保存版本，并安全地分享文档。</li>
           <li data-i18n="浏览器打开即用：界面随浏览器语言自动切换中文或英文。">浏览器打开即用：界面随浏览器语言自动切换中文或英文。</li>
         </ul>
         <p class="auth-about" data-i18n="Nous Canvas 是一款面向个人与团队的在线思维导图与知识管理应用。借助无限画布、实时协作、AI 辅助和版本历史，你可以更快地梳理思路、组织项目并沉淀知识。">Nous Canvas 是一款面向个人与团队的在线思维导图与知识管理应用。借助无限画布、实时协作、AI 辅助和版本历史，你可以更快地梳理思路、组织项目并沉淀知识。</p>
@@ -831,9 +832,9 @@
   </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./i18n.js?v=p5v24"></script>
-<script src="./core.js?v=p5v24"></script>
-<script src="./vendor/crdt.js?v=p5v24"></script>
-<script src="./app.js?v=p5v24"></script>
+<script src="./i18n.js?v=p5v25"></script>
+<script src="./core.js?v=p5v25"></script>
+<script src="./vendor/crdt.js?v=p5v25"></script>
+<script src="./app.js?v=p5v25"></script>
 </body>
 </html>

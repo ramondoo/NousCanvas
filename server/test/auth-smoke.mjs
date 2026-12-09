@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverDir = path.resolve(__dirname, '..');
@@ -106,16 +105,6 @@ try {
   const ver = await req('b', '/api/documents/' + doc2.id + '/versions', { method: 'POST', body: JSON.stringify({ message: 'bob version' }) });
   const verList = await req('c', '/api/documents/' + doc2.id + '/versions');
 
-  // Legacy shared doc must be claimed by the next verified registration when owner_id is NULL.
-  const db = new DatabaseSync(path.join(dataDir, 'nouscanvas.db'));
-  db.prepare("INSERT OR IGNORE INTO documents (id, schema_version, content, revision, updated_at, owner_id, title) VALUES ('shared', 1, ?, 5, ?, NULL, NULL)")
-    .run(JSON.stringify({ rootId: 'root', nodes: { root: { id: 'root', parentId: null, text: 'Legacy', children: [], refs: [], collapsed: false, post: '' } } }), Date.now());
-  db.close();
-  const rd = await registerVerify('d', D);
-  const dDocs = await req('d', '/api/documents');
-  let shared = null;
-  for (const d of (dDocs.body.documents || [])) if (d.id === 'shared') shared = d;
-
   // Only the owner can delete; deletion removes the document and its access.
   const delByMember = await req('b', '/api/documents/' + doc2.id, { method: 'DELETE' });
   const delByOwner = await req('a', '/api/documents/' + doc2.id, { method: 'DELETE' });
@@ -154,7 +143,6 @@ try {
     upload: up.status,
     imgB: imgB.status, imgC: imgC.status, imgNoAuth: imgNoAuth.status,
     version: ver.status, versionList: verList.status,
-    sharedClaimed: !!(shared && shared.role === 'owner'),
     deleteByMember: delByMember.status,
     deleteByOwner: delByOwner.status,
     deletedContent: deletedContent.status,
@@ -169,7 +157,7 @@ try {
     inviteB.body.status === 'invited' && rb.login.status === 200 && bDocs.body.documents.length === 2 && bContent.status === 200 &&
     cDenied.status === 403 && cInviteByB.status === 403 && inviteC.body.status === 'added' && cAllowed.status === 200 &&
     up.status === 200 && imgB.status === 200 && imgC.status === 200 && imgNoAuth.status === 401 &&
-    ver.status === 200 && verList.status === 200 && out.sharedClaimed &&
+    ver.status === 200 && verList.status === 200 &&
     delByMember.status === 403 && delByOwner.status === 200 && deletedContent.status === 403 && !stillListed;
 } catch (e) {
   console.error('FAIL', e && e.message ? e.message : e);

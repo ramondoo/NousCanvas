@@ -153,14 +153,6 @@ export function registerDocumentRoutes(app) {
     return uploadResponse(reply, docId, access.user, req.body);
   });
 
-  // Legacy upload endpoint for old clients: requires access to shared.
-  app.post('/api/upload', async (req, reply) => {
-    const access = requireDoc(req, reply, 'shared');
-    if (!access) return;
-    if (guestBlocked(reply, access.user, 'uploading files')) return;
-    return uploadResponse(reply, 'shared', access.user, req.body);
-  });
-
   app.get('/uploads/:file', async (req, reply) => {
     const user = requireUser(req, reply);
     if (!user) return;
@@ -180,18 +172,5 @@ export function registerDocumentRoutes(app) {
       reply.header('Content-Disposition', 'inline; filename="' + file.replace(/[^\w.-]/g, '_') + '"');
     }
     return reply.send(fs.createReadStream(full));
-  });
-
-  // Legacy single-document endpoints (requires access to shared).
-  app.get('/api/document', async (req, reply) => {
-    const access = requireDoc(req, reply, 'shared');
-    if (!access) return;
-    return documentPayload('shared', access, 'My Nous');
-  });
-
-  app.put('/api/document', async (req, reply) => {
-    const access = requireDoc(req, reply, 'shared');
-    if (!access) return;
-    return putDocumentContent(req, reply, 'shared');
   });
 }

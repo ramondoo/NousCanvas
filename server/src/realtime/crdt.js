@@ -43,6 +43,18 @@ export function hydrateYDocIfMissing(docId, content) {
   return y;
 }
 
+/**
+ * Replace the server Y.Doc with a fresh one built from `content`.
+ * Used by version restore: the snapshot becomes the new canonical state and
+ * every connected client is told to reset its local CRDT cache.
+ */
+export function replaceYDoc(docId, content) {
+  destroyYDoc(docId);
+  const y = createYDoc(Y, content);
+  ydocs.set(docId, y);
+  return y;
+}
+
 /** Drop a document's Y.Doc and any pending persistence timer. */
 export function destroyYDoc(docId) {
   const timer = ydocTimers.get(docId);

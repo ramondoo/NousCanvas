@@ -8,17 +8,80 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { uploadsDir } from '../config.js';
 import { db } from '../db.js';
+import { logError, logWarn } from '../lib/logger.js';
 
-/** Backfill `uploads` rows for files that predate the table. */
-export function ensureLegacyUploadRows() {
-  for (const ent of fs.readdirSync(uploadsDir, { withFileTypes: true })) {
-    if (!ent.isFile()) continue;
-    const exists = db.prepare('SELECT id FROM uploads WHERE id = ?').get(ent.name);
-    if (!exists) {
-      db.prepare("INSERT OR IGNORE INTO uploads (id, document_id, user_id, created_at) VALUES (?, 'shared', NULL, ?)")
-        .run(ent.name, Date.now());
+const ORPHAN_DIR = path.join(uploadsDir, 'orphans');
+
+/** Map upload id -> owning document id for files still referenced by a post. */
+function referencedUploadOwners() {
+  const owners = new Map();
+  const re = /\/uploads\/([A-Za-z0-9._-]+)/g;
+  for (const row of db.prepare('SELECT id, content FROM documents').all()) {
+    const text = String(row.content || '');
+    re.lastIndex = 0;
+    let match;
+    while ((match = re.exec(text))) {
+      if (!owners.has(match[1])) owners.set(match[1], row.id);
     }
   }
+  return owners;
+}
+
+/**
+ * Startup reconciliation between the `uploads` table and the files on disk.
+ *
+ * - A row without its file (or whose document is gone) is dropped.
+ * - A file without a row is recovered when a document still references
+ *   `/uploads/<id>`; otherwise it is moved to `uploads/orphans/` so it is kept
+ *   for manual inspection instead of guessing an owner.
+ */
+export function reconcileUploads() {
+  const files = new Set(
+    fs.readdirSync(uploadsDir, { withFileTypes: true })
+      .filter((ent) => ent.isFile())
+      .map((ent) => ent.name)
+  );
+  const docIds = new Set(db.prepare('SELECT id FROM documents').all().map((row) => row.id));
+  const rows = db.prepare('SELECT id, document_id FROM uploads').all();
+  let removedRows = 0, recovered = 0, orphaned = 0;
+  const known = new Set();
+
+  for (const row of rows) {
+    const missingFile = !files.has(row.id);
+    const missingDoc = !docIds.has(row.document_id);
+    if (!missingFile && !missingDoc) { known.add(row.id); continue; }
+    db.prepare('DELETE FROM uploads WHERE id = ?').run(row.id);
+    removedRows++;
+    logWarn('[uploads] dropped row ' + row.id + ' (' + (missingFile ? 'file missing' : 'document missing') + ')');
+  }
+
+  const unknown = [...files].filter((name) => !known.has(name));
+  if (!unknown.length) return { removedRows, recovered, orphaned };
+
+  const owners = referencedUploadOwners();
+  let orphanReady = false;
+  for (const name of unknown) {
+    const docId = owners.get(name);
+    if (docId) {
+      db.prepare("INSERT OR IGNORE INTO uploads (id, document_id, user_id, created_at) VALUES (?, ?, NULL, ?)")
+        .run(name, docId, Date.now());
+      recovered++;
+      logWarn('[uploads] recovered ' + name + ' for document ' + docId);
+      continue;
+    }
+    if (!orphanReady) {
+      fs.mkdirSync(ORPHAN_DIR, { recursive: true });
+      orphanReady = true;
+    }
+    try {
+      fs.renameSync(path.join(uploadsDir, name), path.join(ORPHAN_DIR, name));
+      orphaned++;
+      logWarn('[uploads] moved unreferenced file to orphans/: ' + name);
+    } catch (e) {
+      logError(e);
+    }
+  }
+  return { removedRows, recovered, orphaned };
 }
 
 /** Identify a raster image by its magic bytes ('' when unrecognised). */
@@ -61,12 +124,19 @@ export function storeUpload(docId, userId, body) {
     return { error: 'file content does not match the declared image type', status: 400 };
   }
   const id = 'img_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + '.' + ext;
-  fs.writeFileSync(path.join(uploadsDir, id), buf);
-  db.prepare('INSERT INTO uploads (id, document_id, user_id, created_at) VALUES (?, ?, ?, ?)').run(id, docId, userId, Date.now());
+  const target = path.join(uploadsDir, id);
+  fs.writeFileSync(target, buf);
+  try {
+    db.prepare('INSERT INTO uploads (id, document_id, user_id, created_at) VALUES (?, ?, ?, ?)').run(id, docId, userId, Date.now());
+  } catch (e) {
+    // Never leave a file behind when its ownership row cannot be written.
+    try { fs.unlinkSync(target); } catch {}
+    throw e;
+  }
   return { url: '/uploads/' + id, id };
 }
 
-/** Shared response for the per-document and legacy upload endpoints. */
+/** Response for the per-document upload endpoint. */
 export function uploadResponse(reply, docId, user, body) {
   const r = storeUpload(docId, user.id, body);
   if (r.error) return reply.code(r.status).send({ error: r.error });

@@ -8,7 +8,7 @@ import fastifyStatic from '@fastify/static';
 import { trustProxy, webDir } from './config.js';
 import { useLogger } from './lib/logger.js';
 import { registerSecurityHeaders } from './security/headers.js';
-import { ensureLegacyUploadRows } from './services/uploads.js';
+import { reconcileUploads } from './services/uploads.js';
 import { attachWebSocket } from './realtime/ws.js';
 import { registerAiRoutes } from './routes/ai.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -24,8 +24,11 @@ export async function createApp() {
   useLogger(app.log);
 
   registerSecurityHeaders(app);
-  // Backfill upload ownership rows before the first request can read them.
-  ensureLegacyUploadRows();
+  // Reconcile upload files with their ownership rows before serving requests.
+  const uploads = reconcileUploads();
+  if (uploads.removedRows || uploads.recovered || uploads.orphaned) {
+    app.log.warn({ uploads }, '[uploads] reconciled storage with database');
+  }
 
   registerSystemRoutes(app);
   registerAuthRoutes(app);

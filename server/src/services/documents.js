@@ -6,6 +6,7 @@ import { syncDocToY } from '../../../shared/yjs-model.js';
 import { MAX_DOC_JSON_BYTES, uploadsDir } from '../config.js';
 import { db } from '../db.js';
 import { validDocContent } from '../lib/document-content.js';
+import { logWarn } from '../lib/logger.js';
 import { newId } from '../lib/util.js';
 import { broadcastToDoc, closeRoom } from '../realtime/bus.js';
 import { b64, destroyYDoc, ensureYDoc, readCurrentDocument } from '../realtime/crdt.js';
@@ -37,16 +38,6 @@ export function createDocument(userId, title) {
   return insertDocument(userId, title, null);
 }
 
-/** Give the pre-accounts `shared` document to the first account that signs in. */
-export function claimLegacyShared(userId) {
-  const row = db.prepare("SELECT id, owner_id, title FROM documents WHERE id = 'shared'").get();
-  if (!row || row.owner_id) return false;
-  const now = Date.now();
-  db.prepare("UPDATE documents SET owner_id = ?, title = COALESCE(title, 'My Nous') WHERE id = 'shared' AND owner_id IS NULL").run(userId);
-  db.prepare("INSERT OR IGNORE INTO document_members (document_id, user_id, role, created_at) VALUES ('shared', ?, 'owner', ?)").run(userId, now);
-  return true;
-}
-
 /** Root node text of a stored document, used as the user-visible title. */
 export function rootTitleFromContent(content) {
   try {
@@ -70,7 +61,7 @@ export function listDocuments(userId) {
   return rows.map((row) => ({
     id: row.id,
     // The root node is the user-visible document name. db.title is only a
-    // fallback for legacy/empty documents.
+    // fallback for empty documents.
     title: rootTitleFromContent(row.content) || row.title,
     ownerId: row.ownerId,
     revision: row.revision,
@@ -97,7 +88,15 @@ export function deleteDocumentData(docId) {
     throw e;
   }
   for (const upload of uploads) {
-    try { fs.unlinkSync(path.join(uploadsDir, upload.id)); } catch {}
+    try {
+      fs.unlinkSync(path.join(uploadsDir, upload.id));
+    } catch (e) {
+      // The row is already gone; report it so the file can be reconciled (and
+      // moved to uploads/orphans/) on the next startup instead of silently
+      // lingering forever.
+      logWarn('[uploads] could not delete ' + upload.id + ' (document ' + docId + '): '
+        + (e && e.message ? e.message : e));
+    }
   }
 
   // Tell clients in the room and close their sockets.
@@ -106,7 +105,7 @@ export function deleteDocumentData(docId) {
 }
 
 /**
- * Persist a full JSON document (legacy PUT path) and mirror the change into the
+ * Persist a full JSON document (PUT content path) and mirror the change into the
  * room's Y.Doc so connected CRDT clients converge on the same state.
  */
 export function saveDocumentContent(docId, content, schemaVersion, clientId, connId) {
@@ -117,14 +116,14 @@ export function saveDocumentContent(docId, content, schemaVersion, clientId, con
     .run(Number(schemaVersion) || 1, JSON.stringify(content), revision, now, docId);
   const y = ensureYDoc(docId);
   const yBefore = Y.encodeStateVector(y);
-  syncDocToY(Y, y, content, 'legacy');
+  syncDocToY(Y, y, content, 'http-save');
   const yDiff = Y.encodeStateAsUpdate(y, yBefore);
   if (yDiff.length) broadcastToDoc(docId, { type: 'yjs-update', docId, update: b64(yDiff), connId: connId || '' });
   broadcastToDoc(docId, { type: 'doc', docId, revision, updatedAt: now, clientId: clientId || '', connId: connId || '' });
   return { ok: true, revision, updatedAt: now };
 }
 
-/** Validate and store a document body; shared by both PUT endpoints. */
+/** Validate and store a full document body (PUT content endpoint). */
 export function putDocumentContent(req, reply, docId) {
   const body = req.body || {};
   const content = body.content;
@@ -135,7 +134,7 @@ export function putDocumentContent(req, reply, docId) {
   return saveDocumentContent(docId, content, body.schemaVersion, req.headers['x-client-id'], req.headers['x-conn-id']);
 }
 
-/** Payload shared by GET /api/documents/:docId/content and legacy GET /api/document. */
+/** Payload for GET /api/documents/:docId/content. */
 export function documentPayload(docId, access, fallbackTitle) {
   return { ...readCurrentDocument(docId), docId, title: access.doc.title || fallbackTitle, role: access.role };
 }

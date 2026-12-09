@@ -237,10 +237,10 @@ docker image inspect nouscanvas:latest -f '{{.Os}}/{{.Architecture}}'
 
 `server/data` 为空、甚至不存在都支持，服务启动时会自动完成初始化：
 
-- 创建 `nouscanvas.db` 及全部表结构（含后续版本的列迁移）
+- 创建 `nouscanvas.db` 及全部表结构
 - 创建 `uploads/`（图片）
 - 第一个注册的账号会自动创建默认文档「My Nous」
-- 空库没有旧版 `shared` 文档，旧接口 `/api/document` 在首个账号认领前不可用；新前端不使用这些接口
+- 空库不需要任何迁移；第一个注册账号会自动创建默认文档
 - 首次启动前执行 `npm run backup` 会提示 `database not found`，属正常现象
 
 注意（主要影响 Linux 原生 Docker）：
@@ -317,7 +317,7 @@ Docker Desktop（macOS/Windows）通常不需要额外处理。
 里面包含：
 
 - `nouscanvas.db` SQLite 数据库（文档、账号、版本）
-- `uploads/` 帖子图片
+- `uploads/` 帖子图片（含对账移出的 `orphans/`）
 - `outbox/` 开发环境邮件（未配置 SMTP 时）
 
 备份默认写到 `server/backups/`，使用一致性快照与校验，不要直接 `cp` 数据库；完整流程见 [backup.md](./backup.md)。

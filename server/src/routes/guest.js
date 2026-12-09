@@ -15,7 +15,7 @@ import { createVerificationToken, sendVerificationEmail } from '../auth/mail.js'
 import { clientIp, rateLimited, tooMany } from '../security/rate-limit.js';
 import { publicBase } from '../security/host.js';
 import { normalizeEmail, normalizeUsername } from '../lib/util.js';
-import { claimLegacyShared, insertDocument, listDocuments } from '../services/documents.js';
+import { insertDocument, listDocuments } from '../services/documents.js';
 import {
   applyGuestUpgrade,
   createGuestUser,
@@ -117,7 +117,6 @@ export function registerGuestRoutes(app) {
     const upgraded = applyGuestUpgrade(user.id, email, username, password, true);
     applyAdminFlag(upgraded);
     acceptPendingInvites(upgraded);
-    claimLegacyShared(upgraded.id);
     return {
       ok: true,
       verification_required: false,

@@ -12,8 +12,8 @@ config/env
 server/data
 server/backups
 
-editor
+tools
 docs
 
-spike/tests
-spike/run-tests.sh
+web/tests
+web/run-tests.sh

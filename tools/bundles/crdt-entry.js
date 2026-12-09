@@ -6,7 +6,7 @@ import {
   syncDocToY as syncDocToYWith,
   toBase64,
   fromBase64
-} from '../shared/yjs-model.js';
+} from '../../shared/yjs-model.js';
 
 export { Y, projectYDoc, toBase64, fromBase64 };
 

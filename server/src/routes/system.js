@@ -54,7 +54,7 @@ export function registerSystemRoutes(app) {
     app.get('/try/', async (req, reply) => reply.redirect('/', 302));
   }
 
-  // The web root is the repository's spike/ directory. A source checkout also
+  // The web root is the repository's web/ directory. A source checkout also
   // contains test harness files there; they are not part of the app and must not
   // be downloadable. (The Docker image already excludes them.)
   for (const blocked of ['/tests', '/tests/*', '/run-tests.sh', '/README.md']) {

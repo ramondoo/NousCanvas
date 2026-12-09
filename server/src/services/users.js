@@ -2,17 +2,12 @@
 import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { applyAdminFlag } from '../auth/roles.js';
-import {
-  claimLegacyShared,
-  createDocument,
-  deleteDocumentData,
-  listDocuments
-} from './documents.js';
+import { createDocument, deleteDocumentData, listDocuments } from './documents.js';
 
 /**
  * Turn a freshly proven account into a fully usable one: promote admins, accept
- * invitations addressed to it, adopt the legacy shared map and make sure the
- * account owns at least one document.
+ * invitations addressed to it and make sure the account owns at least one
+ * document.
  */
 export function activateUser(user) {
   const now = Date.now();
@@ -20,7 +15,6 @@ export function activateUser(user) {
   db.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').run(user.id);
   applyAdminFlag(user);
   acceptPendingInvites(user);
-  claimLegacyShared(user.id);
   if (!listDocuments(user.id).length) createDocument(user.id, 'My Nous');
 }
 

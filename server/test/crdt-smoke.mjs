@@ -82,7 +82,7 @@ if (!starterContent.content || Object.keys(starterContent.content.nodes || {}).l
 starterProbe.ws.close();
 await wait(100);
 
-// Reset the auto-created starter document through the legacy full-doc endpoint,
+// Reset the auto-created starter document through the full-document endpoint,
 // so the Y.Doc starts from the compact fixture (instead of root-only starter).
 const reset = await fetch(BASE + '/api/documents/' + encodeURIComponent(docId) + '/content', {
   method: 'PUT', headers: { 'Content-Type': 'application/json', Cookie: cookie },

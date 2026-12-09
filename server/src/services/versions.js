@@ -5,9 +5,10 @@
 import zlib from 'node:zlib';
 import { MAX_VERSIONS_PER_DOC } from '../config.js';
 import { db } from '../db.js';
+import { validDocContent } from '../lib/document-content.js';
 import { sha256, stableStringify } from '../lib/util.js';
-import { broadcastToDoc } from '../realtime/bus.js';
-import { readCurrentDocument } from '../realtime/crdt.js';
+import { broadcastToDoc, bumpRoomEpoch } from '../realtime/bus.js';
+import { readCurrentDocument, replaceYDoc } from '../realtime/crdt.js';
 
 /** Node/post/added/removed/changed counters stored with a version. */
 export function computeStats(doc, parent) {
@@ -101,4 +102,41 @@ export function getVersion(docId, id) {
   let doc = null;
   try { doc = JSON.parse(zlib.gunzipSync(row.doc_json).toString('utf8')); } catch {}
   return { ...rowMeta(row), doc };
+}
+
+/**
+ * Roll the working copy back to a snapshot.
+ *
+ * This is a destructive operation by design: the snapshot replaces the current
+ * document (and the room's Y.Doc), then every connected client is told to reset
+ * its local CRDT cache and reload. Versions are not modified or appended.
+ * Returns `{ ok: false, code }` for handled failures.
+ */
+export function restoreVersion(docId, versionId) {
+  const row = db.prepare('SELECT id, seq, message, doc_json FROM versions WHERE document_id = ? AND id = ?')
+    .get(docId, versionId);
+  if (!row) return { ok: false, code: 'version_not_found' };
+  let content = null;
+  try { content = JSON.parse(zlib.gunzipSync(row.doc_json).toString('utf8')); } catch {}
+  if (!validDocContent(content)) return { ok: false, code: 'version_corrupt' };
+  const prev = db.prepare('SELECT revision FROM documents WHERE id = ?').get(docId);
+  if (!prev) return { ok: false, code: 'document_not_found' };
+
+  const now = Date.now();
+  const revision = (prev.revision || 0) + 1;
+  db.prepare('UPDATE documents SET schema_version = 1, content = ?, revision = ?, updated_at = ? WHERE id = ?')
+    .run(JSON.stringify(content), revision, now, docId);
+  replaceYDoc(docId, content);
+  const epoch = bumpRoomEpoch(docId);
+  broadcastToDoc(docId, {
+    type: 'doc',
+    docId,
+    revision,
+    updatedAt: now,
+    restored: true,
+    epoch,
+    versionId: row.id,
+    versionSeq: row.seq
+  });
+  return { ok: true, revision, updatedAt: now, content, versionId: row.id, versionSeq: row.seq };
 }

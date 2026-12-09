@@ -8,7 +8,7 @@ import { publicUser } from '../auth/roles.js';
 import { logError } from '../lib/logger.js';
 import { docAccessFor } from '../services/access.js';
 import { wsOriginAllowed } from '../security/host.js';
-import { broadcastPresence, roomFor, rooms, wsSend } from './bus.js';
+import { broadcastPresence, currentRoomEpoch, roomFor, rooms, wsSend } from './bus.js';
 import {
   applyClientYUpdate,
   b64,
@@ -65,7 +65,7 @@ export function attachWebSocket(app) {
     if (!user) { try { socket.close(4401, 'authentication required'); } catch {} return; }
     socket.isAlive = true;
     socket.on('pong', () => { socket.isAlive = true; });
-    let cid = null, roomKey = null, currentDoc = null;
+    let cid = null, roomKey = null, currentDoc = null, joinedEpoch = 0;
     const connId = 'k' + Math.random().toString(36).slice(2, 10);
 
     function leaveRoom() {
@@ -90,6 +90,7 @@ export function attachWebSocket(app) {
         if (!access) { wsSend(socket, { type: 'error', error: 'no access to this document' }); try { socket.close(4403, 'forbidden'); } catch {} return; }
         if (currentDoc && currentDoc !== docId) leaveRoom();
         currentDoc = docId;
+        joinedEpoch = currentRoomEpoch(docId);
         cid = String(msg.clientId || '').slice(0, 64) || ('c' + Math.random().toString(36).slice(2));
         roomKey = user.id + ':' + cid;
         const room = roomFor(docId);
@@ -119,6 +120,10 @@ export function attachWebSocket(app) {
           return;
         }
         try { update = Buffer.from(rawUpdate, 'base64'); } catch { return; }
+        // A delta computed before a restore may resurrect replaced content.
+        // Drop it; the client's next yjs-sync re-establishes the new epoch.
+        if (msg.type === 'yjs-update' && joinedEpoch !== currentRoomEpoch(currentDoc)) return;
+        if (msg.type === 'yjs-sync') joinedEpoch = currentRoomEpoch(currentDoc);
         try {
           // First sync with no local CRDT state: hydrate the server from SQLite.
           // Note: an empty Y.Doc encodes to a non-empty 2-byte update, so inspect

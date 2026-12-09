@@ -15,7 +15,7 @@ COPY --chown=node:node shared ./shared
 COPY --chown=node:node server/src ./server/src
 COPY --chown=node:node server/scripts ./server/scripts
 COPY --chown=node:node server/package.json ./server/package.json
-COPY --chown=node:node spike ./spike
+COPY --chown=node:node web ./web
 
 # SQLite, uploads, outbox and backups live on this volume.
 RUN mkdir -p /app/data && chown node:node /app/data

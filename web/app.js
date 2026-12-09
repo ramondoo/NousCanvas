@@ -1,7 +1,7 @@
-/* Nous Canvas M0 spike: Canvas renderer + interactions + perf HUD (supports reference nodes). */
+/* Nous Canvas: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v23';
+  var APP_VERSION = 'p5v25';
   // UI language: i18n.js resolves Chinese/English from the browser or the
   // saved preference and exposes T(source, vars). Missing strings fall back to
   // the Chinese source text.
@@ -60,7 +60,7 @@
     tagNodeId: null, tagBefore: null, tagDirty: false, tagResults: [],
     searchName: '', searchIncludeTags: [], searchExcludeTags: [], searchTagSuggestions: [],
     tagFilterInclude: [], tagFilterExclude: [],
-    readOnly: false, previewVersion: null, previewStale: false,
+    readOnly: false, previewVersion: null, previewStale: false, lastRestoredRevision: 0,
     versions: [], versionsOpen: false, versionsBusy: false, aiOpen: false,
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
     crdtActive: false, ydoc: null, yUndo: null, yAckSeq: 0, yLastSent: 0, yWaiters: {},
@@ -1865,12 +1865,12 @@
     if (state.crdtActive) crdtSyncLocal(); else scheduleSave();
     setTimeout(function () { var s2 = document.getElementById('postStatus'); if (s2 && state.postNodeId) s2.textContent = T('已自动保存'); }, 600);
   }
-  function closePostEditor() {
+  function closePostEditor(skipSave) {
     var page = document.getElementById('postPage');
     if (!page || page.hidden) return;
     if (state.postEditor && state.postEditor.destroy) { try { state.postEditor.destroy(); } catch (e) {} }
     state.postEditor = null;
-    if (state.postDirty && state.postBefore) {
+    if (!skipSave && state.postDirty && state.postBefore) {
       if (state.crdtActive) crdtSyncLocal();
       else { state.history.record(state.postBefore); scheduleSave(); }
     }
@@ -1906,6 +1906,8 @@
     state.versionsOpen = true;
     var p = document.getElementById('versionsPanel');
     if (p) p.hidden = false;
+    var hint = document.getElementById('versionsHint');
+    if (hint) hint.textContent = T('可恢复历史 · 不支持导出');
     renderVersions();
     loadVersions();
     var inp = document.getElementById('versionMessage');
@@ -1949,7 +1951,10 @@
         prev.addEventListener('click', function () { previewVersion(v); });
         var diff = document.createElement('button'); diff.textContent = T('对比'); diff.title = T('与当前工作区或另一个版本对比');
         diff.addEventListener('click', function () { openDiff(v.id); });
-        actions.appendChild(prev); actions.appendChild(diff);
+        var restore = document.createElement('button'); restore.textContent = T('恢复');
+        restore.title = T('用此版本覆盖当前工作区（会同步给所有协作者）');
+        restore.addEventListener('click', function () { restoreVersion(v); });
+        actions.appendChild(prev); actions.appendChild(diff); actions.appendChild(restore);
         row.appendChild(top); row.appendChild(meta); row.appendChild(actions);
         box.appendChild(row);
       })(state.versions[i]);
@@ -1967,22 +1972,22 @@
     flushPendingSave().then(function () {
       return apiJson(docApi() + '/versions', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Client-Id': state.clientId || '' },
-        body: JSON.stringify({ message: msg, authorName: state.clientName || T('访客') })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg })
       });
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || ('http ' + res.status));
       return res.j;
     }).then(function (v) {
       if (inp) inp.value = '';
-      if (hint) hint.textContent = T('已保存 v{seq} · 只读历史', { seq: (v && v.seq ? v.seq : '') });
+      if (hint) hint.textContent = T('已保存 v{seq} · 可恢复历史', { seq: (v && v.seq ? v.seq : '') });
       return loadVersions();
     }).catch(function (err) {
       if (hint) hint.textContent = T('保存失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
     }).then(function () {
       state.versionsBusy = false;
       if (btn) btn.disabled = state.readOnly;
-      setTimeout(function () { if (hint) hint.textContent = T('只读历史 · 不支持恢复/导出'); }, 4000);
+      setTimeout(function () { if (hint) hint.textContent = T('可恢复历史 · 不支持导出'); }, 4000);
     });
   }
   function previewVersion(v, locateNodeId) {
@@ -2033,6 +2038,88 @@
       if (typeof res.revision === 'number') state.revision = res.revision;
       recompute(); centerOnRoot(0.85); updateHUD();
     }).catch(function () {});
+  }
+  // A restore replaces the whole document. Drop the local CRDT cache so the
+  // next sync takes the server's canonical state instead of merging old edits.
+  function detachCrdtForRestore() {
+    try { if (state.yUndo && typeof state.yUndo.destroy === 'function') state.yUndo.destroy(); } catch (e) {}
+    try { if (state.ydoc && typeof state.ydoc.destroy === 'function') state.ydoc.destroy(); } catch (e) {}
+    state.ydoc = null; state.yUndo = null; state.crdtActive = false;
+    state.yAckSeq = 0; state.yLastSent = 0; state.yWaiters = {}; state.ySyncPending = false;
+    try { localStorage.removeItem(crdtKey()); } catch (e) {}
+  }
+  function showRestoreToast(seq) {
+    var el = document.getElementById('restoreToast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'restoreToast';
+      el.style.cssText = 'position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:95;'
+        + 'background:#111827;color:#fff;padding:8px 14px;border-radius:999px;font:12px/1.5 system-ui,sans-serif;'
+        + 'box-shadow:0 6px 20px rgba(0,0,0,.25);';
+      document.body.appendChild(el);
+    }
+    el.textContent = T('已恢复到 v{seq}', { seq: seq == null ? '' : seq });
+    el.hidden = false;
+    clearTimeout(showRestoreToast._timer);
+    showRestoreToast._timer = setTimeout(function () { el.hidden = true; }, 3200);
+  }
+  function applyRestoredDoc(content, revision, versionSeq) {
+    if (typeof revision === 'number' && revision === state.lastRestoredRevision) return;
+    var d = normalizeDoc(content);
+    if (!d) return;
+    if (typeof revision === 'number') state.lastRestoredRevision = revision;
+    if (state.editingInput) { try { state.editingInput.blur(); } catch (e) {} }
+    if (state.postNodeId) { try { closePostEditor(true); } catch (e) {} }
+    state.readOnly = false; state.previewVersion = null; state.previewStale = false;
+    state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.focusInstanceId = null;
+    state.visitHistory = [];
+    state.history = new MM.History(100);
+    state.doc = d;
+    if (typeof revision === 'number') state.revision = revision;
+    var rootTitle = d.nodes[d.rootId] ? String(d.nodes[d.rootId].text == null ? '' : d.nodes[d.rootId].text).trim() : '';
+    if (rootTitle) state.docTitle = rootTitle;
+    detachCrdtForRestore();
+    state.saveStatus = 'saved'; state.remoteDirty = false; renderRemoteBanner();
+    if (initCRDT(d, true)) {
+      if (state.ws && state.ws.readyState === 1) sendYFullSync();
+      else state.ySyncPending = true;
+    }
+    setReadOnlyUI(); renderPreviewBanner(); closeVersionsPanel();
+    recompute(); centerOnRoot(0.85); updateDocChrome(); updateHUD(); updateUndoButtons();
+    showRestoreToast(versionSeq);
+  }
+  function handleRestoreNotice(msg) {
+    if (!msg || !msg.docId || msg.docId !== state.docId) return;
+    if (typeof msg.revision === 'number' && msg.revision === state.lastRestoredRevision) return;
+    fetchDocContent().then(function (res) {
+      if (!res || !res.content) return;
+      applyRestoredDoc(res.content, typeof res.revision === 'number' ? res.revision : msg.revision, msg.versionSeq);
+    }).catch(function () {});
+  }
+  function restoreVersion(v) {
+    if (!v || !v.id || state.versionsBusy) return;
+    var seq = v.seq == null ? '' : v.seq;
+    if (!window.confirm(T('恢复 v{seq} 会覆盖当前工作区（未保存的改动将丢失），并同步给所有协作者。建议先保存当前版本。继续？', { seq: seq }))) return;
+    state.versionsBusy = true;
+    var hint = document.getElementById('versionsHint');
+    if (hint) hint.textContent = T('正在恢复…');
+    flushPendingSave().then(function () {
+      return apiJson(docApi() + '/versions/' + encodeURIComponent(v.id) + '/restore', { method: 'POST' });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || ('http ' + res.status));
+      return res.j;
+    }).then(function (j) {
+      applyRestoredDoc(j.content, j.revision, j.versionSeq == null ? seq : j.versionSeq);
+    }).catch(function (err) {
+      var text = T('恢复失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
+      if (hint) hint.textContent = text;
+      window.alert(text);
+      setTimeout(function () { if (hint) hint.textContent = T('可恢复历史 · 不支持导出'); }, 4000);
+    }).then(function () {
+      state.versionsBusy = false;
+      var btn = document.getElementById('versionCommit');
+      if (btn) btn.disabled = state.readOnly;
+    });
   }
   function renderPreviewBanner() {
     var b = document.getElementById('previewBanner'); if (!b) return;
@@ -2442,7 +2529,7 @@
   document.getElementById('visitBack').addEventListener('click', visitBack);
   document.getElementById('visitClear').addEventListener('click', function () { state.visitHistory.length = 0; renderVisit(); });
   document.getElementById('remoteBannerReload').addEventListener('click', function () { reloadFromServer(); });
-  document.getElementById('postClose').addEventListener('click', closePostEditor);
+  document.getElementById('postClose').addEventListener('click', function () { closePostEditor(); });
   document.getElementById('versionsClose').addEventListener('click', closeVersionsPanel);
   document.getElementById('versionCommit').addEventListener('click', commitVersion);
   document.getElementById('versionMessage').addEventListener('keydown', function (e) {
@@ -2491,6 +2578,12 @@
     else if (e.key === 'Escape') { e.preventDefault(); closeAIMindmap(); }
   });
   document.getElementById('previewExit').addEventListener('click', exitPreview);
+  var previewRestoreBtn = document.getElementById('previewRestore');
+  if (previewRestoreBtn) {
+    previewRestoreBtn.addEventListener('click', function () {
+      if (state.previewVersion) restoreVersion(state.previewVersion);
+    });
+  }
   document.getElementById('diffClose').addEventListener('click', closeDiffPage);
   document.getElementById('diffBase').addEventListener('change', function (e) {
     state.diffBase = e.target.value; runDiff();
@@ -3164,7 +3257,7 @@
     state.connId = null; state.wsStatus = 'offline'; state.remoteUsers = []; state.wsBackoff = 1000; state.lastWsMessageAt = 0; state.ySyncPending = false; state.lastPresenceKey = null;
     state.crdtActive = false; state.ydoc = null; state.yUndo = null; state.yWaiters = {}; state.yAckSeq = 0; state.yLastSent = 0;
     state.doc = null; state.layoutResult = null;
-    state.previewVersion = null; state.previewStale = false; state.readOnly = false;
+    state.previewVersion = null; state.previewStale = false; state.readOnly = false; state.lastRestoredRevision = 0;
     state.versions = []; state.versionsOpen = false; state.diff = null; state.diffSnapshots = {};
     state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.focusInstanceId = null; state.visitHistory = [];
     state.saveStatus = 'idle'; state.revision = 0; state.remoteDirty = false;
@@ -3644,13 +3737,13 @@
   function hasCRDT() { return !!(window.MyCRDT && window.MyCRDT.Y && window.MyCRDT.createDoc); }
   function yB64(update) { return window.MyCRDT.toBase64(update); }
   function yFromB64(text) { return window.MyCRDT.fromBase64(text); }
-  function initCRDT(serverDoc) {
+  function initCRDT(serverDoc, forceFresh) {
     if (!hasCRDT()) return false;
     var Y = window.MyCRDT.Y;
     var ydoc = new Y.Doc();
     var key = crdtKey();
     var saved = null;
-    try { saved = localStorage.getItem(key); } catch (e) {}
+    if (!forceFresh) { try { saved = localStorage.getItem(key); } catch (e) {} }
     if (saved) { try { Y.applyUpdate(ydoc, yFromB64(saved), 'init'); } catch (e) {} }
     var projected = window.MyCRDT.project(ydoc);
     if (!projected || !projected.rootId || !projected.nodes[projected.rootId]) {
@@ -3927,6 +4020,7 @@
         if (msg.seq >= state.yLastSent) { state.saveStatus = 'saved'; updateHUD(); }
       }
     } else if (msg.type === 'doc') {
+      if (msg.restored) { handleRestoreNotice(msg); return; }
       if (typeof msg.revision === 'number') state.revision = msg.revision;
       if (state.crdtActive) return;
       if (state.readOnly) { state.previewStale = true; renderPreviewBanner(); return; }

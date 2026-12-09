@@ -1,5 +1,5 @@
 /*
- * Nous Canvas M0 spike core v2 (classic script -> global MM).
+ * Nous Canvas core v2 (classic script -> global MM).
  * Supports normal children AND reference children (reuse a node/subtree, DAG).
  * Projection expands placements into an instance tree; layout works on instances.
  * Pure logic, no DOM.
@@ -546,7 +546,7 @@ var MM = (function () {
     }
     return { rootId: doc.rootId, nodes: nodes };
   }
-  // Snapshot-based history (spike). Production: inverse commands / op-log.
+  // Snapshot-based history (undo/redo).
   function History(max) { this.max = max || 100; this.past = []; this.future = []; }
   History.prototype.record = function (before) { this.past.push(before); if (this.past.length > this.max) this.past.shift(); this.future.length = 0; };
   History.prototype.canUndo = function () { return this.past.length > 0; };

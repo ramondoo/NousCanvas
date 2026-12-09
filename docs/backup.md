@@ -1,6 +1,6 @@
 # 备份与恢复演练
 
-> 版本历史只读、不支持恢复/导出；**数据库备份是最后的安全网**。
+> 版本历史可以把旧版本恢复到当前工作区，但恢复只覆盖文档内容，**不能替代数据库备份**。
 > 备份必须同时包含 SQLite 数据库和帖子图片，且要定期做**恢复演练**。
 > 部署方式见 [deploy.md](./deploy.md)，数据模型见 [architecture.md](./architecture.md)。
 
@@ -11,7 +11,7 @@ server/data/nouscanvas.db      # 文档、revision、versions
 server/data/uploads/       # 帖子里的图片
 ```
 
-`versions` 表在同一个 SQLite 中，会随数据库一起备份。
+`versions` 表在同一个 SQLite 中，会随数据库一起备份。`uploads/orphans/` 是启动对账时移出的未引用文件，也会随 `uploads/` 一并备份，便于事后人工确认。
 
 不包含：环境变量（`config/env`）、代码。这些属于部署配置，需单独管理。
 
@@ -85,9 +85,8 @@ npm run restore:drill -- "$(ls -d backups/nouscanvas-* | tail -1)" --cleanup
 5. 请求 `/`、目标文档的 `/api/documents/:id/content` 与 `/versions`、`/uploads/...`
 6. 退出并（`--cleanup` 时）删除临时目录
 
-> 目标文档的选取规则：优先旧版 `shared` 文档，没有它则取最近更新的文档。
-> `manifest.json` 里的 `contentNodes` 用同一规则统计，因此新式库（只有每用户文档）
-> 也能量出真实节点数；备份里一篇文档都没有时（空库/极旧备份）跳过文档校验。
+> 目标文档的选取规则：取最近更新的文档。`manifest.json` 里的 `contentNodes`
+> 用同一规则统计；备份里一篇文档都没有时（空库）跳过文档校验。
 
 预期输出类似：
 
@@ -98,7 +97,7 @@ npm run restore:drill -- "$(ls -d backups/nouscanvas-* | tail -1)" --cleanup
   "temporaryTarget": true,
   "source": { "integrity": "ok", "documents": 1, "versions": 2, "nodes": 89, "uploads": 1 },
   "restored": { "integrity": "ok", "documents": 1, "versions": 2, "nodes": 89, "uploads": 1 },
-  "api": { "pageOk": true, "documents": 1, "docId": "shared", "docOk": true, "nodes": 89, "versions": 2, "uploadChecked": 1, "uploadOk": 1 },
+  "api": { "pageOk": true, "documents": 1, "docId": "d_1a2b3c4d", "docOk": true, "nodes": 89, "versions": 2, "uploadChecked": 1, "uploadOk": 1 },
   "elapsedMs": 376
 }
 ```
@@ -165,7 +164,7 @@ curl -s http://localhost:8787/api/health
 - 只恢复 DB 不恢复 `uploads/`，帖子图片会丢失。
 - 备份文件包含完整文档和版本，按敏感数据管理；异地存储注意权限/加密。
 - `--cleanup` 只删除脚本创建的临时恢复目录；显式 `--target` 不会自动删除。
-- 版本历史不是备份：它不能恢复数据库损坏、账号/权限、上传文件。
+- 版本恢复只覆盖文档内容，不能修复数据库损坏，也不能恢复账号/权限或上传文件。
 - 建议每周至少跑一次恢复演练，重大部署前再跑一次。
 
 ## 8. 上线检查

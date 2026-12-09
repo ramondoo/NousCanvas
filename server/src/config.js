@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/** Repository root (the directory that contains server/, spike/, config/). */
+/** Repository root (the directory that contains server/, web/, config/). */
 export const rootDir = path.resolve(__dirname, '..', '..');
 
 /** Read a NOUSCANVAS_-prefixed setting. */
@@ -192,8 +192,8 @@ export function validateConfig() {
 validateConfig();
 
 // ---- filesystem layout ---------------------------------------------------
-/** Static web root: the production front-end lives in spike/. */
-export const webDir = path.join(rootDir, 'spike');
+/** Static web root: the production front-end lives in web/. */
+export const webDir = path.join(rootDir, 'web');
 /** Data directory: SQLite, uploads and (in development) the mail outbox. */
 export const dataDir = env('DATA_DIR') ? path.resolve(env('DATA_DIR')) : path.join(rootDir, 'server', 'data');
 /** Uploaded images (served through an authenticated route). */

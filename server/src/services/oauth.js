@@ -11,7 +11,7 @@ import { db } from '../db.js';
 import { applyAdminFlag } from '../auth/roles.js';
 import { makePassword } from '../auth/passwords.js';
 import { newId, normalizeEmail, parseMaybeJson } from '../lib/util.js';
-import { claimLegacyShared, createDocument, listDocuments } from './documents.js';
+import { createDocument, listDocuments } from './documents.js';
 import { acceptPendingInvites, activateUser, uniqueOAuthEmail, uniqueUsername } from './users.js';
 
 const OAUTH_MOCK = envFlag('OAUTH_MOCK', false);
@@ -282,7 +282,6 @@ export function resolveOAuthUser(def, identity) {
     existing.unverifiedExpiresAt = null;
     applyAdminFlag(existing);
     acceptPendingInvites({ id: existing.id, email: existing.email, username: existing.username });
-    claimLegacyShared(existing.id);
     if (!listDocuments(existing.id).length) createDocument(existing.id, 'My Nous');
     return { user: existing, created: false, linked: true };
   }

@@ -50,10 +50,10 @@ function counts(p) {
     const versions = tables.has('versions') ? db.prepare('SELECT count(*) AS c FROM versions').get().c : 0;
     let nodes = 0;
     if (tables.has('documents')) {
-      // Mirror backup.mjs and the smoke test below: prefer the legacy `shared`
-      // document, otherwise audit the most recently updated one.
+      // Mirror backup.mjs and the smoke test below: audit the most recently
+      // updated document.
       const row = db.prepare(
-        "SELECT content FROM documents ORDER BY CASE WHEN id = 'shared' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1"
+        'SELECT content FROM documents ORDER BY updated_at DESC LIMIT 1'
       ).get();
       try { nodes = row && row.content ? Object.keys(JSON.parse(row.content).nodes || {}).length : 0; } catch {}
     }
@@ -180,7 +180,7 @@ try {
     if (temporary) {
       const db = new DatabaseSync(targetDb);
       try {
-        const doc = db.prepare("SELECT id FROM documents ORDER BY CASE WHEN id = 'shared' THEN 0 ELSE 1 END, updated_at DESC LIMIT 1").get();
+        const doc = db.prepare('SELECT id FROM documents ORDER BY updated_at DESC LIMIT 1').get();
         if (doc) {
           const now = Date.now();
           const uid = 'u_restore_' + crypto.randomBytes(6).toString('hex');
