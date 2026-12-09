@@ -41,6 +41,8 @@
   var hudEl = document.getElementById('hud');
   var menuEl = document.getElementById('ctxmenu');
   var dpr = 1, fps = 0;
+  // Last canvas size, used to rescale the camera when the window changes size.
+  var lastCanvasW = 0, lastCanvasH = 0;
 
   var state = {
     doc: null, instTree: null, view: null, layoutResult: null,
@@ -63,7 +65,7 @@
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
     crdtActive: false, ydoc: null, yUndo: null, yAckSeq: 0, yLastSent: 0, yWaiters: {},
     user: null, docId: null, docTitle: '', role: null, documents: [], docsOpen: false, deletingDoc: null, wsReconnectTimer: null, members: [], invites: [], authMode: 'login', authBusy: false, lastAuthEmail: '',
-    isGuest: false, guest: null,
+    isGuest: false, guest: null, accountRole: null, providers: [], expiryReloaded: false,
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
 
@@ -204,8 +206,24 @@
 
   function resize() {
     dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.floor(canvas.clientWidth * dpr);
-    canvas.height = Math.floor(canvas.clientHeight * dpr);
+    var w = canvas.clientWidth || 0, h = canvas.clientHeight || 0;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    // The canvas must follow the window, not just its backing store: keep the
+    // world point that was in the middle of the viewport in the middle, and scale
+    // the content by the smaller edge ratio so the map keeps its proportions.
+    if (lastCanvasW > 0 && lastCanvasH > 0 && (w !== lastCanvasW || h !== lastCanvasH) && state.layoutResult) {
+      var cam = state.camera;
+      var cx = (lastCanvasW / 2 - cam.tx) / cam.scale;
+      var cy = (lastCanvasH / 2 - cam.ty) / cam.scale;
+      var factor = Math.min(w / lastCanvasW, h / lastCanvasH);
+      cam.scale = Math.max(0.05, Math.min(4, cam.scale * factor));
+      cam.tx = w / 2 - cx * cam.scale;
+      cam.ty = h / 2 - cy * cam.scale;
+      if (state.editingInput) positionEditor();
+    }
+    lastCanvasW = w;
+    lastCanvasH = h;
   }
 
   function recompute() {
@@ -2682,25 +2700,166 @@
     document.title = name ? ('Nous Canvas · ' + name) : 'Nous Canvas';
     updateGuestChrome();
   }
-  // Sandbox chrome: the "试用模式" badge replaces the sign-out button, AI is hidden
-  // when the server does not allow it for guests, and account-only actions route to
-  // the register form (which upgrades the sandbox in place).
+  // Human-readable remaining time for the guest / unverified countdowns.
+  function formatRemaining(ms) {
+    if (!(ms > 0)) return T('已到期');
+    var total = Math.floor(ms / 1000);
+    var days = Math.floor(total / 86400);
+    var hours = Math.floor((total % 86400) / 3600);
+    var mins = Math.floor((total % 3600) / 60);
+    var secs = total % 60;
+    function pad(n) { return n < 10 ? '0' + n : String(n); }
+    if (days > 0) return T('{d} 天 {h} 小时', { d: days, h: pad(hours) });
+    if (hours > 0) return T('{h} 小时 {m} 分', { h: hours, m: pad(mins) });
+    return T('{m} 分 {s} 秒', { m: mins, s: pad(secs) });
+  }
+  // Account chrome: a countdown badge replaces the sign-out button for guests, and
+  // an unverified email account gets its own countdown + verification menu.
   function updateGuestChrome() {
     var badge = document.getElementById('guestBadge');
     if (badge) badge.hidden = !state.isGuest;
-    var label = document.getElementById('guestBadgeText');
-    if (label) {
+    if (state.isGuest) {
       var expiresAt = state.guest && state.guest.expiresAt;
-      var hours = expiresAt ? Math.max(0, Math.round((expiresAt - Date.now()) / 3600000)) : 0;
-      label.textContent = hours >= 1
-        ? T('试用模式 · 约 {h} 小时后自动清理', { h: hours })
-        : T('试用模式 · 数据会自动清理');
+      var label = document.getElementById('guestBadgeText');
+      if (label) {
+        label.textContent = expiresAt
+          ? T('试用模式 · 剩余 {t}', { t: formatRemaining(expiresAt - Date.now()) })
+          : T('试用模式');
+      }
+      if (expiresAt && expiresAt <= Date.now() && !state.expiryReloaded) {
+        // The session is gone server-side; reload into a fresh sandbox/login page.
+        state.expiryReloaded = true;
+        setTimeout(function () { location.reload(); }, 1500);
+      }
+    }
+    var unverified = state.accountRole === 'unverified';
+    var verifyBadge = document.getElementById('verifyBadge');
+    if (verifyBadge) verifyBadge.hidden = !unverified;
+    if (unverified) {
+      var exp = state.user && state.user.expiresAt;
+      var vtext = document.getElementById('verifyBadgeText');
+      if (vtext) {
+        vtext.textContent = exp
+          ? T('未验证 · 剩余 {t}', { t: formatRemaining(exp - Date.now()) })
+          : T('未验证');
+      }
+      renderVerifyMenu();
+      if (exp && exp <= Date.now() && !state.expiryReloaded) {
+        state.expiryReloaded = true;
+        setTimeout(function () { location.reload(); }, 1500);
+      }
+    } else {
+      var menu = document.getElementById('verifyMenu');
+      if (menu) menu.hidden = true;
     }
     var logout = document.getElementById('logoutBtn');
     if (logout) logout.hidden = !!state.isGuest;
     var ai = document.getElementById('aiBtn');
     if (ai) ai.hidden = !!(state.isGuest && !(state.guest && state.guest.ai));
   }
+  // Which provider can prove an address, judged from its domain. The list is
+  // intersected with the providers the server has actually enabled.
+  function suggestedProvidersForEmail(email) {
+    var domain = String(email || '').split('@')[1] || '';
+    domain = domain.toLowerCase();
+    if (/^(gmail|googlemail)\.com$/.test(domain)) return ['google'];
+    if (/^(icloud|me|mac)\.com$/.test(domain) || domain === 'privaterelay.appleid.com') return ['apple'];
+    if (/^(qq|foxmail)\.com$/.test(domain)) return ['qq'];
+    if (/^(feishu|larksuite|bytedance)\.com$/.test(domain)) return ['feishu'];
+    if (/^(dingtalk|aliyun)\.com$/.test(domain)) return ['dingtalk'];
+    return [];
+  }
+  function oauthStartUrl(provider) {
+    var next = location.pathname === '/try' ? '/try' : '/';
+    return '/api/auth/oauth/' + encodeURIComponent(provider) + '/start?next=' + encodeURIComponent(next);
+  }
+  function startOAuth(provider) {
+    location.href = oauthStartUrl(provider);
+  }
+  // Buttons on the login card. `suggested` marks the provider an email belongs to.
+  function renderAuthProviders(suggested) {
+    var wrap = document.getElementById('authProviders');
+    var list = document.getElementById('authProviderList');
+    if (!wrap || !list) return;
+    list.innerHTML = '';
+    if (!state.providers.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    for (var i = 0; i < state.providers.length; i++) {
+      (function (p) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'auth-provider-btn' + (suggested && suggested.indexOf(p.id) >= 0 ? ' suggested' : '');
+        b.textContent = T('使用 {provider} 登录', { provider: p.label });
+        b.addEventListener('click', function () { startOAuth(p.id); });
+        list.appendChild(b);
+      })(state.providers[i]);
+    }
+  }
+  function loadAuthProviders() {
+    return apiJson('/api/auth/providers').then(function (res) {
+      state.providers = (res && res.ok && res.j && res.j.providers) || [];
+      renderAuthProviders();
+      renderVerifyMenu();
+    }).catch(function () {});
+  }
+  // Top-right verification menu: resend the mail, plus a provider link when the
+  // account's address can be proven by Google/Apple/QQ/Feishu/DingTalk.
+  function renderVerifyMenu() {
+    if (state.accountRole !== 'unverified' || !state.user) return;
+    var title = document.getElementById('verifyMenuTitle');
+    if (title && !title.getAttribute('data-status')) {
+      title.textContent = T('完成邮箱验证后，账号和文档才会长期保存；未验证账号到期后会连同文档一起删除。');
+    }
+    var box = document.getElementById('verifyProviderBox');
+    var list = document.getElementById('verifyProviderList');
+    if (!box || !list) return;
+    var wanted = suggestedProvidersForEmail(state.user.email);
+    var available = [];
+    for (var i = 0; i < state.providers.length; i++) {
+      if (wanted.indexOf(state.providers[i].id) >= 0) available.push(state.providers[i]);
+    }
+    // The countdown re-renders this chrome once a second; rebuild the buttons only
+    // when the account or the enabled provider set actually changed.
+    var key = String(state.user.email || '') + '|' + available.map(function (p) { return p.id; }).join(',');
+    if (list.getAttribute('data-key') === key) return;
+    list.setAttribute('data-key', key);
+    list.innerHTML = '';
+    if (!available.length) { box.hidden = true; return; }
+    box.hidden = false;
+    for (var j = 0; j < available.length; j++) {
+      (function (p) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = T('使用 {provider} 登录验证', { provider: p.label });
+        b.addEventListener('click', function () { startOAuth(p.id); });
+        list.appendChild(b);
+      })(available[j]);
+    }
+  }
+  function toggleVerifyMenu(show) {
+    var menu = document.getElementById('verifyMenu');
+    if (!menu) return;
+    menu.hidden = show === undefined ? !menu.hidden : !show;
+    if (!menu.hidden) {
+      var title = document.getElementById('verifyMenuTitle');
+      if (title) title.removeAttribute('data-status');
+      renderVerifyMenu();
+    }
+  }
+  function showVerifyMenuStatus(text, link) {
+    var title = document.getElementById('verifyMenuTitle');
+    if (!title) return;
+    title.textContent = text || '';
+    title.setAttribute('data-status', '1');
+    if (link && isHttpUrl(link)) {
+      title.appendChild(document.createTextNode(' '));
+      var a = document.createElement('a');
+      a.href = link; a.textContent = T('打开确认链接'); a.target = '_self'; a.rel = 'noopener';
+      title.appendChild(a);
+    }
+  }
+
+
   // One call-to-action for everything a sandbox cannot do: open the auth card in
   // "register" mode, which posts to /api/guest/upgrade and keeps the documents.
   function promptGuestUpgrade(message) {
@@ -2767,6 +2926,19 @@
       setAuthMode('register');
       showAuthNotice(T('该邮箱或用户名已被占用，请换一个再试（试用内容仍在本浏览器里）。'), null);
     }
+    var oauthError = p.get('oauth');
+    if (oauthError) {
+      showAuth(true);
+      setAuthMode('login');
+      var messages = {
+        denied: T('已取消第三方登录。'),
+        invalid_state: T('第三方登录已过期，请重新点击登录按钮。'),
+        error: T('第三方登录失败，请稍后重试或使用邮箱登录。'),
+        account: T('无法为这个第三方账号创建登录，请换一种方式。'),
+        config: T('服务器未正确配置第三方登录。')
+      };
+      showAuthNotice(messages[oauthError] || T('第三方登录失败，请重试。'), null);
+    }
   }
   function setAuthMode(mode) {
     state.authMode = mode === 'register' ? 'register' : 'login';
@@ -2782,19 +2954,25 @@
     var err = document.getElementById('authError'); if (err) err.textContent = '';
   }
   function resendVerification() {
-    var email = state.lastAuthEmail || (document.getElementById('authEmail').value || '').trim();
+    var current = state.accountRole === 'unverified' && state.user ? state.user.email : '';
+    var email = current || state.lastAuthEmail || (document.getElementById('authEmail').value || '').trim();
     if (!email) return;
     var err = document.getElementById('authError');
     var resend = document.getElementById('authResend');
     if (resend) resend.disabled = true;
     if (err) err.textContent = '';
+    if (current) showVerifyMenuStatus(T('正在发送…'), null);
     apiJson('/api/auth/resend-verification', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || T('发送失败'));
-      showAuthNotice(res.j.devVerificationUrl ? T('开发模式确认链接：') : T('如果账号存在且未验证，新的确认邮件已发送。'), res.j.devVerificationUrl || null);
+      var text = res.j.devVerificationUrl ? T('开发模式确认链接：') : T('新的确认邮件已发送，请查收。');
+      showAuthNotice(text, res.j.devVerificationUrl || null);
+      if (current) showVerifyMenuStatus(text, res.j.devVerificationUrl || null);
     }).catch(function (e) {
-      if (err) err.textContent = T('发送失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
+      var msg = T('发送失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
+      if (err) err.textContent = msg;
+      if (current) showVerifyMenuStatus(msg, null);
     }).then(function () { if (resend) resend.disabled = false; });
   }
   function submitAuth(e) {
@@ -2834,9 +3012,30 @@
           if (resend) resend.hidden = false;
           return;
         }
+        if (res.j && res.j.code === 'use_third_party') {
+          // Requirement 4: this address belongs to a third-party account, so send
+          // the visitor to the provider buttons instead of "wrong password".
+          var list = (res.j.providers || []).map(function (p) { return p.id; });
+          var labels = (res.j.providers || []).map(function (p) { return p.label; });
+          renderAuthProviders(list);
+          showAuthNotice(labels.length
+            ? T('该邮箱使用第三方账号注册，请使用 {providers} 登录。', { providers: labels.join(' / ') })
+            : T('该邮箱使用第三方账号注册，请使用上方按钮登录。'), null);
+          var pwInput = document.getElementById('authPassword');
+          if (pwInput) pwInput.value = '';
+          var providersWrap = document.getElementById('authProviders');
+          if (providersWrap && providersWrap.scrollIntoView) providersWrap.scrollIntoView({ block: 'nearest' });
+          return;
+        }
         throw new Error((res.j && res.j.error) || 'request failed');
       }
       if (res.j && res.j.verification_required) {
+        if (res.j.user) {
+          // Registration now signs in immediately in unverified mode, so the
+          // countdown + resend menu in the top bar are reachable right away.
+          applySession(res.j);
+          return;
+        }
         if (res.j.devVerificationUrl) showAuthNotice(T('开发模式：点击打开确认链接。'), res.j.devVerificationUrl);
         else showAuthNotice(T('确认邮件已发送，请点击邮件中的链接后再登录。'), null);
         if (resend) resend.hidden = false;
@@ -2868,10 +3067,14 @@
     state.documents = res.documents || [];
     state.isGuest = !!res.user.isGuest;
     state.guest = res.guest || null;
+    state.accountRole = res.user.role || (res.user.isGuest ? 'guest'
+      : (res.user.isVerified === false || res.user.isVerified === undefined) ? 'unverified' : 'verified');
     state.clientName = res.user.username || state.clientName;
+    state.expiryReloaded = false;
     showAuth(false);
     updateDocChrome();
     updateGuestChrome();
+    loadAuthProviders();
     if (!state.documents.length) {
       openNewDocModal();
       return true;
@@ -3935,6 +4138,34 @@
     }
     var upgradeBtn = document.getElementById('guestUpgradeBtn');
     if (upgradeBtn) upgradeBtn.addEventListener('click', function () { promptGuestUpgrade(); });
+    // Requirement 7: the whole trial badge (countdown included) is a shortcut to
+    // the register page, which upgrades the sandbox in place.
+    var guestBadge = document.getElementById('guestBadge');
+    if (guestBadge) {
+      guestBadge.style.cursor = 'pointer';
+      guestBadge.addEventListener('click', function (e) {
+        if (e.target && e.target.closest && e.target.closest('button')) return;
+        promptGuestUpgrade();
+      });
+    }
+    var verifyBadgeBtn = document.getElementById('verifyBadgeBtn');
+    if (verifyBadgeBtn) verifyBadgeBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      toggleVerifyMenu();
+    });
+    var verifyResendBtn = document.getElementById('verifyResendBtn');
+    if (verifyResendBtn) verifyResendBtn.addEventListener('click', function () { resendVerification(); });
+    document.addEventListener('click', function (e) {
+      var menu = document.getElementById('verifyMenu');
+      if (!menu || menu.hidden) return;
+      if (e.target && e.target.closest && e.target.closest('#verifyBadge')) return;
+      menu.hidden = true;
+    });
+    // Live countdown for guests and unverified accounts (updated once a second).
+    setInterval(function () {
+      if (state.isGuest || state.accountRole === 'unverified') updateGuestChrome();
+    }, 1000);
+    loadAuthProviders();
     requestAnimationFrame(loop);
     // Only now is the boot handshake (which hides the splash) actually running.
     // If init throws earlier, the inline failsafe in index.html reveals the app

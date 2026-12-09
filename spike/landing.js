@@ -1,0 +1,187 @@
+/* Landing page: intro + login/register card + trial link + pricing placeholder. */
+(function () {
+  'use strict';
+  var T = window.T || function (s) { return s; };
+  var state = { mode: 'login', providers: [], busy: false };
+
+  function $(id) { return document.getElementById(id); }
+  function apiJson(url, options) {
+    return fetch(url, options).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        return { ok: r.ok, status: r.status, j: j };
+      });
+    });
+  }
+  function setError(text) { var el = $('lpError'); if (el) el.textContent = text || ''; }
+  function setNotice(text, link) {
+    var el = $('lpNotice');
+    if (!el) return;
+    el.innerHTML = '';
+    if (text) el.appendChild(document.createTextNode(text));
+    if (link && isHttpUrl(link)) {
+      if (text) el.appendChild(document.createTextNode(' '));
+      var a = document.createElement('a');
+      a.href = link; a.textContent = T('打开确认链接'); a.target = '_self'; a.rel = 'noopener';
+      el.appendChild(a);
+    }
+  }
+  function isHttpUrl(value) {
+    try { var u = new URL(String(value)); return u.protocol === 'http:' || u.protocol === 'https:'; }
+    catch (e) { return false; }
+  }
+  function setMode(mode) {
+    state.mode = mode === 'register' ? 'register' : 'login';
+    var buttons = document.querySelectorAll('[data-mode]');
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].classList.toggle('active', buttons[i].getAttribute('data-mode') === state.mode);
+    }
+    var userWrap = $('lpUsernameWrap');
+    if (userWrap) userWrap.hidden = state.mode !== 'register';
+    var confirmWrap = $('lpConfirmWrap');
+    if (confirmWrap) confirmWrap.hidden = state.mode !== 'register';
+    var submit = $('lpSubmit');
+    if (submit) submit.textContent = state.mode === 'register' ? T('注册') : T('登录');
+    setError('');
+  }
+  function providerStartUrl(id) {
+    return '/api/auth/oauth/' + encodeURIComponent(id) + '/start?next=' + encodeURIComponent('/');
+  }
+  // `suggested` = provider ids that can prove the address the visitor typed.
+  function renderProviders(suggested) {
+    var wrap = $('lpProviders');
+    var list = $('lpProviderList');
+    if (!wrap || !list) return;
+    list.innerHTML = '';
+    if (!state.providers.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    for (var i = 0; i < state.providers.length; i++) {
+      (function (p) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'lp-provider-btn' + (suggested && suggested.indexOf(p.id) >= 0 ? ' suggested' : '');
+        b.textContent = T('使用 {provider} 登录', { provider: p.label });
+        b.addEventListener('click', function () { location.href = providerStartUrl(p.id); });
+        list.appendChild(b);
+      })(state.providers[i]);
+    }
+  }
+  function loadProviders() {
+    return apiJson('/api/auth/providers').then(function (res) {
+      state.providers = (res && res.ok && res.j && res.j.providers) || [];
+      renderProviders();
+    }).catch(function () {});
+  }
+  function submit(e) {
+    if (e) e.preventDefault();
+    if (state.busy) return;
+    var email = ($('lpEmail').value || '').trim();
+    var password = $('lpPassword').value || '';
+    var username = ($('lpUsername').value || '').trim();
+    var confirm = $('lpConfirm').value || '';
+    var submitBtn = $('lpSubmit');
+    setError('');
+    setNotice('');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { setError(T('请输入有效的邮箱地址')); return; }
+    if (state.mode === 'register' && password !== confirm) {
+      setError(T('两次输入的密码不一致'));
+      return;
+    }
+    var body = state.mode === 'register'
+      ? { email: email, username: username, password: password, passwordConfirm: confirm }
+      : { email: email, password: password };
+    state.busy = true;
+    if (submitBtn) submitBtn.disabled = true;
+    apiJson('/api/auth/' + state.mode, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    }).then(function (res) {
+      if (!res.ok) {
+        if (res.j && res.j.code === 'email_not_verified') {
+          setError(T('邮箱还未验证，请点击邮件中的确认链接。'));
+          return;
+        }
+        if (res.j && res.j.code === 'use_third_party') {
+          // Route an email login to the provider it was created with.
+          var ids = (res.j.providers || []).map(function (p) { return p.id; });
+          var labels = (res.j.providers || []).map(function (p) { return p.label; });
+          renderProviders(ids);
+          setNotice(labels.length
+            ? T('该邮箱使用第三方账号注册，请使用 {providers} 登录。', { providers: labels.join(' / ') })
+            : T('该邮箱使用第三方账号注册，请使用上方按钮登录。'));
+          $('lpPassword').value = '';
+          return;
+        }
+        throw new Error((res.j && res.j.error) || 'request failed');
+      }
+      if (res.j && res.j.verification_required && !res.j.user) {
+        // The endpoint answers like a fresh registration even when the address
+        // already exists, to avoid leaking which emails are registered.
+        setNotice(res.j.devVerificationUrl ? T('开发模式确认链接：') : T('如果账号存在且未验证，新的确认邮件已发送。'), res.j.devVerificationUrl || null);
+        return;
+      }
+      // Session cookie is set: reload "/" and the server serves the editor.
+      if (submitBtn) submitBtn.textContent = T('正在进入…');
+      location.assign('/');
+    }).catch(function (err) {
+      setError(err && err.message ? err.message : T('请求失败'));
+    }).then(function () {
+      state.busy = false;
+      if (submitBtn) submitBtn.disabled = false;
+    });
+  }
+  function handleQuery() {
+    var p = null;
+    try { p = new URLSearchParams(location.search); } catch (e) {}
+    if (!p) return;
+    var email = p.get('email') || '';
+    if (email) $('lpEmail').value = email;
+    if (p.get('verified') === '1') {
+      setNotice(T('邮箱已验证，请使用刚才的邮箱和密码登录。'));
+      setMode('login');
+    } else if (p.get('verify') === 'invalid') {
+      setError(T('确认链接无效或已过期，请重新发送确认邮件。'));
+    } else if (p.get('verify') === 'conflict') {
+      setMode('register');
+      setError(T('该邮箱或用户名已被占用，请换一个再试。'));
+    }
+    var oauth = p.get('oauth');
+    if (oauth) {
+      var messages = {
+        denied: T('已取消第三方登录。'),
+        invalid_state: T('第三方登录已过期，请重新点击登录按钮。'),
+        error: T('第三方登录失败，请稍后重试或使用邮箱登录。'),
+        account: T('无法为这个第三方账号创建登录，请换一种方式。'),
+        config: T('服务器未正确配置第三方登录。')
+      };
+      setNotice(messages[oauth] || T('第三方登录失败，请重试。'));
+    }
+  }
+  function init() {
+    var form = $('lpForm');
+    if (form) form.addEventListener('submit', submit);
+    var tabs = document.querySelectorAll('[data-mode]');
+    for (var i = 0; i < tabs.length; i++) {
+      (function (b) {
+        b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); });
+      })(tabs[i]);
+    }
+    // Highlight the matching provider as soon as the address is recognizable.
+    var emailInput = $('lpEmail');
+    if (emailInput) {
+      emailInput.addEventListener('blur', function () {
+        var domain = (emailInput.value || '').split('@')[1] || '';
+        var wanted = [];
+        if (/^(gmail|googlemail)\.com$/i.test(domain)) wanted = ['google'];
+        else if (/^(icloud|me|mac)\.com$/i.test(domain) || /^privaterelay\.appleid\.com$/i.test(domain)) wanted = ['apple'];
+        else if (/^(qq|foxmail)\.com$/i.test(domain)) wanted = ['qq'];
+        else if (/^(feishu|larksuite|bytedance)\.com$/i.test(domain)) wanted = ['feishu'];
+        else if (/^(dingtalk|aliyun)\.com$/i.test(domain)) wanted = ['dingtalk'];
+        renderProviders(wanted);
+      });
+    }
+    setMode('login');
+    handleQuery();
+    loadProviders();
+  }
+  init();
+})();
+

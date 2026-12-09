@@ -12,6 +12,8 @@
     "test:ai": "node test/ai-api-smoke.mjs",
     "test:config": "node test/config-smoke.mjs",
     "test:guest": "node test/guest-smoke.mjs",
+    "test:oauth": "node test/oauth-smoke.mjs",
+    "test:landing": "node test/landing-smoke.mjs",
     "smtp:test": "node scripts/smtp-test.mjs",
     "backup": "node scripts/backup.mjs",
     "restore:drill": "node scripts/restore-drill.mjs"

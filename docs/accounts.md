@@ -2,7 +2,7 @@
 
 > 状态：**MVP 已实现**
 > 账号：邮箱 + 用户名 + 密码；**邮箱确认可选**（默认关闭，`NOUSCANVAS_EMAIL_VERIFICATION=1` 开启）；无匿名账号。
-> 例外：`/try` 的**试用沙盒**是一个临时的 `users` 记录（`is_guest=1`，24 小时后自动删除），
+> 例外：`/try` 的**试用沙盒**是一个临时的 `users` 记录（`is_guest=1`，默认 2 小时后自动删除），
 > 不属于"匿名账号"：它同样受 `requireDoc` 约束，且不能邀请、上传或使用 AI，详见第 7 节。
 > 文档：一个账号可拥有/加入多个文档；只有成员能访问。
 > 邀请：拥有者按邮箱邀请；未受邀用户访问返回 403。
@@ -14,12 +14,18 @@
   - 密码最少 8 位；`passwordConfirm` 必须一致
   - `scrypt` + 随机盐保存
   - **默认（邮箱验证关闭）**：账号立即激活并直接建立登录会话（响应带 `user` 和 `documents`），不生成令牌、不发邮件
-  - **`NOUSCANVAS_EMAIL_VERIFICATION=1` 时**：注册后账号为 **未验证**，不会创建登录会话
+  - **`NOUSCANVAS_EMAIL_VERIFICATION=1` 时**：注册后账号为 **未验证**，但仍建立登录会话
+    （`user.role = "unverified"`），右上角倒计时提醒
     - 生成 24 小时有效的邮箱确认令牌（数据库只存 sha256）
-    - 发送确认邮件；点击链接后账号才启用
+    - 发送确认邮件；点击链接后转为已验证；`NOUSCANVAS_UNVERIFIED_TTL_HOURS`（默认 48h）
+      内未点击则账号与文档一起删除
 - 登录：`POST /api/auth/login` `{ email, password }`
-  - 开启邮箱验证时：未验证返回 `403 { code: "email_not_verified" }`
+  - 开启邮箱验证时：邮箱账号以 **未验证** 身份登录（返回 `user.role = "unverified"`，
+    右上角显示倒计时），账号与文档在 `NOUSCANVAS_UNVERIFIED_TTL_HOURS`（默认 48h）后
+    被删除；点击确认链接后转为已验证
   - 关闭邮箱验证时：历史遗留的未验证账号会在首次登录时自动激活
+  - 仅用第三方注册、从未设置密码的账号：返回 `409 { code: "use_third_party", providers }`，
+    前端自动切到对应的第三方登录按钮
 - 确认：`GET /api/auth/verify-email?token=...`
   - 成功：标记 verified、删除令牌、接受待处理邀请、认领旧 `shared`、创建默认文档
   - 重定向到 `/?verified=1&email=...`（前端提示登录）
@@ -56,6 +62,34 @@ export NOUSCANVAS_PUBLIC_URL=https://nouscanvas.com
 - 开启验证、`NODE_ENV=production` 且未配置 SMTP：注册返回 503，避免产生永远无法验证的账号。
 - 关闭验证（默认）时完全不读取 SMTP 配置，也不会写 outbox。
 - 生产建议设置 `NOUSCANVAS_PUBLIC_URL`，否则链接使用请求的 Host。
+
+## 1.1 账号角色与第三方登录
+
+角色（`publicUser().role`）：
+
+| role | 含义 | 有效期 |
+|---|---|---|
+| `guest` | `/try` 访客沙盒（`is_guest=1`） | `NOUSCANVAS_GUEST_TTL_HOURS`（默认 2h），到期删除数据 |
+| `unverified` | 邮箱注册但未点确认链接 | `NOUSCANVAS_UNVERIFIED_TTL_HOURS`（默认 48h），到期删除账号+文档 |
+| `verified` | 已验证邮箱账号 | 长期 |
+| `admin` | `NOUSCANVAS_ADMIN_EMAILS` 中的账号 | 长期 |
+
+第三方登录（OAuth 2.0 授权码流程）：
+
+```text
+GET /api/auth/providers                 已启用的 provider 列表
+GET /api/auth/oauth/:provider/start     跳转授权页（带一次性 state，Cookie 绑定）
+GET|POST /api/auth/oauth/:provider/callback  换取用户信息、创建/关联账号、建立会话
+```
+
+- 支持 `google` / `apple` / `wechat` / `qq` / `feishu` / `dingtalk`；只在配置了
+  `NOUSCANVAS_OAUTH_<PROVIDER>_CLIENT_ID` + `_CLIENT_SECRET` 时启用。
+- 新账号由第三方创建时立即标记为已验证（`password_set = 0`，没有可用密码）。
+- 该邮箱已经用邮箱注册过时：自动写入 `oauth_accounts` 完成关联并标记已验证，
+  **仍只有一条 `users` 记录**，之后邮箱密码与第三方两种方式都能登录。
+- 未提供邮箱的 provider（微信/QQ 等）使用 `<provider>-<subject>@oauth.invalid`
+  占位地址，同样视为已验证。
+- `NOUSCANVAS_OAUTH_MOCK=1` 提供仅用于测试的 `mock` provider，不访问网络。
 
 ## 2. 文档与角色
 
@@ -113,7 +147,7 @@ POST   /api/documents/:docId/invites  邀请（owner）
 已做：
 - 邮箱确认链接（24h、一次性、数据库只存哈希；仅在开启时使用）
 - 验证链接只使用 `NOUSCANVAS_PUBLIC_URL` / `NOUSCANVAS_ALLOWED_HOSTS` 里的主机，不再信任请求 `Host` 头
-- 开启邮箱验证时，未验证账号禁止登录
+- 开启邮箱验证时，未验证账号只能以 `unverified` 角色登录，到期（默认 48h）后删除账号与文档
 - HttpOnly 会话 Cookie、SameSite=Lax
 - 密码 scrypt + salt
 - 所有文档/版本/上传/WS 成员校验
@@ -143,6 +177,8 @@ POST   /api/documents/:docId/invites  邀请（owner）
 POST /api/guest/session   创建/复用沙盒会话（无会话时新建用户 + 起始文档）
 POST /api/guest/upgrade   把当前沙盒原地升级为正式账号（保留全部文档）
 GET  /try                 同一份前端；客户端检测路径后改走 /api/guest/session
+GET  /                    未登录或访客是介绍首页；正式账号直接返回画布
+GET  /app                 始终返回画布编辑页（未登录时显示登录卡）
 ```
 
 - 会话：同样的 HttpOnly Cookie，但有效期取 `min(TTL, 30 天)`；请求时若已过期，
@@ -179,12 +215,14 @@ cd server
 npm run test:auth        # 强制 NOUSCANVAS_EMAIL_VERIFICATION=1，覆盖确认链接流程
 npm run test:email-off   # 默认关闭验证：注册即登录、不发邮件
 npm run test:guest       # 试用沙盒：创建/复用、限制、文档上限、原地升级、过期清理
+npm run test:oauth       # 第三方登录（mock）、账号关联、四种角色、未验证 2 天过期清理
+npm run test:landing     # 首页介绍页、/app 编辑页、/try 试用页与登录后入口
 ```
 
 覆盖：
 - 未登录 401
 - 二次密码不一致 400
-- 开启验证时：注册返回 verification_required，未验证登录 403
+- 开启验证时：注册返回 verification_required，未验证账号以 `role=unverified` 登录并显示倒计时
 - 点击确认链接后登录
 - 关闭验证时：注册返回 200 且 `verification_required=false`，直接带会话 Cookie；`/api/auth/me` 可用；resend 不发邮件
 - 创建多文档

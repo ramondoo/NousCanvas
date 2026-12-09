@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Nous Canvas — 在线协作思维导图 · Collaborative Mind Maps</title>
+<meta name="description" content="Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、版本历史与文档分享。先试用，再注册。" />
+<meta name="keywords" content="思维导图,在线思维导图,协作思维导图,CRDT,AI,mind map,collaboration,Nous Canvas" />
+<link rel="canonical" href="/" />
+<style>
+  :root { --bg:#f8fafc; --panel:#fff; --line:#e2e8f0; --ink:#0f172a; --muted:#64748b;
+    --accent:#2563eb; --accent-dark:#1d4ed8; --soft:#eff6ff; --ok:#16a34a; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .lp-top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 18px;
+    padding: 12px 28px; background: rgba(248,250,252,.88); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line); }
+  .lp-brand { font-weight: 800; font-size: 18px; letter-spacing: -.4px; }
+  .lp-brand span { color: var(--accent); }
+  .lp-nav { display: flex; align-items: center; gap: 18px; margin-left: auto; font-size: 13px; color: var(--muted); }
+  .lp-nav a { color: var(--muted); }
+  .lp-nav a:hover { color: var(--ink); text-decoration: none; }
+  .lp-nav .lp-try { color: var(--accent); font-weight: 600; }
+  .lp-main { max-width: 1160px; margin: 0 auto; padding: 0 24px 70px; }
+  .lp-hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(340px, .85fr);
+    gap: 46px; align-items: start; padding: 64px 0 44px; }
+  .lp-kicker { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; margin-bottom: 14px;
+    border: 1px solid #bfdbfe; border-radius: 999px; background: var(--soft); color: var(--accent-dark);
+    font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+  .lp-hero h1 { margin: 0 0 16px; font-size: clamp(30px, 4.4vw, 46px); line-height: 1.18; letter-spacing: -1px; }
+  .lp-hero h1 em { font-style: normal; color: var(--accent); }
+  .lp-lead { margin: 0 0 26px; max-width: 560px; font-size: 15px; color: var(--muted); }
+  .lp-cta { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
+  .lp-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px;
+    padding: 0 18px; border-radius: 8px; border: 1px solid var(--line); background: #fff;
+    color: var(--ink); font-size: 14px; font-weight: 600; cursor: pointer; font-family: inherit; }
+  .lp-btn:hover { border-color: #cbd5e1; text-decoration: none; }
+  .lp-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .lp-btn.primary:hover { background: var(--accent-dark); border-color: var(--accent-dark); }
+  .lp-btn[disabled] { opacity: .5; cursor: not-allowed; }
+  .lp-points { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; }
+  .lp-points li::before { content: "✓"; color: var(--ok); font-weight: 700; margin-right: 8px; }
+  .lp-auth { position: sticky; top: 82px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 16px; padding: 22px; box-shadow: 0 18px 46px rgba(15,23,42,.08); }
+  .lp-auth h2 { margin: 0 0 4px; font-size: 18px; }
+  .lp-auth-sub { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+  .lp-providers { margin: 0 0 12px; }
+  .lp-providers[hidden] { display: none; }
+  .lp-providers-label { color: var(--muted); font-size: 11px; margin-bottom: 6px; }
+  .lp-provider-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .lp-provider-btn { flex: 1 1 46%; min-width: 120px; padding: 8px 10px; font-size: 12px; }
+  .lp-provider-btn.suggested { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+  .lp-or { display: flex; align-items: center; gap: 8px; margin: 10px 0; color: var(--muted); font-size: 11px; }
+  .lp-or::before, .lp-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  .lp-tabs { display: flex; gap: 4px; padding: 3px; background: #f1f5f9; border-radius: 8px; margin-bottom: 14px; }
+  .lp-tabs button { flex: 1; border: 0; background: transparent; padding: 7px; font-size: 13px;
+    font-weight: 600; color: var(--muted); border-radius: 6px; cursor: pointer; }
+  .lp-tabs button.active { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(15,23,42,.12); }
+  .lp-field { display: block; margin-bottom: 10px; }
+  .lp-field span { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .lp-field input { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px;
+    font: inherit; font-size: 13px; outline: none; background: #fff; }
+  .lp-field input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+  .lp-field[hidden] { display: none; }
+  .lp-error { min-height: 16px; color: #b91c1c; font-size: 12px; margin: 2px 0 6px; }
+  .lp-notice { color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
+  .lp-notice a { font-weight: 600; }
+  .lp-submit { width: 100%; min-height: 40px; border: 0; border-radius: 8px; background: var(--accent);
+    color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+  .lp-submit:hover { background: var(--accent-dark); }
+  .lp-submit:disabled { opacity: .6; cursor: wait; }
+  .lp-auth-note { margin: 12px 0 0; color: var(--muted); font-size: 11px; }
+  .lp-section { padding: 54px 0 10px; border-top: 1px solid var(--line); }
+  .lp-section-head { max-width: 680px; margin-bottom: 26px; }
+  .lp-section h2 { margin: 0 0 8px; font-size: 26px; letter-spacing: -.6px; }
+  .lp-section p { margin: 0; color: var(--muted); }
+  .lp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .lp-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  .lp-card h3 { margin: 0 0 6px; font-size: 15px; }
+  .lp-card p { margin: 0; font-size: 13px; color: var(--muted); }
+  .lp-card .lp-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px;
+    margin-bottom: 10px; border-radius: 8px; background: var(--soft); color: var(--accent); font-size: 15px; }
+  .lp-price { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .lp-plan { display: flex; flex-direction: column; gap: 10px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .lp-plan.featured { border-color: var(--accent); box-shadow: 0 12px 30px rgba(37,99,235,.12); }
+  .lp-plan h3 { margin: 0; font-size: 16px; }
+  .lp-plan .lp-amount { font-size: 28px; font-weight: 800; letter-spacing: -1px; }
+  .lp-plan .lp-amount small { font-size: 12px; color: var(--muted); font-weight: 500; letter-spacing: 0; }
+  .lp-plan ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
+  .lp-plan li::before { content: "·"; color: var(--accent); font-weight: 800; margin-right: 8px; }
+  .lp-plan .lp-btn { width: 100%; }
+  .lp-soon { font-size: 11px; color: var(--accent); font-weight: 700; }
+  .lp-footer { max-width: 1160px; margin: 0 auto; padding: 26px 24px 40px; color: var(--muted);
+    font-size: 12px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .lp-footer .lp-nav { margin-left: auto; }
+  @media (max-width: 900px) {
+    .lp-hero { grid-template-columns: 1fr; padding-top: 36px; }
+    .lp-auth { position: static; }
+    .lp-grid, .lp-price { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header class="lp-top">
+  <div class="lp-brand">Nous <span>Canvas</span></div>
+  <nav class="lp-nav">
+    <a href="#features" data-i18n="功能">功能</a>
+    <a href="#pricing" data-i18n="订阅">订阅</a>
+    <a href="#login" data-i18n="登录">登录</a>
+    <a class="lp-try" href="/try" data-i18n="先试用，无需注册">先试用，无需注册</a>
+  </nav>
+</header>
+<main class="lp-main">
+  <section class="lp-hero">
+    <div>
+      <span class="lp-kicker" data-i18n="无需安装 · 浏览器打开即用">无需安装 · 浏览器打开即用</span>
+      <h1 data-i18n="把脑子里的一团乱麻，写成一张能一起改的图。">把脑子里的一团乱麻，写成一张能一起改的图。</h1>
+      <p class="lp-lead" data-i18n="Nous Canvas 是围绕思维导图的协作知识工作台：无限画布、实时同步、每个节点都能展开成长篇笔记，历史随时回看，AI 帮你整理成摘要或新图。">Nous Canvas 是围绕思维导图的协作知识工作台：无限画布、实时同步、每个节点都能展开成长篇笔记，历史随时回看，AI 帮你整理成摘要或新图。</p>
+      <div class="lp-cta">
+        <a class="lp-btn primary" href="/try" data-i18n="先试用 2 小时，无需注册">先试用 2 小时，无需注册</a>
+        <a class="lp-btn" href="#login" data-i18n="登录 / 注册">登录 / 注册</a>
+      </div>
+      <ul class="lp-points">
+        <li data-i18n="实时协作：同一张图多人同时编辑，改动立即合并">实时协作：同一张图多人同时编辑，改动立即合并</li>
+        <li data-i18n="节点即笔记：每个节点都能写成一整篇可排版的详细内容">节点即笔记：每个节点都能写成一整篇可排版的详细内容</li>
+        <li data-i18n="数据是自己的：可部署在自己的机器或 NAS 上">数据是自己的：可部署在自己的机器或 NAS 上</li>
+      </ul>
+    </div>
+    <div class="lp-auth" id="login">
+      <h2 data-i18n="登录或注册">登录或注册</h2>
+      <p class="lp-auth-sub" data-i18n="一个账号可以拥有多个思维导图，也可以邀请同事一起写。">一个账号可以拥有多个思维导图，也可以邀请同事一起写。</p>
+      <div class="lp-providers" id="lpProviders" hidden>
+        <div class="lp-providers-label" data-i18n="使用第三方账号登录或注册">使用第三方账号登录或注册</div>
+        <div class="lp-provider-list" id="lpProviderList"></div>
+        <div class="lp-or" data-i18n="或使用邮箱">或使用邮箱</div>
+      </div>
+      <div class="lp-tabs">
+        <button type="button" data-mode="login" class="active" data-i18n="登录">登录</button>
+        <button type="button" data-mode="register" data-i18n="注册">注册</button>
+      </div>
+      <form id="lpForm" novalidate>
+        <label class="lp-field"><span data-i18n="邮箱">邮箱</span>
+          <input id="lpEmail" type="email" autocomplete="email" placeholder="you@example.com" required />
+        </label>
+        <label class="lp-field" id="lpUsernameWrap" hidden><span data-i18n="用户名">用户名</span>
+          <input id="lpUsername" type="text" autocomplete="username" maxlength="32" data-i18n-placeholder="显示名称" placeholder="显示名称" />
+        </label>
+        <label class="lp-field"><span data-i18n="密码">密码</span>
+          <input id="lpPassword" type="password" autocomplete="current-password" minlength="8" required data-i18n-placeholder="至少 8 位" placeholder="至少 8 位" />
+        </label>
+        <label class="lp-field" id="lpConfirmWrap" hidden><span data-i18n="确认密码">确认密码</span>
+          <input id="lpConfirm" type="password" autocomplete="new-password" minlength="8" data-i18n-placeholder="再输入一次密码" placeholder="再输入一次密码" />
+        </label>
+        <div class="lp-error" id="lpError"></div>
+        <div class="lp-notice" id="lpNotice"></div>
+        <button class="lp-submit" id="lpSubmit" type="submit" data-i18n="登录">登录</button>
+      </form>
+      <p class="lp-auth-note" data-i18n="密码使用 scrypt 加盐保存；第三方登录自动创建或关联同一邮箱的账号。">密码使用 scrypt 加盐保存；第三方登录自动创建或关联同一邮箱的账号。</p>
+    </div>
+  </section>
+  <section class="lp-section" id="features">
+    <div class="lp-section-head">
+      <h2 data-i18n="为「想清楚」而做的画布">为「想清楚」而做的画布</h2>
+      <p data-i18n="从随手记下第一个想法，到整理成完整方案，都在同一张图里完成。">从随手记下第一个想法，到整理成完整方案，都在同一张图里完成。</p>
+    </div>
+    <div class="lp-grid">
+      <div class="lp-card">
+        <div class="lp-icon">✎</div>
+        <h3 data-i18n="键盘就能画完一张图">键盘就能画完一张图</h3>
+        <p data-i18n="Tab 加子节点、Enter 加同级，选中即改名；拖动、框选、复制整棵子树。">Tab 加子节点、Enter 加同级，选中即改名；拖动、框选、复制整棵子树。</p>
+      </div>
+      <div class="lp-card">
+        <div class="lp-icon">⇄</div>
+        <h3 data-i18n="实时协作，不互相覆盖">实时协作，不互相覆盖</h3>
+        <p data-i18n="基于 CRDT 的同步：多人同时编辑，断线重连后自动合并，看到谁在看哪个节点。">基于 CRDT 的同步：多人同时编辑，断线重连后自动合并，看到谁在看哪个节点。</p>
+      </div>
+      <div class="lp-card">
+        <div class="lp-icon">📝</div>
+        <h3 data-i18n="每个节点都是一篇笔记">每个节点都是一篇笔记</h3>
+        <p data-i18n="节点标题只是提纲，右键「编辑帖子」可写排版、表格、代码、图片与公式。">节点标题只是提纲，右键「编辑帖子」可写排版、表格、代码、图片与公式。</p>
+      </div>
+      <div class="lp-card">
+        <div class="lp-icon">🕘</div>
+        <h3 data-i18n="历史随时回看">历史随时回看</h3>
+        <p data-i18n="给图留快照，翻看任意版本，对比结构增删与帖子行级差异。">给图留快照，翻看任意版本，对比结构增删与帖子行级差异。</p>
+      </div>
+      <div class="lp-card">
+        <div class="lp-icon">✨</div>
+        <h3 data-i18n="AI 帮你整理">AI 帮你整理</h3>
+        <p data-i18n="一键总结、生成报告、把一段文字变成导图，或用一句话让它直接改这张图。">一键总结、生成报告、把一段文字变成导图，或用一句话让它直接改这张图。</p>
+      </div>
+      <div class="lp-card">
+        <div class="lp-icon">🔒</div>
+        <h3 data-i18n="数据放在自己手里">数据放在自己手里</h3>
+        <p data-i18n="可部署在自己的机器或 NAS 上，内容存本地数据目录，不依赖任何第三方服务。">可部署在自己的机器或 NAS 上，内容存本地数据目录，不依赖任何第三方服务。</p>
+      </div>
+    </div>
+  </section>
+  <section class="lp-section" id="pricing">
+    <div class="lp-section-head">
+      <h2 data-i18n="订阅计划">订阅计划</h2>
+      <p data-i18n="现在可以免费试用；付费计划还在准备中，先留个位置，上线后会在这里公布。">现在可以免费试用；付费计划还在准备中，先留个位置，上线后会在这里公布。</p>
+    </div>
+    <div class="lp-price">
+      <div class="lp-plan">
+        <h3 data-i18n="试用">试用</h3>
+        <div class="lp-amount">¥0 <small data-i18n="无需信用卡">无需信用卡</small></div>
+        <ul>
+          <li data-i18n="2 小时完整画布">2 小时完整画布</li>
+          <li data-i18n="可原地升级为正式账号">可原地升级为正式账号</li>
+          <li data-i18n="不支持邀请、附件与 AI">不支持邀请、附件与 AI</li>
+        </ul>
+        <a class="lp-btn" href="/try" data-i18n="立即试用">立即试用</a>
+      </div>
+      <div class="lp-plan featured">
+        <h3 data-i18n="个人">个人</h3>
+        <div class="lp-amount"><span class="lp-soon" data-i18n="即将推出">即将推出</span></div>
+        <ul>
+          <li data-i18n="更多文档与历史版本">更多文档与历史版本</li>
+          <li data-i18n="AI 整理与生成额度">AI 整理与生成额度</li>
+          <li data-i18n="个人云同步">个人云同步</li>
+        </ul>
+        <button class="lp-btn" type="button" disabled data-i18n="敬请期待">敬请期待</button>
+      </div>
+      <div class="lp-plan">
+        <h3 data-i18n="团队">团队</h3>
+        <div class="lp-amount"><span class="lp-soon" data-i18n="即将推出">即将推出</span></div>
+        <ul>
+          <li data-i18n="成员与权限管理">成员与权限管理</li>
+          <li data-i18n="团队共享空间">团队共享空间</li>
+          <li data-i18n="审计与备份策略">审计与备份策略</li>
+        </ul>
+        <button class="lp-btn" type="button" disabled data-i18n="敬请期待">敬请期待</button>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="lp-footer">
+  <span>Nous Canvas</span>
+  <span data-i18n="先试用，再决定。数据可以放在自己的机器上。">先试用，再决定。数据可以放在自己的机器上。</span>
+  <nav class="lp-nav">
+    <a href="#features" data-i18n="功能">功能</a>
+    <a href="#pricing" data-i18n="订阅">订阅</a>
+    <a href="/try" data-i18n="试用">试用</a>
+    <a href="#login" data-i18n="登录">登录</a>
+  </nav>
+</footer>
+<script src="./i18n.js?v=p5v24"></script>
+<script src="./landing.js?v=p5v24"></script>
+</body>
+</html>
+

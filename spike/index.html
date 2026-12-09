@@ -64,6 +64,29 @@
   #guestBadge { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
   #guestBadge #guestBadgeText { white-space: nowrap; }
   #guestUpgradeBtn { padding: 2px 8px; font-size: 12px; background: var(--accent); border-color: var(--accent); color: #fff; }
+  /* Unverified email account: countdown + a menu with resend and matching providers. */
+  #verifyBadge { position: relative; display: flex; align-items: center; gap: 6px; color: #b45309; font-size: 12px; }
+  #verifyBadge[hidden] { display: none; }
+  #verifyBadgeBtn { padding: 2px 8px; font-size: 12px; border-color: #f59e0b; color: #b45309; background: #fffbeb;
+    font-variant-numeric: tabular-nums; }
+  .verify-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 80; width: 260px;
+    background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 30px rgba(15,23,42,.18);
+    padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .verify-menu[hidden] { display: none; }
+  .verify-menu-title { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .verify-menu-label { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .verify-provider-box[hidden] { display: none; }
+  .verify-provider-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+  .verify-provider-list button { width: 100%; text-align: left; }
+  /* Third-party sign-in buttons on the login card. */
+  .auth-providers { margin: 4px 0 12px; }
+  .auth-providers[hidden] { display: none; }
+  .auth-providers-label { color: var(--muted); font-size: 11px; margin-bottom: 6px; }
+  .auth-provider-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .auth-provider-btn { flex: 1 1 46%; min-width: 120px; padding: 7px 10px; font-size: 12px; }
+  .auth-provider-btn.suggested { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .auth-or { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; margin: 6px 0 10px; }
+  .auth-or::before, .auth-or::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--line); }
   .auth-try { width: 100%; margin-top: 10px; padding: 8px 10px; font-size: 13px; }
   .auth-try[hidden] { display: none; }
 
@@ -496,6 +519,19 @@
         <span id="guestBadgeText" data-i18n="试用模式">试用模式</span>
         <button id="guestUpgradeBtn" data-i18n="注册保存" data-i18n-title="注册账号以长期保存，当前试用内容会一并保留" title="注册账号以长期保存，当前试用内容会一并保留">注册保存</button>
       </span>
+      <span id="verifyBadge" hidden>
+        <button id="verifyBadgeBtn" type="button" data-i18n-title="邮箱尚未验证，点击查看验证方式" title="邮箱尚未验证，点击查看验证方式">
+          <span id="verifyBadgeText" data-i18n="未验证">未验证</span>
+        </button>
+        <div id="verifyMenu" class="verify-menu" hidden>
+          <div id="verifyMenuTitle" class="verify-menu-title"></div>
+          <button id="verifyResendBtn" type="button" data-i18n="重新发送验证邮件">重新发送验证邮件</button>
+          <div id="verifyProviderBox" class="verify-provider-box" hidden>
+            <div class="verify-menu-label" data-i18n="或用第三方账号完成验证：">或用第三方账号完成验证：</div>
+            <div id="verifyProviderList" class="verify-provider-list"></div>
+          </div>
+        </div>
+      </span>
       <span id="userName" class="uname"></span>
       <button id="logoutBtn" data-i18n="退出" data-i18n-title="退出登录" title="退出登录">退出</button>
     </div>
@@ -681,6 +717,11 @@
       <div class="auth-card">
         <h2 data-i18n="登录或注册">登录或注册</h2>
         <div class="auth-sub" data-i18n="用邮箱创建账号，一个账号可以拥有多个思维导图。">用邮箱创建账号，一个账号可以拥有多个思维导图。</div>
+        <div id="authProviders" class="auth-providers" hidden>
+          <div class="auth-providers-label" data-i18n="使用第三方账号登录或注册">使用第三方账号登录或注册</div>
+          <div id="authProviderList" class="auth-provider-list"></div>
+          <div class="auth-or" data-i18n="或使用邮箱">或使用邮箱</div>
+        </div>
         <div class="auth-tabs">
           <button data-auth="login" class="active" data-i18n="登录">登录</button>
           <button data-auth="register" data-i18n="注册">注册</button>
@@ -790,9 +831,9 @@
   </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./i18n.js?v=p5v23"></script>
-<script src="./core.js?v=p5v23"></script>
-<script src="./vendor/crdt.js?v=p5v23"></script>
-<script src="./app.js?v=p5v23"></script>
+<script src="./i18n.js?v=p5v24"></script>
+<script src="./core.js?v=p5v24"></script>
+<script src="./vendor/crdt.js?v=p5v24"></script>
+<script src="./app.js?v=p5v24"></script>
 </body>
 </html>

@@ -85,9 +85,11 @@ try {
   const doc2 = created.body.document;
   const inviteB = await req('a', '/api/documents/' + doc2.id + '/invites', { method: 'POST', body: JSON.stringify({ email: B.email }) });
   let unverifiedLogin = null;
+  let unverifiedRole = null;
   const rb = await registerVerify('b', B, async () => {
     const pre = await req('b', '/api/auth/login', { method: 'POST', body: JSON.stringify({ email: B.email, password: B.password }) });
     unverifiedLogin = pre.status;
+    unverifiedRole = pre.body && pre.body.user && pre.body.user.role;
   });
   const bDocs = await req('b', '/api/documents');
   const bContent = await req('b', '/api/documents/' + doc2.id + '/content');
@@ -127,6 +129,7 @@ try {
     registerA: ra.reg.status,
     verificationRequired: !!ra.reg.body.verification_required,
     unverifiedLogin,
+    unverifiedRole,
     created: created.status,
     feedback: feedback.status,
     feedbackUnauth: feedbackUnauth.status,
@@ -158,12 +161,12 @@ try {
     stillListed
   };
   ok = unauth.status === 401 && mismatch.status === 400 && ra.reg.status === 200 && out.verificationRequired &&
-    unverifiedLogin === 403 && created.status === 200 &&
+    unverifiedLogin === 200 && out.unverifiedRole === 'unverified' && created.status === 200 &&
     feedback.status === 200 && feedbackUnauth.status === 401 &&
     aiSummary.status === 200 && out.aiSummaryHasText && aiMindmap.status === 200 && out.aiMindmapNodes >= 3 && aiUnauth.status === 401 &&
     aiReport.status === 200 && out.aiReportHasMarkdown &&
     out.aiReportHasPost && out.aiReportHasTags && out.aiReportHasRefs &&
-    inviteB.body.status === 'invited' && rb.login.status === 200 && bDocs.body.documents.length === 1 && bContent.status === 200 &&
+    inviteB.body.status === 'invited' && rb.login.status === 200 && bDocs.body.documents.length === 2 && bContent.status === 200 &&
     cDenied.status === 403 && cInviteByB.status === 403 && inviteC.body.status === 'added' && cAllowed.status === 200 &&
     up.status === 200 && imgB.status === 200 && imgC.status === 200 && imgNoAuth.status === 401 &&
     ver.status === 200 && verList.status === 200 && out.sharedClaimed &&

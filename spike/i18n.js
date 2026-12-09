@@ -64,6 +64,102 @@
     '试用会话创建失败，请注册或登录后使用。': 'Could not start a trial session. Please sign up or sign in.',
     '该邮箱或用户名已被占用，请换一个再试（试用内容仍在本浏览器里）。':
       'That email or username is taken. Try another one (your trial content stays in this browser).',
+    '试用模式 · 剩余 {t}': 'Trial mode · {t} left',
+    '未验证': 'Unverified',
+    '未验证 · 剩余 {t}': 'Unverified · {t} left',
+    '已到期': 'expired',
+    '{d} 天 {h} 小时': '{d}d {h}h',
+    '{h} 小时 {m} 分': '{h}h {m}m',
+    '{m} 分 {s} 秒': '{m}m {s}s',
+    '邮箱尚未验证，点击查看验证方式': 'Email not verified; click for ways to verify',
+    '或用第三方账号完成验证：': 'Or verify with a third-party account:',
+    '完成邮箱验证后，账号和文档才会长期保存；未验证账号到期后会连同文档一起删除。':
+      'Verify your email to keep this account and its documents. Unverified accounts and their documents are deleted when the countdown ends.',
+    '使用 {provider} 登录': 'Sign in with {provider}',
+    '使用 {provider} 登录验证': 'Sign in with {provider} to verify',
+    '使用第三方账号登录或注册': 'Sign in or sign up with a third-party account',
+    '或使用邮箱': 'or use email',
+    '该邮箱使用第三方账号注册，请使用 {providers} 登录。':
+      'This email was registered with a third-party account. Sign in with {providers}.',
+    '该邮箱使用第三方账号注册，请使用上方按钮登录。':
+      'This email was registered with a third-party account. Use the buttons above to sign in.',
+    '新的确认邮件已发送，请查收。': 'A new confirmation email was sent; please check your inbox.',
+    '正在发送…': 'Sending…',
+    '已取消第三方登录。': 'Third-party sign-in was cancelled.',
+    '第三方登录已过期，请重新点击登录按钮。': 'The third-party sign-in expired; click the button again.',
+    '第三方登录失败，请稍后重试或使用邮箱登录。': 'Third-party sign-in failed. Try again later or use email.',
+    '无法为这个第三方账号创建登录，请换一种方式。': 'Could not create a login for that third-party account. Try another way.',
+    '服务器未正确配置第三方登录。': 'The server is missing its third-party sign-in configuration.',
+    '第三方登录失败，请重试。': 'Third-party sign-in failed; please retry.',
+
+    /* ---------------- landing page ---------------- */
+    '功能': 'Features',
+    '订阅': 'Pricing',
+    '试用': 'Trial',
+    '登录': 'Sign in',
+    '无需安装 · 浏览器打开即用': 'No install · works in the browser',
+    '把脑子里的一团乱麻，写成一张能一起改的图。':
+      'Turn a tangle of thoughts into a map you can edit together.',
+    'Nous Canvas 是围绕思维导图的协作知识工作台：无限画布、实时同步、每个节点都能展开成长篇笔记，历史随时回看，AI 帮你整理成摘要或新图。':
+      'Nous Canvas is a collaborative knowledge workspace built around mind maps: an infinite canvas, real-time sync, long-form notes on every node, version history, and AI that turns it into summaries or a new map.',
+    '先试用 2 小时，无需注册': 'Try it for 2 hours, no sign-up',
+    '登录 / 注册': 'Sign in / Sign up',
+    '实时协作：同一张图多人同时编辑，改动立即合并':
+      'Real-time collaboration: edit the same map together, changes merge instantly',
+    '节点即笔记：每个节点都能写成一整篇可排版的详细内容':
+      'Nodes are notes: every node can hold a full formatted document',
+    '数据是自己的：可部署在自己的机器或 NAS 上':
+      'Your data stays yours: deploy on your own machine or NAS',
+    '一个账号可以拥有多个思维导图，也可以邀请同事一起写。':
+      'One account can hold many maps, and you can invite teammates to write together.',
+    '密码使用 scrypt 加盐保存；第三方登录自动创建或关联同一邮箱的账号。':
+      'Passwords are salted with scrypt; third-party sign-in creates or links the account with the same email.',
+    '为「想清楚」而做的画布': 'A canvas built for thinking things through',
+    '从随手记下第一个想法，到整理成完整方案，都在同一张图里完成。':
+      'From jotting down the first idea to a complete plan, it all happens on one map.',
+    '键盘就能画完一张图': 'Draw a whole map from the keyboard',
+    'Tab 加子节点、Enter 加同级，选中即改名；拖动、框选、复制整棵子树。':
+      'Tab adds a child, Enter adds a sibling, selection renames; drag, box-select and copy whole subtrees.',
+    '实时协作，不互相覆盖': 'Real-time collaboration, no overwriting',
+    '基于 CRDT 的同步：多人同时编辑，断线重连后自动合并，看到谁在看哪个节点。':
+      'CRDT sync: edit together, merge automatically after a reconnect, and see who is looking at which node.',
+    '每个节点都是一篇笔记': 'Every node is a note',
+    '节点标题只是提纲，右键「编辑帖子」可写排版、表格、代码、图片与公式。':
+      'A node title is just the outline; right-click "Edit post" to write formatted text, tables, code, images and maths.',
+    '历史随时回看': 'Look back at any version',
+    '给图留快照，翻看任意版本，对比结构增删与帖子行级差异。':
+      'Snapshot the map, browse any version and compare structural changes and line-level post diffs.',
+    'AI 帮你整理': 'Let AI organise it',
+    '一键总结、生成报告、把一段文字变成导图，或用一句话让它直接改这张图。':
+      'Summarise, generate a report, turn text into a map, or edit the map with one sentence.',
+    '数据放在自己手里': 'Your data stays in your hands',
+    '可部署在自己的机器或 NAS 上，内容存本地数据目录，不依赖任何第三方服务。':
+      'Deploy on your own machine or NAS; content lives in a local data directory without third-party services.',
+    '订阅计划': 'Subscription plans',
+    '现在可以免费试用；付费计划还在准备中，先留个位置，上线后会在这里公布。':
+      'Trial is free today. Paid plans are still being prepared; this section is reserved for them.',
+    '无需信用卡': 'No credit card needed',
+    '2 小时完整画布': 'Full canvas for 2 hours',
+    '可原地升级为正式账号': 'Upgrade in place to a full account',
+    '不支持邀请、附件与 AI': 'No invites, attachments or AI',
+    '立即试用': 'Start the trial',
+    '个人': 'Personal',
+    '即将推出': 'Coming soon',
+    '更多文档与历史版本': 'More documents and version history',
+    'AI 整理与生成额度': 'AI organising and generation quota',
+    '个人云同步': 'Personal cloud sync',
+    '敬请期待': 'Stay tuned',
+    '团队': 'Team',
+    '成员与权限管理': 'Members and permissions',
+    '团队共享空间': 'Shared team space',
+    '审计与备份策略': 'Audit and backup policies',
+    '先试用，再决定。数据可以放在自己的机器上。':
+      'Try first, decide later. Your data can live on your own machine.',
+    '请输入有效的邮箱地址': 'Please enter a valid email address',
+    '正在进入…': 'Entering…',
+    '该邮箱或用户名已被占用，请换一个再试。': 'That email or username is taken. Try another one.',
+
+
 
     /* ---------------- canvas / hud ---------------- */
     '中心主题': 'Central topic',

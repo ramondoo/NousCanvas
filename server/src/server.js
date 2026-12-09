@@ -111,6 +111,25 @@ if (!userCols.some((c) => c.name === 'email_verified')) {
   // Grandfather accounts that existed before email verification was introduced.
   db.exec('UPDATE users SET email_verified = 1, email_verified_at = created_at');
 }
+// Account roles are derived, not stored: a row is a guest (is_guest=1), an
+// admin (is_admin=1), a verified account, or an unverified email registration.
+if (!userCols.some((c) => c.name === 'is_admin')) {
+  db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
+}
+// Unverified email registrations expire (default 2 days): the sweep deletes the
+// account together with every document it owns. Third-party sign-ins and guests
+// never have a value here.
+if (!userCols.some((c) => c.name === 'unverified_expires_at')) {
+  db.exec('ALTER TABLE users ADD COLUMN unverified_expires_at INTEGER');
+  db.exec('UPDATE users SET unverified_expires_at = ? WHERE email_verified = 0',
+    [Date.now() + 48 * 3600 * 1000]);
+}
+// OAuth-created accounts have no usable password; the column also tells
+// /api/auth/login to point the visitor at the third-party button instead of
+// reporting a generic bad-password error.
+if (!userCols.some((c) => c.name === 'password_set')) {
+  db.exec('ALTER TABLE users ADD COLUMN password_set INTEGER NOT NULL DEFAULT 1');
+}
 // Guest sandbox accounts (/try): a real row in `users` so every existing
 // permission check keeps working unchanged, flagged with is_guest and an
 // expiry. `guest_expires_at` drives both the lazy check on each request and the
@@ -132,6 +151,27 @@ db.exec(`CREATE TABLE IF NOT EXISTS guest_upgrades (
   password_hash TEXT NOT NULL,
   password_salt TEXT NOT NULL,
   created_at INTEGER NOT NULL
+);`);
+// Third-party identities. One `users` row can carry several providers: an email
+// registration and a Google sign-in with the same address resolve to a single
+// account (requirement: linking must not create duplicates).
+db.exec(`CREATE TABLE IF NOT EXISTS oauth_accounts (
+  provider TEXT NOT NULL,
+  provider_user_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  email TEXT COLLATE NOCASE,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (provider, provider_user_id)
+);`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_oauth_user ON oauth_accounts(user_id)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_oauth_email ON oauth_accounts(email)');
+// Short-lived CSRF state for the OAuth redirect round-trip. Only the hash is
+// stored; the raw value also lives in an HttpOnly cookie for the callback.
+db.exec(`CREATE TABLE IF NOT EXISTS oauth_states (
+  state_hash TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  redirect_to TEXT,
+  expires_at INTEGER NOT NULL
 );`);
 db.exec(`CREATE TABLE IF NOT EXISTS email_verification_tokens (
   token_hash TEXT PRIMARY KEY,
@@ -233,7 +273,8 @@ function userFromCookie(token) {
   if (!token) return null;
   const tokenHash = hashToken(token);
   const row = db.prepare(
-    `SELECT u.id, u.email, u.username, u.is_guest, u.guest_expires_at, s.expires_at
+    `SELECT u.id, u.email, u.username, u.is_guest, u.guest_expires_at, u.email_verified,
+            u.is_admin, u.unverified_expires_at, u.password_set, s.expires_at
      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`
   ).get(tokenHash);
   if (!row || row.expires_at <= Date.now()) {
@@ -246,20 +287,56 @@ function userFromCookie(token) {
     db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
     return null;
   }
+  // Same for an unverified email registration that ran out its grace period.
+  if (!row.is_guest && !row.email_verified && row.unverified_expires_at && row.unverified_expires_at <= Date.now()) {
+    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+    return null;
+  }
   return {
     id: row.id,
     email: row.email,
     username: row.username,
     isGuest: !!row.is_guest,
-    guestExpiresAt: row.guest_expires_at || null
+    guestExpiresAt: row.guest_expires_at || null,
+    emailVerified: !!row.email_verified,
+    isAdmin: !!row.is_admin,
+    unverifiedExpiresAt: row.unverified_expires_at || null,
+    passwordSet: !!row.password_set
   };
+}
+// The four account roles. Guests are the disposable /try sandbox, unverified is
+// an email registration waiting for its confirmation link, admin is a verified
+// account listed in NOUSCANVAS_ADMIN_EMAILS, and verified is everyone else.
+function accountRole(user) {
+  if (!user) return null;
+  if (user.isGuest) return 'guest';
+  if (user.isAdmin) return 'admin';
+  if (!user.emailVerified) return 'unverified';
+  return 'verified';
 }
 // What the client may see. A guest's placeholder address is never useful to it,
 // so it is withheld instead of being rendered as a "real" email.
 function publicUser(user) {
   if (!user) return null;
-  if (user.isGuest) return { id: user.id, email: '', username: user.username, isGuest: true };
-  return { id: user.id, email: user.email, username: user.username, isGuest: false };
+  const role = accountRole(user);
+  if (user.isGuest) {
+    return {
+      id: user.id, email: '', username: user.username, role,
+      isGuest: true, isAdmin: false, isVerified: false,
+      expiresAt: user.guestExpiresAt || null
+    };
+  }
+  return {
+    id: user.id,
+    email: user.email,
+    username: user.username,
+    role,
+    isGuest: false,
+    isAdmin: !!user.isAdmin,
+    isVerified: role === 'verified' || role === 'admin',
+    // Drives the unverified countdown in the top bar (null once verified).
+    expiresAt: role === 'unverified' ? (user.unverifiedExpiresAt || null) : null
+  };
 }
 function sessionToken(header) {
   return parseCookies(header)[SESSION_COOKIE] || '';
@@ -402,11 +479,31 @@ function createVerificationToken(userId) {
 }
 function activateUser(user) {
   const now = Date.now();
-  db.prepare('UPDATE users SET email_verified = 1, email_verified_at = ? WHERE id = ?').run(now, user.id);
+  db.prepare('UPDATE users SET email_verified = 1, email_verified_at = ?, unverified_expires_at = NULL WHERE id = ?').run(now, user.id);
   db.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').run(user.id);
+  applyAdminFlag(user);
   acceptPendingInvites(user);
   claimLegacyShared(user.id);
   if (!listDocuments(user.id).length) createDocument(user.id, 'My Nous');
+}
+// Admins are configuration, not a self-service role: an address listed in
+// NOUSCANVAS_ADMIN_EMAILS is promoted on the next sign-in/registration.
+const adminEmails = (() => {
+  const set = new Set();
+  for (const item of String(env('ADMIN_EMAILS') || '').split(',')) {
+    const email = normalizeEmail(item);
+    if (email) set.add(email);
+  }
+  return set;
+})();
+function applyAdminFlag(user) {
+  if (!user || !user.email || !adminEmails.size) return false;
+  const wanted = adminEmails.has(normalizeEmail(user.email)) ? 1 : 0;
+  const row = db.prepare('SELECT is_admin FROM users WHERE id = ?').get(user.id);
+  if (!row || row.is_admin === wanted) return false;
+  db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').run(wanted, user.id);
+  user.isAdmin = !!wanted;
+  return true;
 }
 function requireUser(req, reply) {
   const user = currentUser(req);
@@ -627,13 +724,18 @@ function envNumber(name, fallback, min, max) {
 const GUEST_ENABLED = envFlag('GUEST', true);
 // Fractions are allowed (the smoke test uses a few seconds); the floor keeps the
 // sweep meaningful and the ceiling stops an accidental "forever" sandbox.
-const GUEST_TTL_HOURS = envNumber('GUEST_TTL_HOURS', 24, 1 / 3600, 24 * 30);
+const GUEST_TTL_HOURS = envNumber('GUEST_TTL_HOURS', 2, 1 / 3600, 24 * 30);
 const GUEST_MAX_DOCS = Math.floor(envNumber('GUEST_MAX_DOCS', 3, 1, 20));
 const GUEST_AI_ENABLED = envFlag('GUEST_AI', false);
 const GUEST_SESSIONS_PER_IP = Math.floor(envNumber('GUEST_SESSIONS_PER_IP', 20, 1, 1000));
 const GUEST_SESSIONS_PER_DAY = Math.floor(envNumber('GUEST_SESSIONS_PER_DAY', 500, 10, 100000));
 const GUEST_SWEEP_MS = Math.floor(envNumber('GUEST_SWEEP_MS', 30 * 60 * 1000, 200, 24 * 60 * 60 * 1000));
 function guestTtlMs() { return Math.round(GUEST_TTL_HOURS * 3600 * 1000); }
+// Unverified email registrations get a grace period (default 2 days) to click
+// the confirmation link. When it runs out the account and its documents are
+// removed, exactly like an expired sandbox.
+const UNVERIFIED_TTL_HOURS = envNumber('UNVERIFIED_TTL_HOURS', 48, 1 / 3600, 24 * 365);
+function unverifiedTtlMs() { return Math.round(UNVERIFIED_TTL_HOURS * 3600 * 1000); }
 function isGuest(user) { return !!(user && user.isGuest); }
 function guestMeta(user) {
   if (!isGuest(user)) return null;
@@ -726,6 +828,33 @@ function sweepGuests(now) {
     db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(row.id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
     db.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM oauth_accounts WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM users WHERE id = ?').run(row.id);
+    removed++;
+  }
+  return removed;
+}
+// Same cleanup for email registrations that never clicked the confirmation link
+// before their grace period ran out: account, owned documents, tokens, sessions
+// and third-party links all go away.
+function sweepUnverifiedAccounts(now) {
+  const at = Number(now) || Date.now();
+  const rows = db.prepare(
+    `SELECT id FROM users
+     WHERE is_guest = 0 AND email_verified = 0
+       AND unverified_expires_at IS NOT NULL AND unverified_expires_at <= ?`
+  ).all(at);
+  let removed = 0;
+  for (const row of rows) {
+    const owned = db.prepare('SELECT id FROM documents WHERE owner_id = ?').all(row.id);
+    for (const doc of owned) {
+      try { deleteDocumentData(doc.id); } catch {}
+    }
+    db.prepare('DELETE FROM document_members WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').run(row.id);
+    db.prepare('DELETE FROM oauth_accounts WHERE user_id = ?').run(row.id);
     db.prepare('DELETE FROM users WHERE id = ?').run(row.id);
     removed++;
   }
@@ -738,12 +867,18 @@ function applyGuestUpgrade(userId, email, username, password, verified) {
   const now = Date.now();
   db.prepare(
     `UPDATE users SET email = ?, username = ?, password_hash = ?, password_salt = ?,
-                      is_guest = 0, guest_expires_at = NULL,
-                      email_verified = ?, email_verified_at = ?
+                      password_set = 1, is_guest = 0, guest_expires_at = NULL,
+                      email_verified = ?, email_verified_at = ?, unverified_expires_at = ?
      WHERE id = ?`
-  ).run(email, username, pw.hash, pw.salt, verified ? 1 : 0, verified ? now : null, userId);
+  ).run(email, username, pw.hash, pw.salt, verified ? 1 : 0, verified ? now : null,
+    verified ? null : now + unverifiedTtlMs(), userId);
   db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(userId);
-  return { id: userId, email, username, isGuest: false };
+  return {
+    id: userId, email, username, isGuest: false,
+    emailVerified: !!verified,
+    isAdmin: adminEmails.has(email),
+    unverifiedExpiresAt: verified ? null : now + unverifiedTtlMs()
+  };
 }
 function guestDocCount(userId) {
   const row = db.prepare(
@@ -751,6 +886,319 @@ function guestDocCount(userId) {
   ).get(userId);
   return row ? row.c : 0;
 }
+
+// ---- third-party sign-in (OAuth 2.0) ----
+// One generic authorization-code flow, one provider table. A provider is enabled
+// only when its client id/secret are configured, so a deployment that only wants
+// Google leaves the other buttons hidden. Endpoints are overridable so a
+// self-hosted gateway or a mock can be used without code changes.
+//   NOUSCANVAS_OAUTH_<PROVIDER>_CLIENT_ID / _CLIENT_SECRET
+const OAUTH_MOCK = envFlag('OAUTH_MOCK', false);
+function oauthProviderEnv(name, key) {
+  return String(env('OAUTH_' + name.toUpperCase() + '_' + key) || '').trim();
+}
+function oauthEndpoint(name, key, fallback) {
+  const raw = oauthProviderEnv(name, key);
+  return raw ? raw : fallback;
+}
+const oauthProviders = {
+  google: {
+    label: 'Google',
+    scope: 'openid email profile',
+    authorizeUrl: oauthEndpoint('GOOGLE', 'AUTHORIZE_URL', 'https://accounts.google.com/o/oauth2/v2/auth'),
+    tokenUrl: oauthEndpoint('GOOGLE', 'TOKEN_URL', 'https://oauth2.googleapis.com/token'),
+    userInfoUrl: oauthEndpoint('GOOGLE', 'USERINFO_URL', 'https://openidconnect.googleapis.com/v1/userinfo'),
+    async fetchIdentity(tokenJson) {
+      const info = await oauthGetJson(this.userInfoUrl, tokenJson.access_token);
+      return { id: info.sub, email: info.email, name: info.name || info.given_name };
+    }
+  },
+  apple: {
+    label: 'Apple',
+    scope: 'name email',
+    authorizeUrl: oauthEndpoint('APPLE', 'AUTHORIZE_URL', 'https://appleid.apple.com/auth/authorize'),
+    tokenUrl: oauthEndpoint('APPLE', 'TOKEN_URL', 'https://appleid.apple.com/auth/token'),
+    authorizeExtra: { response_mode: 'form_post' },
+    // Apple returns no profile endpoint: identity is in the id_token.
+    async fetchIdentity(tokenJson) {
+      const payload = decodeJwtPayload(tokenJson.id_token);
+      if (!payload) throw new Error('apple id_token missing');
+      return { id: payload.sub, email: payload.email, name: '' };
+    }
+  },
+  wechat: {
+    label: 'WeChat',
+    scope: 'snsapi_login',
+    authorizeUrl: oauthEndpoint('WECHAT', 'AUTHORIZE_URL', 'https://open.weixin.qq.com/connect/qrconnect'),
+    tokenUrl: oauthEndpoint('WECHAT', 'TOKEN_URL', 'https://api.weixin.qq.com/sns/oauth2/access_token'),
+    userInfoUrl: oauthEndpoint('WECHAT', 'USERINFO_URL', 'https://api.weixin.qq.com/sns/userinfo'),
+    async fetchIdentity(tokenJson) {
+      const url = this.userInfoUrl + '?access_token=' + encodeURIComponent(tokenJson.access_token || '')
+        + '&openid=' + encodeURIComponent(tokenJson.openid || '') + '&lang=zh_CN';
+      const info = await oauthGetJson(url);
+      return { id: info.openid || tokenJson.openid, email: '', name: info.nickname };
+    }
+  },
+  qq: {
+    label: 'QQ',
+    scope: 'get_user_info',
+    authorizeUrl: oauthEndpoint('QQ', 'AUTHORIZE_URL', 'https://graph.qq.com/oauth2.0/authorize'),
+    tokenUrl: oauthEndpoint('QQ', 'TOKEN_URL', 'https://graph.qq.com/oauth2.0/token'),
+    async fetchIdentity(tokenJson) {
+      const at = tokenJson.access_token || '';
+      const me = await oauthGetJson('https://graph.qq.com/oauth2.0/me?access_token=' + encodeURIComponent(at) + '&fmt=json');
+      const openid = me.openid || me.open_id || '';
+      let info = {};
+      if (openid) {
+        info = await oauthGetJson('https://graph.qq.com/user/get_user_info?access_token=' + encodeURIComponent(at)
+          + '&oauth_consumer_key=' + encodeURIComponent(this.clientId || '')
+          + '&openid=' + encodeURIComponent(openid));
+      }
+      return { id: openid, email: '', name: info.nickname };
+    }
+  },
+  feishu: {
+    label: 'Feishu',
+    scope: '',
+    authorizeUrl: oauthEndpoint('FEISHU', 'AUTHORIZE_URL', 'https://open.feishu.cn/open-apis/authen/v1/authorize'),
+    tokenUrl: oauthEndpoint('FEISHU', 'TOKEN_URL', 'https://open.feishu.cn/open-apis/authen/v2/oauth/token'),
+    userInfoUrl: oauthEndpoint('FEISHU', 'USERINFO_URL', 'https://open.feishu.cn/open-apis/authen/v1/user_info'),
+    tokenStyle: 'json',
+    async fetchIdentity(tokenJson) {
+      const accessToken = tokenJson.access_token || (tokenJson.data && tokenJson.data.access_token) || '';
+      const res = await oauthGetJson(this.userInfoUrl, accessToken);
+      const info = (res && res.data) || res || {};
+      return { id: info.open_id || info.user_id || info.union_id, email: info.email || info.enterprise_email || '', name: info.name };
+    }
+  },
+  dingtalk: {
+    label: 'DingTalk',
+    scope: 'openid',
+    authorizeUrl: oauthEndpoint('DINGTALK', 'AUTHORIZE_URL', 'https://login.dingtalk.com/oauth2/auth'),
+    tokenUrl: oauthEndpoint('DINGTALK', 'TOKEN_URL', 'https://api.dingtalk.com/v1.0/oauth2/userAccessToken'),
+    userInfoUrl: oauthEndpoint('DINGTALK', 'USERINFO_URL', 'https://api.dingtalk.com/v1.0/contact/users/me'),
+    tokenStyle: 'json',
+    tokenBody({ code, redirectUri, clientId, clientSecret }) {
+      return { clientId, clientSecret, code, grantType: 'authorization_code' };
+    },
+    async fetchIdentity(tokenJson) {
+      const accessToken = tokenJson.accessToken || tokenJson.access_token || '';
+      const res = await oauthFetch(this.userInfoUrl, { headers: { 'x-acs-dingtalk-access-token': accessToken } });
+      const info = parseMaybeJson(res.text) || {};
+      return { id: info.unionId || info.openId, email: info.email || '', name: info.nick || info.nickname };
+    }
+  }
+};
+// A dev/test provider that never touches the network: the authorize step
+// redirects straight back with `code=mock:<email>:<subject>`. Enabled only with
+// NOUSCANVAS_OAUTH_MOCK=1 and never listed in production by default.
+if (OAUTH_MOCK) {
+  oauthProviders.mock = {
+    label: 'Mock',
+    scope: '',
+    async fetchIdentity(tokenJson) {
+      const parts = String(tokenJson.mock_code || '').split(':');
+      return { id: parts[2] || '0', email: parts[1] || '', name: 'Mock User' };
+    }
+  };
+}
+for (const [id, def] of Object.entries(oauthProviders)) {
+  def.id = id;
+  def.clientId = oauthProviderEnv(id, 'CLIENT_ID');
+  def.clientSecret = oauthProviderEnv(id, 'CLIENT_SECRET');
+  def.redirectPath = '/api/auth/oauth/' + id + '/callback';
+  // The mock provider is controlled solely by its flag.
+  def.enabled = id === 'mock'
+    ? OAUTH_MOCK
+    : !!(def.clientId && def.clientSecret);
+}
+function enabledOAuthProviders() {
+  return Object.values(oauthProviders).filter((def) => def.enabled);
+}
+function oauthProviderList() {
+  return enabledOAuthProviders().map((def) => ({ id: def.id, label: def.label }));
+}
+function oauthProvidersForUser(userId) {
+  const rows = db.prepare('SELECT DISTINCT provider FROM oauth_accounts WHERE user_id = ?').all(userId);
+  const enabled = new Set(enabledOAuthProviders().map((def) => def.id));
+  const out = [];
+  for (const row of rows) {
+    if (!enabled.has(row.provider)) continue;
+    const def = oauthProviders[row.provider];
+    if (def) out.push({ id: def.id, label: def.label });
+  }
+  return out;
+}
+
+
+
+function parseMaybeJson(text) {
+  if (!text) return null;
+  try { return JSON.parse(text); } catch {}
+  try {
+    const params = new URLSearchParams(String(text));
+    if ([...params.keys()].length) return Object.fromEntries(params);
+  } catch {}
+  return null;
+}
+function decodeJwtPayload(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length < 2) return null;
+  try { return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')); } catch { return null; }
+}
+async function oauthFetch(url, options) {
+  const init = Object.assign({}, options || {});
+  init.signal = AbortSignal.timeout(15000);
+  const res = await fetch(url, init);
+  const text = await res.text();
+  return { status: res.status, text };
+}
+async function oauthGetJson(url, accessToken) {
+  const headers = {};
+  if (accessToken) headers.Authorization = 'Bearer ' + accessToken;
+  const res = await oauthFetch(url, { headers });
+  const json = parseMaybeJson(res.text) || {};
+  if (res.status >= 400) throw new Error('oauth userinfo http ' + res.status);
+  return json;
+}
+async function oauthExchangeCode(def, code, redirectUri) {
+  if (def.id === 'mock') return { mock_code: code };
+  const params = def.tokenBody
+    ? def.tokenBody({ code, redirectUri, clientId: def.clientId, clientSecret: def.clientSecret })
+    : {
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: redirectUri,
+      client_id: def.clientId,
+      client_secret: def.clientSecret
+    };
+  const headers = {};
+  let body;
+  if (def.tokenStyle === 'json') {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(params);
+  } else {
+    headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    body = new URLSearchParams(params).toString();
+  }
+  const res = await oauthFetch(def.tokenUrl, { method: 'POST', headers, body });
+  const json = parseMaybeJson(res.text) || {};
+  if (res.status >= 400 || json.error || json.errcode) {
+    throw new Error('oauth token error: ' + String(json.error || json.errmsg || res.status).slice(0, 120));
+  }
+  return json;
+}
+function oauthAuthorizeUrl(def, redirectUri, state) {
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: def.clientId || '',
+    redirect_uri: redirectUri,
+    state
+  });
+  if (def.scope) params.set('scope', def.scope);
+  if (def.authorizeExtra) {
+    for (const [key, value] of Object.entries(def.authorizeExtra)) {
+      if (value === '' && key.startsWith('#')) continue;
+      params.set(key, value);
+    }
+  }
+  const join = def.authorizeUrl.includes('?') ? '&' : '?';
+  return def.authorizeUrl + join + params.toString();
+}
+function safeRedirectPath(value) {
+  const path = String(value || '');
+  // Only same-origin absolute paths: "//evil.example" would be a protocol-relative URL.
+  if (!path.startsWith('/') || path.startsWith('//') || path.startsWith('/\\')) return '/';
+  return path.slice(0, 300);
+}
+function uniqueUsername(base) {
+  const cleaned = String(base || '').replace(/[^\w\u4e00-\u9fa5.-]/g, '').slice(0, 24) || 'user';
+  let candidate = cleaned;
+  let n = 1;
+  while (db.prepare('SELECT id FROM users WHERE username = ?').get(candidate)) {
+    candidate = (cleaned.slice(0, 20) + '_' + (++n)).slice(0, 32);
+  }
+  return candidate;
+}
+function uniqueOAuthEmail(provider, providerUserId) {
+  const safeId = String(providerUserId || crypto.randomBytes(6).toString('hex')).replace(/[^\w.-]/g, '').slice(0, 40)
+    || crypto.randomBytes(6).toString('hex');
+  let candidate = provider + '-' + safeId + '@oauth.invalid';
+  let n = 1;
+  while (db.prepare('SELECT id FROM users WHERE email = ?').get(candidate)) {
+    candidate = provider + '-' + safeId + '.' + (++n) + '@oauth.invalid';
+  }
+  return candidate;
+}
+
+// Resolves a provider identity to one users row, creating or linking as needed:
+//   1. that provider+subject is already linked -> sign in to that account;
+//   2. the provider's address already belongs to a user -> link it, mark the
+//      address verified and keep a single account (email + third-party both work);
+//   3. otherwise create a new, already-verified account.
+function resolveOAuthUser(def, identity) {
+  const providerUserId = String(identity.id || '').trim();
+  if (!providerUserId) throw new Error('oauth identity has no subject');
+  const providerEmail = normalizeEmail(identity.email || '');
+  const now = Date.now();
+  const link = db.prepare('SELECT user_id FROM oauth_accounts WHERE provider = ? AND provider_user_id = ?')
+    .get(def.id, providerUserId);
+  if (link) {
+    const row = db.prepare(
+      `SELECT id, email, username, email_verified, is_admin, unverified_expires_at, is_guest, password_set
+       FROM users WHERE id = ?`
+    ).get(link.user_id);
+    if (row) {
+      applyAdminFlag(row);
+      return { user: row, created: false, linked: false };
+    }
+    db.prepare('DELETE FROM oauth_accounts WHERE provider = ? AND provider_user_id = ?').run(def.id, providerUserId);
+  }
+  let existing = providerEmail
+    ? db.prepare(
+      `SELECT id, email, username, email_verified, is_admin, unverified_expires_at, is_guest, password_set
+       FROM users WHERE email = ?`
+    ).get(providerEmail)
+    : null;
+  if (existing && existing.is_guest) existing = null; // .invalid guest addresses never match a real one
+  if (existing) {
+    db.prepare('INSERT OR IGNORE INTO oauth_accounts (provider, provider_user_id, user_id, email, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(def.id, providerUserId, existing.id, providerEmail || existing.email, now);
+    // Third-party proof of the address satisfies email verification, so this
+    // becomes a single verified account reachable both ways.
+    db.prepare(
+      `UPDATE users SET email_verified = 1, email_verified_at = COALESCE(email_verified_at, ?),
+                        unverified_expires_at = NULL WHERE id = ?`
+    ).run(now, existing.id);
+    db.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').run(existing.id);
+    existing.emailVerified = true;
+    existing.unverifiedExpiresAt = null;
+    applyAdminFlag(existing);
+    acceptPendingInvites({ id: existing.id, email: existing.email, username: existing.username });
+    claimLegacyShared(existing.id);
+    if (!listDocuments(existing.id).length) createDocument(existing.id, 'My Nous');
+    return { user: existing, created: false, linked: true };
+  }
+  const email = providerEmail && !providerEmail.endsWith('@oauth.invalid')
+    ? providerEmail
+    : uniqueOAuthEmail(def.id, providerUserId);
+  const username = uniqueUsername(
+    (identity.name || (email.includes('@') ? email.split('@')[0] : def.label)) + ' (' + def.label + ')'
+  );
+  const id = newId('u_');
+  const pw = makePassword(crypto.randomBytes(24).toString('hex'));
+  db.prepare(
+    `INSERT INTO users (id, email, username, password_hash, password_salt, created_at,
+                        email_verified, email_verified_at, is_guest, is_admin, unverified_expires_at, password_set)
+     VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?, NULL, 0)`
+  ).run(id, email, username, pw.hash, pw.salt, now, now, adminEmails.has(email) ? 1 : 0);
+  db.prepare('INSERT OR IGNORE INTO oauth_accounts (provider, provider_user_id, user_id, email, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(def.id, providerUserId, id, providerEmail || '', now);
+  const user = { id, email, username, emailVerified: true, isAdmin: adminEmails.has(email), isGuest: false };
+  activateUser(user);
+  return { user, created: true, linked: false };
+}
+
 
 // ---- configuration validation ----
 // Optional values all have defaults, so leaving them unset never blocks startup.
@@ -818,7 +1266,8 @@ function validateConfig() {
     ['NOUSCANVAS_GUEST_MAX_DOCS', 1, 20],
     ['NOUSCANVAS_GUEST_SESSIONS_PER_IP', 1, 1000],
     ['NOUSCANVAS_GUEST_SESSIONS_PER_DAY', 10, 100000],
-    ['NOUSCANVAS_GUEST_SWEEP_MS', 200, 24 * 60 * 60 * 1000]
+    ['NOUSCANVAS_GUEST_SWEEP_MS', 200, 24 * 60 * 60 * 1000],
+    ['NOUSCANVAS_UNVERIFIED_TTL_HOURS', 1 / 3600, 24 * 365]
   ];
   for (const [name, min, max] of guestNumbers) {
     const raw = String(process.env[name] || '').trim();
@@ -1682,7 +2131,17 @@ function uploadResponse(reply, docId, user, body) {
   if (r.error) return reply.code(r.status).send({ error: r.error });
   return { url: r.url, id: r.id };
 }
-app.get('/api/health', async () => ({ ok: true, emailVerification: emailVerificationEnabled(), guest: GUEST_ENABLED }));
+app.get('/api/health', async () => ({
+  ok: true,
+  emailVerification: emailVerificationEnabled(),
+  guest: GUEST_ENABLED,
+  guestTtlHours: GUEST_TTL_HOURS,
+  unverifiedTtlHours: UNVERIFIED_TTL_HOURS,
+  oauthProviders: oauthProviderList().map((p) => p.id)
+}));
+// Providers the login card may render as buttons. Never includes client secrets.
+app.get('/api/auth/providers', async () => ({ providers: oauthProviderList() }));
+
 
 // ---- auth ----
 app.post('/api/auth/register', async (req, reply) => {
@@ -1712,8 +2171,11 @@ app.post('/api/auth/register', async (req, reply) => {
   const pw = makePassword(password);
   const now = Date.now();
   try {
-    db.prepare('INSERT INTO users (id, email, username, password_hash, password_salt, created_at, email_verified, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, email, username, pw.hash, pw.salt, now, verify ? 0 : 1, verify ? null : now);
+    db.prepare(`INSERT INTO users (id, email, username, password_hash, password_salt, created_at,
+                                   email_verified, email_verified_at, unverified_expires_at, password_set)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`)
+      .run(id, email, username, pw.hash, pw.salt, now, verify ? 0 : 1, verify ? null : now,
+        verify ? now + unverifiedTtlMs() : null);
   } catch (e) {
     if (verify) return { ok: true, verification_required: true, email, message: 'verification email sent' };
     return reply.code(409).send({ error: 'email or username already registered' });
@@ -1722,7 +2184,7 @@ app.post('/api/auth/register', async (req, reply) => {
     // Verification is disabled: activate immediately (pending invites, legacy
     // shared claim, starter document) and start the session right away.
     activateUser({ id, email, username });
-    const user = { id, email, username };
+    const user = { id, email, username, emailVerified: true, isAdmin: adminEmails.has(email) };
     setSessionCookie(reply, createSession(id));
     return { ok: true, verification_required: false, email, user: publicUser(user), documents: listDocuments(id), guest: null };
   }
@@ -1744,7 +2206,19 @@ app.post('/api/auth/register', async (req, reply) => {
     req.log.error(e);
     return reply.code(500).send({ error: 'failed to send verification email' });
   }
-  const out = { ok: true, verification_required: true, email, message: 'verification email sent' };
+  // The account is usable right away in "unverified" mode: the top-right
+  // countdown reminds the visitor to click the link, and the sweep deletes the
+  // account with its documents when the grace period runs out (requirement 8).
+  const unverifiedUser = {
+    id, email, username, emailVerified: false,
+    unverifiedExpiresAt: now + unverifiedTtlMs()
+  };
+  if (!listDocuments(id).length) createDocument(id, 'My Nous');
+  setSessionCookie(reply, createSession(id));
+  const out = {
+    ok: true, verification_required: true, email, message: 'verification email sent',
+    user: publicUser(unverifiedUser), documents: listDocuments(id), guest: null
+  };
   if (delivery.devUrl) out.devVerificationUrl = delivery.devUrl;
   return out;
 });
@@ -1754,18 +2228,44 @@ app.post('/api/auth/login', async (req, reply) => {
   const email = normalizeEmail(body.email);
   const password = String(body.password || '');
   if (loginRateLimited(req, reply, email)) return;
-  const row = db.prepare('SELECT id, email, username, password_hash, password_salt, email_verified FROM users WHERE email = ?').get(email);
-  if (!row || !checkPassword(password, row.password_salt, row.password_hash)) {
+  const row = db.prepare(
+    `SELECT id, email, username, password_hash, password_salt, email_verified, is_admin,
+            unverified_expires_at, password_set, is_guest
+     FROM users WHERE email = ?`
+  ).get(email);
+  if (!row) return reply.code(401).send({ error: 'invalid email or password' });
+  // A third-party-only account has no password. Sending the visitor to the
+  // provider instead of a generic "wrong password" is requirement 4.
+  if (!row.password_set) {
+    return reply.code(409).send({
+      error: 'this account signs in with a third-party provider',
+      code: 'use_third_party',
+      email: row.email,
+      providers: oauthProvidersForUser(row.id)
+    });
+  }
+  if (!checkPassword(password, row.password_salt, row.password_hash)) {
     return reply.code(401).send({ error: 'invalid email or password' });
   }
   if (!row.email_verified) {
-    if (emailVerificationEnabled()) {
-      return reply.code(403).send({ error: 'email is not verified', code: 'email_not_verified' });
+    if (row.unverified_expires_at && row.unverified_expires_at <= Date.now()) {
+      sweepUnverifiedAccounts(Date.now());
+      return reply.code(401).send({ error: 'invalid email or password' });
     }
-    // Verification is off: activate legacy unverified accounts on first login.
-    activateUser({ id: row.id, email: row.email, username: row.username });
+    if (!emailVerificationEnabled()) {
+      // Verification is off: activate legacy unverified accounts on first login.
+      activateUser({ id: row.id, email: row.email, username: row.username });
+      row.email_verified = 1;
+    }
+    // With verification on the account signs in as "unverified": the app shows a
+    // countdown and the account is deleted if the link is never clicked.
   }
-  const user = { id: row.id, email: row.email, username: row.username };
+  const user = {
+    id: row.id, email: row.email, username: row.username,
+    emailVerified: !!row.email_verified, isAdmin: !!row.is_admin,
+    unverifiedExpiresAt: row.unverified_expires_at || null
+  };
+  applyAdminFlag(user);
   acceptPendingInvites(user);
   const token = createSession(user.id);
   setSessionCookie(reply, token);
@@ -1784,6 +2284,114 @@ app.post('/api/auth/logout', async (req, reply) => {
   clearSessionCookie(reply);
   return { ok: true };
 });
+
+// ---- third-party sign-in routes ----
+// Apple posts its callback as form data; parse it without another dependency.
+app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (req, body, done) => {
+  try { done(null, Object.fromEntries(new URLSearchParams(String(body || '')))); }
+  catch (e) { done(e); }
+});
+const OAUTH_STATE_COOKIE = 'nouscanvas_oauth_state';
+function setOAuthStateCookie(reply, state) {
+  reply.header('Set-Cookie', OAUTH_STATE_COOKIE + '=' + encodeURIComponent(state) +
+    '; Path=/api/auth/oauth; HttpOnly; SameSite=Lax; Max-Age=600' + cookieSecureSuffix());
+}
+function clearOAuthStateCookie(reply) {
+  reply.header('Set-Cookie', OAUTH_STATE_COOKIE + '=; Path=/api/auth/oauth; HttpOnly; SameSite=Lax; Max-Age=0' + cookieSecureSuffix());
+}
+// The state cookie binds the callback to the browser that started the flow;
+// the database row makes it one-shot and adds the expiry that a cookie alone
+// cannot guarantee.
+function consumeOAuthState(provider, state, cookieState) {
+  if (!state || !cookieState || state !== cookieState) return null;
+  const stateHash = hashToken(state);
+  const row = db.prepare('SELECT provider, redirect_to, expires_at FROM oauth_states WHERE state_hash = ?').get(stateHash);
+  db.prepare('DELETE FROM oauth_states WHERE state_hash = ?').run(stateHash);
+  if (!row || row.provider !== provider || row.expires_at <= Date.now()) return null;
+  return { next: safeRedirectPath(row.redirect_to) };
+}
+app.get('/api/auth/oauth/:provider/start', async (req, reply) => {
+  const id = String(req.params.provider || '');
+  const def = oauthProviders[id];
+  if (!def || !def.enabled) return reply.code(404).send({ error: 'provider not available' });
+  const limit = rateLimited('oauth:start:' + clientIp(req), 30, 5 * 60 * 1000);
+  if (limit.limited) return tooMany(reply, limit.retryAfter);
+  const query = req.query || {};
+  const state = crypto.randomBytes(24).toString('hex');
+  const next = safeRedirectPath(query.next);
+  const now = Date.now();
+  db.prepare('DELETE FROM oauth_states WHERE expires_at <= ?').run(now);
+  db.prepare('INSERT INTO oauth_states (state_hash, provider, redirect_to, expires_at) VALUES (?, ?, ?, ?)')
+    .run(hashToken(state), id, next, now + 10 * 60 * 1000);
+  setOAuthStateCookie(reply, state);
+  // The mock provider short-circuits to its own callback (dev / smoke tests).
+  if (def.id === 'mock') {
+    const email = normalizeEmail(query.email || 'mock@example.com');
+    const subject = String(query.sub || 'mock-1');
+    const code = 'mock:' + email + ':' + subject;
+    return reply.redirect(def.redirectPath + '?code=' + encodeURIComponent(code)
+      + '&state=' + encodeURIComponent(state), 302);
+  }
+  let redirectUri;
+  try { redirectUri = publicBase(req) + def.redirectPath; }
+  catch (e) {
+    if (e && e.code === 'UNTRUSTED_HOST') return reply.code(500).send({ error: 'server public URL is not configured' });
+    throw e;
+  }
+  return reply.redirect(oauthAuthorizeUrl(def, redirectUri, state), 302);
+});
+app.all('/api/auth/oauth/:provider/callback', async (req, reply) => {
+  const id = String(req.params.provider || '');
+  const def = oauthProviders[id];
+  if (!def || !def.enabled) return reply.code(404).send({ error: 'provider not available' });
+  const query = Object.assign({}, req.query || {}, req.body || {});
+  const cookieState = parseCookies(req.headers && req.headers.cookie)[OAUTH_STATE_COOKIE] || '';
+  const consumed = consumeOAuthState(id, String(query.state || ''), cookieState);
+  const failed = (code) => {
+    clearOAuthStateCookie(reply);
+    return reply.redirect('/?oauth=' + encodeURIComponent(code) + '&provider=' + encodeURIComponent(id), 302);
+  };
+  if (!consumed) return failed('invalid_state');
+  if (query.error) return failed('denied');
+  const code = String(query.code || '');
+  if (!code) return failed('missing_code');
+  let redirectUri;
+  try { redirectUri = publicBase(req) + def.redirectPath; }
+  catch (e) { return failed('config'); }
+  let identity;
+  try {
+    const tokenJson = await oauthExchangeCode(def, code, redirectUri);
+    identity = await def.fetchIdentity(tokenJson);
+  } catch (e) {
+    req.log.warn('[oauth] ' + id + ' failed: ' + (e && e.message ? e.message : e));
+    return failed('error');
+  }
+  let resolved;
+  try {
+    resolved = resolveOAuthUser(def, identity || {});
+  } catch (e) {
+    req.log.warn('[oauth] ' + id + ' account resolution failed: ' + (e && e.message ? e.message : e));
+    return failed('account');
+  }
+  const user = resolved.user;
+  // If the browser was a guest sandbox, move its documents onto the new account
+  // instead of orphaning them when the sandbox is cleaned up.
+  const prior = currentUser(req);
+  if (prior && prior.isGuest && prior.id !== user.id) {
+    const owned = db.prepare('SELECT id FROM documents WHERE owner_id = ?').all(prior.id);
+    for (const doc of owned) {
+      db.prepare('UPDATE documents SET owner_id = ? WHERE id = ?').run(user.id, doc.id);
+      db.prepare('INSERT OR IGNORE INTO document_members (document_id, user_id, role, created_at) VALUES (?, ?, ?, ?)')
+        .run(doc.id, user.id, 'owner', Date.now());
+      db.prepare('DELETE FROM document_members WHERE document_id = ? AND user_id = ?').run(doc.id, prior.id);
+    }
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(prior.id);
+    db.prepare('DELETE FROM users WHERE id = ?').run(prior.id);
+  }
+  setSessionCookie(reply, createSession(user.id));
+  return reply.redirect(consumed.next || '/', 302);
+});
+
 
 // ---- guest sandbox (Try page): start a session / upgrade it to an account ----
 app.post('/api/guest/session', async (req, reply) => {
@@ -1875,6 +2483,7 @@ app.post('/api/guest/upgrade', async (req, reply) => {
     return out;
   }
   const upgraded = applyGuestUpgrade(user.id, email, username, password, true);
+  applyAdminFlag(upgraded);
   acceptPendingInvites(upgraded);
   claimLegacyShared(upgraded.id);
   return {
@@ -1918,11 +2527,13 @@ app.get('/api/auth/verify-email', async (req, reply) => {
     }
     db.prepare(
       `UPDATE users SET email = ?, username = ?, password_hash = ?, password_salt = ?,
-                        is_guest = 0, guest_expires_at = NULL, email_verified = 1, email_verified_at = ?
+                        password_set = 1, is_guest = 0, guest_expires_at = NULL,
+                        email_verified = 1, email_verified_at = ?, unverified_expires_at = NULL
        WHERE id = ?`
     ).run(pending.email, pending.username, pending.password_hash, pending.password_salt, Date.now(), row.id);
     db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(row.id);
     const upgraded = { id: row.id, email: pending.email, username: pending.username };
+    applyAdminFlag(upgraded);
     acceptPendingInvites(upgraded);
     claimLegacyShared(upgraded.id);
     if (!listDocuments(upgraded.id).length) createDocument(upgraded.id, 'My Nous');
@@ -2327,11 +2938,31 @@ app.get('/api/documents/:docId/versions/:id', async (req, reply) => {
   return { ...rowMeta(row), doc };
 });
 
+// `/` is the public landing page: introduction, trial link, login/register card
+// and subscription placeholders. Only a real (non-guest) account goes straight to
+// the editor: a guest sandbox is a visitor, so it still sees the landing page and
+// reaches its workspace through /try.
+// Serve an HTML page without letting the browser cache the session-dependent
+// decision (or stale markup). These pages are small; reading them per request is
+// cheap and keeps development edits visible on reload.
+function sendHtmlPage(reply, filename) {
+  reply.header('Cache-Control', 'no-cache, no-store, must-revalidate');
+  reply.type('text/html; charset=utf-8');
+  return reply.send(fs.readFileSync(path.join(webDir, filename)));
+}
+app.get('/', async (req, reply) => {
+  const user = currentUser(req);
+  if (user && !user.isGuest) return sendHtmlPage(reply, 'index.html');
+  return sendHtmlPage(reply, 'landing.html');
+});
+app.get('/app', async (req, reply) => sendHtmlPage(reply, 'index.html'));
+app.get('/app/', async (req, reply) => reply.redirect('/app', 302));
+
 // /try — the same application, but a visitor without an account gets a sandbox
 // session instead of the login page (the client detects this path and calls
 // POST /api/guest/session). When the sandbox is disabled the path just redirects.
 if (GUEST_ENABLED) {
-  app.get('/try', async (req, reply) => reply.sendFile('index.html'));
+  app.get('/try', async (req, reply) => sendHtmlPage(reply, 'index.html'));
   app.get('/try/', async (req, reply) => reply.redirect('/try', 302));
 } else {
   app.get('/try', async (req, reply) => reply.redirect('/', 302));
@@ -2346,7 +2977,7 @@ for (const blocked of ['/tests', '/tests/*', '/run-tests.sh', '/README.md']) {
 await app.register(fastifyStatic, { root: webDir, prefix: '/' });
 app.setNotFoundHandler((req, reply) => {
   if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
-  return reply.sendFile('index.html');
+  return reply.sendFile('landing.html');
 });
 
 const port = Number(process.env.PORT || 8787);
@@ -2375,3 +3006,22 @@ if (GUEST_ENABLED) {
 } else {
   console.log('[guest] sandbox disabled (NOUSCANVAS_GUEST=0): /try redirects to /');
 }
+// Unverified email registrations are swept on the same cadence: the boot-time
+// pass covers accounts that expired while the server was down.
+try {
+  const removed = sweepUnverifiedAccounts();
+  if (removed) console.log('[auth] removed ' + removed + ' expired unverified account(s) at startup');
+} catch (e) {
+  console.error('[auth] startup unverified sweep failed: ' + (e && e.message ? e.message : e));
+}
+const unverifiedSweepTimer = setInterval(() => {
+  try {
+    const removed = sweepUnverifiedAccounts();
+    if (removed) console.log('[auth] removed ' + removed + ' expired unverified account(s)');
+  } catch (e) {
+    console.error('[auth] unverified sweep failed: ' + (e && e.message ? e.message : e));
+  }
+}, GUEST_SWEEP_MS);
+unverifiedSweepTimer.unref();
+console.log('[auth] unverified accounts expire after ' + UNVERIFIED_TTL_HOURS + 'h'
+  + '; third-party providers: ' + (oauthProviderList().map((p) => p.id).join(', ') || 'none'));
