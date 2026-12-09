@@ -1,347 +1,435 @@
-# Nous Canvas 架构设计文档 v1.0
+# 架构与实现
 
-> 配套需求：`requirements.md`（v1.4）。纯 Web、单一共享文档、云端存储、无用户隔离；
-> 核心能力：键盘流编辑 + 自动布局 + 层级显示 + 节点聚焦 + 路径导航。
-> 本文只做设计，不含实现代码。
+> 本文描述**当前代码**的实际结构与行为，不是规划稿。已被实现推翻的旧设计与过程记录可在 git 历史中查看。
 
-## 1. 范围与非目标
+## 1. 技术栈与运行形态
 
-### 1.1 范围（V1）
-- 单页 Web 应用（桌面浏览器）
-- 一张共享思维导图，云端自动保存
-- 编辑器内核（建树 / 编辑 / 拖拽 / 撤销）、两种自动布局（向右逻辑图、左右平衡图）
-- 显示层级设定、节点聚焦、面包屑路径导航
-- 大纲视图联动、搜索、导入导出（PNG/SVG/Markdown、导入 Markdown）
-
-### 1.2 非目标（V1 不做）
-用户 / 登录 / 权限、多文档、移动端适配、桌面客户端、组织架构图、主题美化、
-实时协作、AI、评论、XMind 兼容、富文本、强离线。
-
-## 2. 系统总览
-
-上下文：单一前端 SPA + 极简后端（单文档存储），无认证。
+| 层 | 选型 |
+|---|---|
+| 前端 | 无构建的经典脚本（`spike/`）+ Canvas 2D 图形层 + DOM 覆盖层 |
+| 富文本 | Milkdown Crepe（帖子编辑器），esbuild 预打包为 `spike/vendor/milkdown.js` |
+| 协作 | Yjs（`spike/vendor/crdt.js` + 服务端 `Y.Doc`） |
+| 后端 | Node.js ≥ 24、Fastify 5、`ws`、`node:sqlite`、`nodemailer`、`@fastify/static` |
+| 存储 | 单个 SQLite 文件 + `uploads/` 图片目录 |
+| 部署 | 单进程；Docker 镜像或直接 `node server/src/server.js` |
 
 ```
-            ┌───────────────────────────────┐
-            │           浏览器（SPA）          │
-            │  UI 外壳  ──  Editor Core        │
-            │   (React)     (framework-agnostic)│
-            │                │ command          │
-            │           Store(状态)            │
-            │                │ DocumentStore    │
-            └────────────────┼─────────────────┘
-                             │ HTTPS (JSON)
-            ┌────────────────▼─────────────────┐
-            │        极简后端 API               │
-            │     GET / PUT /api/document      │
-            │                │                 │
-            │   Postgres（单行 JSONB）          │
-            └──────────────────────────────────┘
+浏览器 (spike/)
+  index.html / landing.html
+  core.js   纯逻辑：模型、实例树、投影、布局、Diff
+  app.js    Canvas 渲染、交互、状态、网络、面板
+  vendor/   milkdown.js (MyMilkdown) · crdt.js (MyCRDT)
+        │ HTTPS JSON + Cookie 会话        │ WebSocket /ws
+┌───────▼─────────────────────────────────▼────────────┐
+│ server/src（Fastify 单进程）                          │
+│  路由 → 领域服务 → CRDT/房间 → SQLite + uploads       │
+└──────────────────────────────────────────────────────┘
 ```
 
-分层：
-1. **core**（领域内核，纯 TS，无 React）：模型、命令、历史、布局、可见性投影、几何、选择。
-2. **render**（渲染）：Canvas 图形层 + DOM 覆盖层（编辑输入 / 悬浮 UI）、视口（缩放平移）。
-3. **state**（状态）：Zustand store，桥接 core 与 UI。
-4. **ui**（外壳）：工具栏、大纲、面包屑、搜索、对话框。
-5. **services**（服务）：持久化（云）、导入导出、自动保存。
+## 2. 代码结构
 
-## 3. 架构原则
+### 2.1 仓库顶层
 
-- **P1 内核与 UI 解耦**：core 不依赖 React / DOM，可独立单测。
-- **P2 命令模式**：所有文档变更 = Command（apply / invert），天然撤销 + 未来协作 op-log。
-- **P3 单向数据流**：UI 派发命令 → core 更新模型 → store 通知 → 渲染。
-- **P4 投影管线**：模型 →（可见性投影）→（测量）→（布局）→ 渲染；布局只算「当前可见」节点。
-- **P5 存储适配器**：DocumentStore 接口隔离云端 / 未来本地 / 多文档。
-- **P6 协作就绪**：UUID、updatedAt、墓碑软删、命令序列，未来可合并。
-- **P7 性能优先**：Canvas 绘制 + 视口裁剪 + 文本测量缓存，面向大图。
+| 路径 | 职责 |
+|---|---|
+| `spike/` | **生产前端**（名字是历史遗留），由后端直接静态托管 |
+| `editor/` | 前端 vendor 包的构建工程：`milkdown-entry.js`、`crdt-entry.js` |
+| `shared/yjs-model.js` | 前后端共用的 Yjs 投影：hydrate / project / sync |
+| `server/src/` | 后端全部代码 |
+| `server/test/` | HTTP/WS 集成冒烟测试 |
+| `server/scripts/` | `backup.mjs`、`restore-drill.mjs` |
+| `config/` | `env.example`（模板）与 `env`（本地私有，600、不入库） |
+| `docs/` | 本目录 |
 
-## 4. 前端模块划分
+### 2.2 后端模块
 
-| 模块 | 路径 | 职责 | 依赖 |
-|---|---|---|---|
-| core/model | packages/core/src/model | Document/Node/Edge 类型与纯函数 | 无 |
-| core/commands | packages/core/src/commands | 增删改节点、重排、批量、逆命令 | model |
-| core/history | packages/core/src/history | 撤销/重做栈、事务与合并 | commands |
-| core/visibility | packages/core/src/visibility | 折叠、层级限制、聚焦 → 可见树 | model |
-| core/layout | packages/core/src/layout | tidy-tree 布局（逻辑 / 平衡） | model, measurement |
-| core/measurement | packages/core/src/measurement | 节点尺寸测量（Canvas measureText，带缓存） | - |
-| core/geometry | packages/core/src/geometry | 命中测试、矩形、坐标变换 | - |
-| core/selection | packages/core/src/selection | 选择集、多选、框选 | geometry |
-| render/canvas | apps/web/src/render/canvas | 图形绘制（节点 / 连线 / 折叠点） | core |
-| render/overlay | apps/web/src/render/overlay | 编辑输入框、悬浮工具条 | core |
-| render/viewport | apps/web/src/render/viewport | 缩放、平移、坐标变换 | geometry |
-| state/store | apps/web/src/state | Zustand：doc / view / selection / focus / ui | core |
-| services/persistence | apps/web/src/services/persistence | DocumentStore 实现（云） | - |
-| services/export | apps/web/src/services/export | PNG / SVG / Markdown 导出 | core |
-| services/import | apps/web/src/services/import | Markdown 导入 | core |
-| ui/* | apps/web/src/ui | 工具栏、大纲、面包屑、搜索 | state |
+| 模块 | 职责 |
+|---|---|
+| `server.js` | 进程入口：建 app → listen → 启动过期清理定时器 |
+| `app.js` | 装配：安全头、路由注册、静态资源、WebSocket |
+| `config.js` | 环境变量 / `config/env` / 启动校验 / 派生配置 / 限额 |
+| `db.js` | SQLite schema、向前迁移、共享读取查询 |
+| `lib/` | id/哈希/Cookie 解析；日志接缝；文档结构校验 |
+| `security/` | 可信 Host、`publicBase`、WS Origin；限流；安全响应头 |
+| `auth/` | 密码（scrypt）、会话、角色、验证邮件 |
+| `services/` | access / documents / versions / uploads / users / guest / oauth |
+| `realtime/` | `bus`（房间与广播）、`crdt`（Y.Doc 与落库）、`ws`（协议处理） |
+| `ai/` | 供应商客户端（OpenAI/Anthropic 方言）+ 本地兜底与结果清洗 |
+| `routes/` | auth / oauth / guest / documents / versions / ai / system |
 
-包结构（pnpm workspace）：`packages/core`（框架无关内核）、`apps/web`（React + Vite）、`apps/server`（极简 Node 后端）。
-
-## 5. 编辑器内核结构
-
-### 5.1 数据模型（协作就绪）
-
-```ts
-Document { id: string; schemaVersion: number; rootId: string;
-           nodes: Record<string, Node>; edges: Edge[];
-           createdAt: number; updatedAt: number; }
-Node     { id: string; parentId: string | null; children: string[]; // 普通子节点(有序)
-           refs: string[];                                          // 引用子节点(指向已有节点)
-           text: string; collapsed?: boolean; deleted?: boolean;
-           createdAt: number; updatedAt: number; }
-Edge     { id: string; type: 'relation' | 'boundary' | 'summary';
-           from: string; to: string; label?: string; }
-```
-
-要点：扁平 `nodes` 映射（O(1) 访问、易 diff）；树用 `parentId + 有序 children` 表达；
-`edges` 为第二层（关系线 / 外框 / 概要），不混入树；`deleted` 墓碑软删；UUID + `updatedAt` 为未来合并准备。
-
-### 5.2 命令模式
-
-```ts
-interface Command { type: string; label: string;
-                    apply(doc: Document): Document;  // 纯函数返回新文档
-                    invert(doc: Document): Command; } // 生成逆命令
-```
-
-`CommandBus.dispatch(cmd)`：执行 apply → 生成逆命令 → 压入 history → 触发渲染与自动保存调度。
-
-### 5.3 历史（undo / redo）
-- `undoStack` / `redoStack`，上限可配（默认 ≥ 50）。
-- 支持合并（如连续文本输入合并为一条）、事务（批量操作作为单个撤销单元）。
-
-### 5.4 投影管线（核心）
+依赖只能自上而下：
 
 ```
-rawDoc
- → projectVisibility(doc, { focusRootId, depthLimit })  // 可见节点集合 + 可见树
- → measure(visibleNodes)                                 // 尺寸，缓存 key = text+style+font
- → layout(visibleTree, { mode })                          // 'logicRight' | 'balanced'
- → LayoutResult { positions: Map<id, Rect>, edges: Path[] }
- → render
+routes → services / ai / realtime
+services → db / auth / security / lib / realtime
+realtime → db / security / lib
+auth / security / lib → config
+db → config
 ```
 
-**关键**：折叠 / 层级 / 聚焦都在投影阶段处理，布局永远只面对「可见树」，
-时间复杂度只与屏上节点数相关，而非全量节点——这是大图性能的基础。
+- 领域服务不接收 `req/reply`；需要通知在线客户端时用 `realtime/bus.js`，不直接引用 `ws.js`。
+- 新增配置：`config.js` 读取并校验 + `config/env.example` 注释；业务模块只引用导出值。
+- 新增路由：写进对应 `routes/*.js` 的 `register*Routes(app)`，在 `app.js` 注册。
 
-### 5.5 布局算法
-- **tidy-tree（Reingold–Tilford / Buchheim 改进）**：支持变宽节点、子树不重叠、父节点垂直居中于子群。
-- **逻辑图（向右）**：单侧水平生长。
-- **平衡图（左右）**：按子树体量把第一层子节点分配到左右两侧，各自跑 tidy-tree。
-- 复杂度 O(n)；V1 每次变更全量重算（n = 可见节点数），后续可改增量。
+### 2.3 前端文件
 
-### 5.6 选择
-- 单选 / 多选集合；框选（矩形与节点矩形相交）；焦点节点单独标记。
+| 文件 | 职责 |
+|---|---|
+| `index.html` | 编辑器页：工具栏、面包屑、HUD、全部弹窗/面板 DOM |
+| `landing.html` + `landing.js` | 未登录介绍页（功能、试用、登录/注册、订阅占位） |
+| `core.js` | 纯逻辑内核（全局 `MM`）：模型、实例树、投影、布局、Diff、命令、History |
+| `app.js` | 渲染与交互（全局状态 `state`）、自动保存、WS/CRDT、版本、AI、账号 UI |
+| `i18n.js` | 中英文文案，`window.T()`；缺失翻译回退中文源文案 |
+| `vendor/` | 预打包产物 + KaTeX 字体，运行时不依赖 CDN |
 
-## 6. 渲染方案
+构建（只有 vendor 需要）：
 
-### 6.1 选型：Canvas 图形 + DOM 覆盖
-- **图形层**：单张 Canvas 绘制所有可见节点（矩形 / 文本）与连线（贝塞尔曲线）。
-  - 优点：2000 节点性能可控、绘制自由。
-  - 命中测试不依赖 DOM：用布局矩形 + 坐标变换做 point-in-rect（O(n) 或加空间网格优化）。
-- **DOM 覆盖层**只承载：正在编辑的节点输入框、悬浮工具条、右键菜单（绝对定位对齐到节点）。
-- 面包屑、工具栏、大纲面板属于 Canvas 外的普通 HTML UI。
-
-### 6.2 视口与变换
-- `viewport = { scale, tx, ty }`；屏幕坐标 = 世界坐标 × scale + translate。
-- 缩放围绕光标锚点（滚轮 / 触控板 / 按钮）；平移用空白拖拽 / 中键 / 空格拖拽。
-- 高 DPI：canvas 按 `devicePixelRatio` 缩放。
-
-### 6.3 绘制与性能
-- `requestAnimationFrame` 驱动，脏标记（dirty）合并重绘。
-- 视口裁剪：只绘制与视口相交的节点 / 连线。
-- 文本测量缓存；V1 样式简化（无主题）。
-- 目标：编辑 300 节点流畅、查看 2000 节点可接受。
-
-## 7. 状态管理与数据流
-
-Zustand store 切片：
-- `docSlice`：Document（模型）
-- `viewSlice`：viewport、focusRootId、depthLimit、editingNodeId、selection
-- `uiSlice`：面板开合、搜索、弹窗
-
-数据流：
-
-```
-UI 事件 → dispatch(Command) → core 更新 doc → store setState
-        → 订阅者：
-           (a) 重新投影 / 布局 / 重绘（rAF 节流）
-           (b) 调度自动保存（防抖 800ms + 失焦 / 关页 flush）
+```bash
+cd editor
+npm ci
+npm run build:all   # → spike/vendor/milkdown.js + crdt.js
 ```
 
-## 8. 聚焦 / 层级 / 面包屑
+## 3. 数据模型
 
-- **显示层级 `depthLimit`**：投影阶段，深度超过 `depthLimit` 的子孙节点折叠不可见（除非该分支显式展开）。
-- **聚焦 `focusRootId`**：
-  - 投影时以 `focusRootId` 为根，只保留其子树。
-  - 面包屑 = 从 `document.root` 到 `focusRootId` 的 `parentId` 路径；点击任一级切换聚焦；
-    「退出聚焦」置空回到全图。
-  - 聚焦节点渲染为「根」样式高亮（V1 简单标记）。
-- **与编辑不冲突**：单击 = 选中；双击或工具条「聚焦」按钮 = 进入聚焦。
-- 大纲视图与画布共享同一投影结果（大纲同样受 focus / depth 影响）。
+### 3.1 文档（JSON）
 
-## 9. 后端与单文档接口
-
-### 9.1 职责
-- 提供唯一一张图的读写；**无认证、无用户隔离**（V1 明确接受）。
-- 数据持久化到数据库单行。
-
-### 9.2 技术建议
-- **方案 A（推荐，快）**：Supabase / Postgres，表
-  `documents(id text pk default 'shared', schema_version int, content jsonb, updated_at timestamptz)`。
-- **方案 B（可控）**：Node（Fastify）+ Postgres（pg），自写 2 个路由；后续控权限 / 协作演进更自由。
-- 接口契约一致，二者可替换。
-
-### 9.3 接口契约
-
-```
-GET /api/document
-  200 → { schemaVersion, updatedAt, content: Document }
-  若不存在 → 200 返回默认空图（含根节点）
-
-PUT /api/document
-  body: { schemaVersion, content: Document }
-  200 → { updatedAt }
-  冲突策略（V1）：last-write-wins（后保存覆盖），不做合并
-  校验：schemaVersion 兼容性、基本结构校验
-
-GET /api/health → { ok: true }
+```json
+{
+  "rootId": "root",
+  "nodes": {
+    "root": {
+      "id": "root", "parentId": null, "text": "中心主题",
+      "post": "", "tags": [], "children": ["n1"], "refs": [], "collapsed": false
+    }
+  }
+}
 ```
 
-### 9.4 数据迁移与版本
-- `content` 内含 `schemaVersion`；后端另存 `schema_version` 列便于查询。
-- 读取时若版本落后，前端运行迁移函数链 `migrate(doc)`（纯函数）。
+| 字段 | 说明 |
+|---|---|
+| `children` | 普通子节点（有序，子节点的 `parentId` 指向父节点） |
+| `refs` | 引用子节点：指向已有节点，展示其内容与子树，但**不改变**目标的父节点 |
+| `tags` | 节点标签（搜索、过滤、AI 报告使用） |
+| `post` | 节点详细内容，Markdown 字符串 |
+| `collapsed` | 折叠状态（视图状态，不进入 Diff） |
 
-### 9.5 安全（V1 取舍）
-- 无认证 → 任何能访问站点者可编辑共享图。仅用于内测 / 演示；公网上线前需加访问限制（后续）。
+`children + refs` 使文档成为 **DAG**。渲染/布局前会展开为**实例树**：每个放置位置是一个实例（路径 id，如 `root#0#1`），布局、命中、聚焦、面包屑都基于实例；内容仍共享 `nodeId`。引用前用 `wouldCreateCycle` 防环，投影时再用祖先栈与实例上限兜底。
 
-## 10. 目录规划（pnpm workspace）
+### 3.2 SQLite 表
+
+数据库默认在 `server/data/nouscanvas.db`。schema 在 `db.js` 中创建，并用“检测缺列 → `ALTER TABLE`”向前迁移。
+
+| 表 | 用途 |
+|---|---|
+| `documents` | 文档 JSON、`revision`、`owner_id`、`title`、`updated_at` |
+| `versions` | 版本快照（gzip JSON）、`seq`/`parent_id`/`hash`/作者/stats |
+| `users` | 账号；角色由 `is_guest` / `is_admin` / `email_verified` 派生 |
+| `sessions` | 会话令牌（只存 sha256） |
+| `document_members` | 文档成员与角色（`owner` / `editor`） |
+| `document_invites` | 按邮箱的待接受邀请 |
+| `uploads` | 图片 → 文档归属（用于鉴权与删除清理） |
+| `guest_upgrades` | 邮箱验证开启时，沙盒升级的待应用凭据 |
+| `oauth_accounts` | 第三方身份 → 用户（多对一，同一邮箱只保留一个账号） |
+| `oauth_states` | OAuth state（只存哈希，一次性、10 分钟过期） |
+| `email_verification_tokens` | 邮箱验证令牌（只存哈希，24 小时） |
+| `feedback` | 用户反馈（沙盒过期后仍保留） |
+
+### 3.3 Yjs 结构（仅实时同步层）
 
 ```
-NousCanvas/
-├─ docs/
-│  ├─ requirements.md        # 需求定稿 v1.4
-│  ├─ architecture.md        # 本文
-│  └─ m0-validation-plan.md  # 技术验证
-├─ packages/
-│  └─ core/
-│     └─ src/
-│        ├─ model/
-│        ├─ commands/
-│        ├─ history/
-│        ├─ visibility/
-│        ├─ layout/
-│        ├─ measurement/
-│        ├─ geometry/
-│        ├─ selection/
-│        └─ index.ts
-├─ apps/
-│  ├─ web/                   # React + Vite
-│  │  └─ src/
-│  │     ├─ render/{canvas,overlay,viewport}/
-│  │     ├─ state/
-│  │     ├─ services/{persistence,export,import}/
-│  │     ├─ ui/{shell,toolbar,outline,breadcrumb,search}/
-│  │     ├─ App.tsx
-│  │     └─ main.tsx
-│  └─ server/                # 极简 API（可选，或直接用 Supabase）
-│     └─ src/{index.ts,routes/document.ts,db/}
-├─ package.json
-└─ pnpm-workspace.yaml
+meta:  Y.Map { rootId }
+nodes: Y.Map<nodeId, Y.Map { id, parentId, collapsed,
+                             text: Y.Text, post: Y.Text,
+                             tags: Y.Array<string>,
+                             children: Y.Array<string>,
+                             refs: Y.Array<string> }>
 ```
 
-说明：先做 `apps/web` + `packages/core`（内核可本地临时存），M3 再接 `apps/server` 或 Supabase。
+版本库**不存 Yjs 二进制**：提交快照时从 Y.Doc 投影回普通 JSON。这样版本、Diff、预览都不依赖 CRDT。
 
-## 11. 关键技术决策与权衡
+## 4. 前端架构
 
-| 决策 | 选择 | 理由 | 备选 / 回退 |
-|---|---|---|---|
-| 渲染 | Canvas + DOM 覆盖 | 大图性能、命中可控 | 全 SVG（简单但大图慢） |
-| 布局 | tidy-tree（Buchheim） | 变宽节点、不重叠 | 简单层叠布局（回退） |
-| 状态 | Zustand | 轻量、易接 core | Redux |
-| 内核位置 | 独立包 core | 解耦、可测 | 与 web 混写（不推荐） |
-| 后端 | Supabase 或 Fastify + PG | 快 vs 可控 | 接口一致可替换 |
-| 并发 | last-write-wins | V1 最简 | 乐观锁（后续） |
-| 存储 | 单行 JSONB | 最简单 | 关系表（后续多文档） |
+### 4.1 加载顺序
 
-## 12. 为未来协作 / 多用户预留
+```html
+i18n.js → core.js → vendor/crdt.js → app.js
+```
 
-- 模型带 `ownerId`（V1 统一 `'shared'`）、`updatedAt`、`deleted` 墓碑。
-- 命令可序列化为 op-log（命令 = 最小变更单元）。
-- `DocumentStore` 可扩展为 `SyncEngine`（push / pull / subscribe）。
-- 单文档 → 多文档：加 `documents` 表 + `documentId` 维度即可。
-- 权限 / 隔离：在 API 层加认证与 `ownerId` 过滤，模型无需大改。
+全部是经典脚本，通过 `window.T` / `window.MM` / `window.MyCRDT` 通信；`app.js` 的 `state` 对象承载全部 UI/网络状态。
 
-## 13. 落地步骤（任务拆分）
+### 4.2 渲染管线
 
-**M0 技术验证**（详见 `m0-validation-plan.md`）
-- S0 搭建 workspace + core 空壳 + Vite 页面
-- S1 布局引擎 spike（逻辑图 / 平衡图）
-- S2 投影 / 聚焦 / 层级 spike
-- S3 大图性能 spike（Canvas 2000）
-- 产出 go/no-go 结论
+```
+doc → buildInstanceTree（DAG → 实例树）
+    → applyView（聚焦 / 层级 / 折叠 / 标签过滤）
+    → filterVisibleNodes → 布局（right / balanced）
+    → Canvas 绘制（节点、连线、引用虚线、选区、他人选中描边）
+```
 
-**M1 编辑器内核**
-- T1 model + 命令 + 历史
-- T2 测量 + 布局接入
-- T3 Canvas 渲染 + 视口（缩放 / 平移）
-- T4 键盘流编辑 + 编辑覆盖层
-- T5 本地临时存（内存 / IndexedDB）
+- `core.js` 只负责“算”，`app.js` 只负责“画”，文字编辑用绝对定位的 DOM 输入框覆盖在 Canvas 上。
+- `requestAnimationFrame` + 脏标记合并重绘；HUD 显示布局耗时/FPS（`?hud=0` 可关）。
 
-**M2 层级·聚焦·路径导航**
-- T6 折叠 / 层级深度
-- T7 聚焦 + 面包屑
-- T8 大纲联动 + 搜索
+### 4.3 主要交互
 
-**M3 上云**
-- T9 后端 / 接口 + 自动保存 + 冲突策略
-- T10 加载 / 迁移
+| 能力 | 入口 |
+|---|---|
+| 键盘建树 | `Tab` 子节点、`Shift+Tab` 引用、`Enter` 同级、`F2` 改名、`Delete` 删除、方向键移动 |
+| 结构编辑 | 拖拽改父子/排序、框选与多选、子树复制/剪切/粘贴 |
+| 视图 | 向右逻辑图/左右平衡、显示层级、聚焦节点、面包屑回退、缩放到光标、适配视图 |
+| 节点内容 | 右键「编辑帖子…」（Milkdown：表格/代码/图片/LaTeX）、「标签…」 |
+| 查找 | `Cmd/Ctrl+F` 搜索：名称关键词（AND）+ 标签包含/排除 |
+| 标签过滤 | 「显示 → 按标签过滤…」，条件显示在导航栏，可随时删除 |
+| 版本 | 工具栏「历史」：保存版本、列表、只读预览、两版本对比（结构 + 帖子行级） |
+| AI | 工具栏「AI」：总结、生成报告、文字生成导图、自然语言修改当前图 |
+| 账号 | 登录/注册、第三方登录、试用倒计时、未验证倒计时、文档列表、成员/邀请 |
+| 其他 | 访问历史面板、演示模式 `?demo=1`、中英文切换、可拖动弹窗 |
 
-**M4 导入导出**
-- T11 PNG / SVG 导出
-- T12 Markdown 导入 / 导出
+### 4.4 只读预览
 
-**M5 打磨**
-- T13 拖拽改结构 / 排序、多选、子树复制粘贴完善
-- T14 快捷键面板、空状态、错误提示
+预览历史版本时 `state.readOnly` 生效：编辑命令、拖拽、粘贴、帖子保存、自动保存全部禁用；收到他人的 `doc` 广播也不覆盖预览，只提示“工作区已更新”。退出预览重新拉取当前工作区。**没有恢复/回滚入口。**
 
-## 14. 风险与未决
+## 5. 实时协作与离线
 
-- 平衡布局的「分侧策略」需实测美观度（按子树体量分左右）。
-- Canvas 文本编辑覆盖层对齐（缩放 / 滚动时）需细致处理。
-- 2000 节点在低端机可能需降级为只读 / 降帧，阈值由 M0 确定。
-- 无认证存在公网误用风险，V1 限内测 / 演示。
-- Markdown 导入的多根 / 层级处理规则待定。
+### 5.1 协议（`/ws`，JSON）
 
-## 15. 引用子节点（复用 / DAG 扩展）
+```text
+C→S  { type: "join", docId, clientId, color }
+S→C  { type: "welcome", clientId, connId, docId, role, user, revision }
+S→C  { type: "presence", docId, users: [{ clientId, userId, name, color, selection }] }
 
-### 15.1 语义
-- 子节点分两类：**普通子节点**（`children`）与**引用子节点**（`refs`）。
-- 引用子节点指向一个已存在节点，展示其内容与子树；**不改变**目标节点的父节点（目标保留其“家”位置）。
-- **实时联动**：同一节点只存一份，任何位置的编辑影响所有出现（单一数据源），以此解决重复子节点问题。
-- 折叠按节点共享；引用在视觉上以**虚线 + ↗** 标识（仅入口节点标记为引用，其子树内部为普通边）。
+C→S  { type: "presence", selection: { nodeId, text } | null }
+C→S  { type: "yjs-sync",   update: "<base64 full state>", seq? }
+C→S  { type: "yjs-update", update: "<base64 delta>",      seq? }
+S→C  { type: "yjs-state",  docId, update: "<base64>", revision }
+S→C  { type: "yjs-update", docId, update: "<base64>", connId }
+S→C  { type: "yjs-ack",    docId, seq }
 
-### 15.2 数据模型变更
-`Node` 增加 `refs: string[]`；`children` 仍为普通子节点。文档由“树”变为“带引用的 **DAG（有向无环图）**”。
+S→C  { type: "doc",      docId, revision, updatedAt, crdt?, clientId?, connId? }
+S→C  { type: "version",  docId, ...version }
+S→C  { type: "doc-deleted", docId }
+S→C  { type: "error", error }
+```
 
-### 15.3 实例树（Instance Tree）
-同一节点可出现多次，故布局/命中/聚焦不能再用 `nodeId` 作为显示单元：
-- 投影时把「放置（placement）」展开为**实例**：root 及每个 `children`/`refs` 链接各生成一个实例，实例 id 用路径编码（如 `root#0#0`）。
-- 每个实例记录：`nodeId`（共享内容）、`kind`（normal / ref / root）、父实例、子实例。
-- 布局、命中、聚焦、面包屑均基于**实例 id**；节点内容仍共享（`nodeId`）。
-- 聚焦以实例路径定位；面包屑显示祖先实例路径（引用项带 ↗）。
+- 连接时必须已登录（Cookie）；`join` 校验文档成员关系，无权限关闭连接（4403）。
+- 浏览器连接还要通过 `Origin` 校验；消息上限 1 MiB，30s ping 清理半开连接。
+- presence 与 Yjs 分离：在线/选中仍是普通 JSON，没有使用 Yjs awareness。
 
-### 15.4 防环与规模保护
-- 引用前 `wouldCreateCycle`：若目标子树可达父节点（含既有引用路径）则拒绝创建。
-- 投影时以祖先栈二次防环；并设 `maxInstances` 上限，避免引用放大导致实例爆炸。
+### 5.2 同步流程
 
-### 15.5 待定（产品）
-- 删除被引用节点的处理（阻止 / 引用置空 / 级联）——V1 暂不做节点删除。
-- 引用的折叠是否逐实例独立（当前按节点共享）。
+1. 客户端读取 `localStorage['nouscanvas.yjs.<docId>']`；没有则先用 `GET /api/documents/:id/content` 的 JSON 初始化。
+2. `join` 后发送 `yjs-sync`（本地完整状态）。
+3. 服务端懒加载该文档的 `Y.Doc`：客户端状态非空则合并；为空则从 SQLite JSON 水合（避免双方重复 hydrate 产生 Map key 冲突）。
+4. 服务端把合并后的**增量**广播给同文档其他连接，并回 `yjs-state`。
+5. 本地编辑：把普通文档投影的字段差异写入 Y.Doc（文本用公共前后缀计算增删，`children/refs` 用 LCS 保留顺序），产生 `yjs-update`。
+6. 服务端 120ms 去抖把 Y.Doc 投影回 JSON 写入 `documents`，并广播 `doc`（CRDT 客户端只更新 revision，不重载文档）。
+7. 版本提交直接读当前 Y.Doc 投影，因此包含尚未落库的最新改动。
 
+### 5.3 离线与撤销
 
+- 每个 Yjs update 写入 localStorage；重连发送完整状态后由服务端合并。
+- `Y.UndoManager` 的 `trackedOrigins = new Set(['local'])`：只撤销本机操作，远端更新不进入本地撤销栈。
+- 只读预览期间仍接收并合并远端更新到 Y.Doc，但不覆盖预览内容，退出时再从 Y.Doc 投影回工作区。
+- 已知限制：帖子编辑器（Milkdown）尚未直接绑定 `Y.Text`，远端改动正在编辑的帖子时需要重开；localStorage 容量有限，大文档后续应换 IndexedDB。
 
+## 6. 账号、权限与试用
 
+### 6.1 角色
 
+| role | 含义 | 生命周期 |
+|---|---|---|
+| `guest` | `/try` 访客沙盒 | 默认 2h，到期删除文档与账号 |
+| `unverified` | 邮箱注册但未点确认链接 | 默认 48h，到期删除账号与文档 |
+| `verified` | 已验证邮箱账号 | 长期 |
+| `admin` | `NOUSCANVAS_ADMIN_EMAILS` 中的账号 | 长期 |
+
+角色不落库，由 `is_guest` / `is_admin` / `email_verified` 计算（`auth/roles.js`）。
+
+### 6.2 会话与邮箱验证
+
+- 注册：`POST /api/auth/register`，邮箱小写归一、用户名/邮箱唯一、密码 8–200 位，`scrypt` + 随机盐。
+- 会话：HttpOnly `nouscanvas_session` Cookie，`SameSite=Lax`，30 天；服务端只存令牌 sha256。
+- 邮箱验证默认**关闭**（注册即登录、不发邮件）；`NOUSCANVAS_EMAIL_VERIFICATION=1` 时：
+  - 注册后以 `unverified` 角色进入，右上角倒计时；
+  - 24 小时一次性令牌，点击 `/api/auth/verify-email` 后转为已验证；
+  - 未点击则 `NOUSCANVAS_UNVERIFIED_TTL_HOURS`（默认 48h）后账号与文档一起被清理。
+- 生产环境开启验证时必须配置 SMTP 与 `NOUSCANVAS_PUBLIC_URL`；开发环境没有 SMTP 时链接写入 `server/data/outbox/` 并打印到日志。
+- 仅第三方注册的账号没有可用密码：邮箱登录返回 `409 { code: "use_third_party", providers }`。
+
+### 6.3 第三方登录
+
+- 提供商：Google / Apple / WeChat / QQ / Feishu / DingTalk；只有配置了 `NOUSCANVAS_OAUTH_<PROVIDER>_CLIENT_ID` + `_CLIENT_SECRET` 才启用。
+- 授权码流程：`/api/auth/oauth/:provider/start` → 回调；state 同时存 Cookie 与数据库（哈希、一次性、10 分钟）。
+- 同一邮箱已有账号时自动关联到该账号（`oauth_accounts`），不产生重复用户；第三方身份视为已验证。
+- 未提供邮箱的提供商使用 `<provider>-<subject>@oauth.invalid` 占位地址。
+- `NOUSCANVAS_OAUTH_MOCK=1` 提供不访问网络的测试提供商。
+
+### 6.4 文档、成员与邀请
+
+- 权限：`owner`（读/写/邀请/改名/删除文档）、`editor`（读/写）；非成员一律 403。
+- 邀请按邮箱：对方已有账号则直接成为 `editor`；否则写入 `document_invites`，注册（并完成验证）后自动接受。
+- 第一个注册账号会认领旧版 `shared` 文档（`owner_id IS NULL` 时），原有节点/版本/图片继续可用。
+- 所有内容、版本、CRDT、上传都按 `:docId` 做成员校验。
+
+### 6.5 试用沙盒 `/try`
+
+- 访客是一条普通 `users` 记录（`is_guest=1`），因此所有既有鉴权路径原样复用。
+- 创建/复用：`POST /api/guest/session`；会话有效期 `min(TTL, 30 天)`；起始文档带标签、引用和帖子示例。
+- 限制（`403 { code: "guest_restricted" }`）：邀请成员、上传附件、AI（除非 `NOUSCANVAS_GUEST_AI=1`）；文档数上限默认 3（`409 guest_doc_limit`）。
+- 原地升级：`POST /api/guest/upgrade` 把同一 `user_id` 改成正式账号，文档/版本/成员关系全部保留。
+  - 邮箱验证关闭：立即升级。
+  - 邮箱验证开启：凭据暂存 `guest_upgrades`，点确认链接后才应用（避免抢占他人邮箱）。
+- 清理：启动时与每 `NOUSCANVAS_GUEST_SWEEP_MS`（默认 30 分钟）删除过期沙盒的文档、版本、上传、会话和账号；`feedback` 保留。
+
+### 6.6 安全边界
+
+- 验证链接与 OAuth 跳转只使用 `NOUSCANVAS_PUBLIC_URL` / `NOUSCANVAS_ALLOWED_HOSTS` 中的主机，不信任请求 `Host`。
+- 登录/注册/重发验证/AI/试用按账号或 IP 限流（进程内固定窗口）。
+- 全站安全响应头：CSP、nosniff、X-Frame-Options、Referrer-Policy，HTTPS 时 HSTS。
+- 上传按魔数校验图片；SVG 走形状白名单，返回时加 sandbox CSP；单张 ≤ 10MB。
+- AI 返回的文档会清洗：过滤保留键（`__proto__` 等）、断链、断父子关系与环。
+- 文档/节点/版本/WS 消息均有上限（见第 10 节）。
+
+## 7. 版本历史与 Diff
+
+> 定位：类似 Git 的「提交 / 历史 / 只读回看 / 对比」。**不提供恢复、回滚、导出**，不引入分支与合并。
+
+### 7.1 语义
+
+- 「保存版本」= 服务端抓取当前工作区（优先取内存中的 Y.Doc）生成不可变快照。
+- 提交**不修改**工作区，不影响正在编辑的人；只广播 `version` 事件刷新历史面板。
+- 历史是线性的：`seq` 在文档内自增，`parent_id` 指向同文档上一条。
+- 版本不是数据库备份：它无法恢复账号/权限/上传文件，仍需 `docs/backup.md` 的备份流程。
+
+### 7.2 存储与接口
+
+`versions` 表存 gzip 压缩的完整文档 JSON、规范化 JSON 的 sha256 前 12 位、相对父版本的 `stats`（nodes/posts/added/removed/changed）。
+
+```text
+POST /api/documents/:docId/versions       body { message }（≤200 字）
+GET  /api/documents/:docId/versions?limit=50&before=<seq>
+GET  /api/documents/:docId/versions/:id   返回元信息 + doc 快照
+```
+
+每文档最多 500 个版本；提交使用 `BEGIN IMMEDIATE` 保证 `seq` 连续。**没有 restore 接口。**
+
+### 7.3 Diff
+
+- 结构 Diff（`MM.diffDocuments`）：按 `nodeId` 取并集，识别新增/删除/文本/帖子/移动/排序（children LCS）/引用变化；一个节点一条记录，`kinds` 可多选。`collapsed` 忽略。
+- 帖子 Diff（`MM.diffPostLines`）：行级 LCS，公共前后缀优化，超长文本退化为整块替换。
+- 前端拉取两份快照在浏览器内计算，没有服务端 diff 接口；对比页可任选「当前工作区」或任意两个版本，并可定位到画布节点。
+
+### 7.4 只读预览
+
+流程：拉取版本快照 → `state.doc = snapshot` 并重算布局 → 进入 `readOnly` → 横幅「只读预览 · 返回当前」。退出时重新拉取工作区。预览期间收到 `doc` 广播只提示“工作区已更新”，不覆盖预览，也不触发自动保存。
+
+## 8. AI
+
+| 接口 | 作用 | 无可用 AI 时 |
+|---|---|---|
+| `POST /api/ai/summary` | 总结当前导图 | 内置规则生成摘要 |
+| `POST /api/ai/report` | 展开为完整 Markdown 报告 | 内置规则展开全文 |
+| `POST /api/ai/mindmap` | 文字 → 导图 | 按标题/列表/句子切分 |
+| `POST /api/ai/edit` | 自然语言修改当前文档 | 无兜底，返回 502 |
+
+- `AI_API_STYLE` 只决定**接口方言**：`openai`（`{base}/chat/completions`）或 `anthropic`（`{base}/v1/messages`）；具体服务商由 `AI_BASE_URL` 决定，密钥统一用 `AI_API_KEY`。
+- 超时 20s，失败只记日志并回落到本地规则；`AI_DISABLED=1` 完全关闭外部调用。
+- AI 修改结果必须通过结构清洗（`normalizeAIDoc`）：保留键过滤、断链修复、父子关系校验、去环，失败返回 502。
+- 沙盒默认禁用 AI（`NOUSCANVAS_GUEST_AI=0`）；每个账号 30 次 / 5 分钟。
+- 提示词与本地兜底都在 `ai/fallback.js`，便于单独调整。
+
+## 9. API 一览
+
+```text
+系统
+  GET  /api/health
+  GET  /api/auth/providers
+  GET  /                      未登录/访客 → landing.html；正式账号 → 编辑器
+  GET  /app, /try             编辑器页（/try 由前端改走沙盒会话）
+
+账号
+  POST /api/auth/register
+  POST /api/auth/login
+  GET  /api/auth/me
+  POST /api/auth/logout
+  GET  /api/auth/verify-email?token=...
+  POST /api/auth/resend-verification
+  GET  /api/auth/oauth/:provider/start
+  ALL  /api/auth/oauth/:provider/callback
+
+试用
+  POST /api/guest/session
+  POST /api/guest/upgrade
+
+文档
+  GET    /api/documents
+  POST   /api/documents
+  PATCH  /api/documents/:docId
+  DELETE /api/documents/:docId
+  GET    /api/documents/:docId/content
+  PUT    /api/documents/:docId/content
+  GET    /api/documents/:docId/members
+  POST   /api/documents/:docId/invites
+  POST   /api/documents/:docId/upload
+  GET    /uploads/:file
+  POST   /api/feedback
+
+版本
+  POST /api/documents/:docId/versions
+  GET  /api/documents/:docId/versions
+  GET  /api/documents/:docId/versions/:id
+
+AI
+  POST /api/ai/summary | /report | /mindmap | /edit
+
+旧版兼容（要求登录且能访问 shared）
+  GET|PUT /api/document
+  POST    /api/upload
+```
+
+## 10. 资源限额与限流
+
+| 限额 | 值 |
+|---|---|
+| 单文档节点数 | 10 000 |
+| 单文档 JSON | 8 MiB |
+| 每账号文档数 | 200（沙盒默认 3） |
+| 每文档版本数 | 500 |
+| WebSocket 消息 | 1 MiB |
+| Yjs update（base64） | 1.4 MB |
+| 上传图片 | 10 MB |
+| AI 编辑输入文档 | 120 000 字符 |
+
+限流（进程内固定窗口）：登录 10 次/5 分钟/账号 + 60 次/5 分钟/IP；注册 20 次/小时/IP；重发验证 3 次/15 分钟/邮箱 + 10 次/小时/IP；AI 30 次/5 分钟/账号；OAuth 启动 30 次/5 分钟/IP；沙盒创建 20 次/小时/IP + 500 次/天；沙盒升级 10 次/小时/IP。
+
+## 11. 测试
+
+```bash
+cd server
+npm run test:config     # 配置优先级、必选缺失退出码、错误文案
+npm run test:auth       # 注册登录、成员权限、邀请、上传、版本、删除
+npm run test:email-off  # 关闭邮箱验证时的注册/登录/重发
+npm run test:guest      # 沙盒创建/复用、限制、额度、升级、过期清理
+npm run test:oauth      # 第三方登录、账号关联、四种角色、过期清理
+npm run test:ai         # OpenAI/Anthropic 两种方言与自动推断
+npm run test:landing    # 首页、/app、/try 与登录后入口
+
+# ws/versions/crdt 需要先启动一个临时实例：
+PORT=8893 NOUSCANVAS_DATA_DIR=/tmp/nouscanvas-test AI_DISABLED=1 npm start
+NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:ws
+NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:versions
+NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:crdt
+```
+
+前端内核自测：`./spike/run-tests.sh`（布局、投影、引用、History、Diff）。
+
+## 12. 已知限制
+
+- 历史**只读**：可回看/对比，不能回滚，也不能导出某个版本。
+- 没有图片/PDF/Markdown 导入导出，没有主题换肤。
+- 单机单进程：没有多副本/集群，备份需自行定时（见 `backup.md`）。
+- 桌面浏览器体验最佳，移动端未适配。
+- 没有找回密码、成员移除/转让、文档回收站。
+- 帖子编辑器尚未与 `Y.Text` 双向绑定；远端改动正在编辑的帖子时需重开。
+- 离线缓存用 localStorage，大文档后续应换 IndexedDB。
+- 旧版 `/api/document`、`/api/upload` 仍保留兼容；新客户端不再使用 PUT 整篇文档。

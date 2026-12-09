@@ -1,29 +1,45 @@
 # Nous Canvas 文档
 
-纯 Web 的思维导图单页应用。V1：**单一共享文档、云端存储、无用户隔离**，聚焦核心思考体验。
+Nous Canvas 是一个自托管的实时协作思维导图：每个节点可以展开为完整笔记，支持版本历史与对比、AI 整理、多账号与分享，也可以不注册先在 `/try` 试用。
 
 ## 文档索引
-- [requirements.md](./requirements.md) — 需求定稿 v1.4
-- [architecture.md](./architecture.md) — 架构设计（模块划分、内核、后端接口、目录、落地步骤）
-- [m0-validation-plan.md](./m0-validation-plan.md) — M0 技术验证方案（布局 / 投影 / 性能）
-- [m0-results.md](./m0-results.md) — M0 验证结果（25/25 逻辑测试、6/6 浏览器验证、Go/No-Go）
-- [m1-progress.md](./m1-progress.md) — M1 进展（加/改/删节点、撤销重做、键盘流、右键菜单）
-- [b1-backend.md](./b1-backend.md) — B1 后端持久化（Node + Fastify + SQLite 单文档、自动保存）
-- [b2-realtime.md](./b2-realtime.md) — B2 实时同步与在线状态（WebSocket、presence、远端更新）
-- [post-editor.md](./post-editor.md) — 节点帖子编辑器（Milkdown，右键「编辑帖子…」）
-- [versioning.md](./versioning.md) — 版本管理（V1 只读历史 + V2 Diff；无恢复/导出）
-- [backup.md](./backup.md) — 备份与恢复演练（SQLite + uploads + manifest 校验）
-- [crdt.md](./crdt.md) — P3 CRDT（Yjs 模型、WS 协议、离线缓存、撤销、限制）
-- [accounts.md](./accounts.md) — P4 多文档/账号/邀请/权限与迁移
-- [roadmap.md](./roadmap.md) — 路线图 v2（多文档+账号+分享；不做分支合并；工程化后置）
 
+- [architecture.md](./architecture.md) — 架构与实现：代码结构、数据模型、实时协作、账号权限、版本/Diff、AI、API、限额、测试、已知限制
+- [deploy.md](./deploy.md) — 部署与配置：环境变量、AI/SMTP/第三方登录、Docker、HTTPS 反代、数据目录
+- [backup.md](./backup.md) — 备份与恢复演练：一致性快照、manifest 校验、灾难恢复、RPO/RTO
+- [roadmap.md](./roadmap.md) — 长期决策、已完成范围与下一步
 
-- [images/](./images) — README 内嵌动图：`demo-edit.gif`（键盘编辑）、`demo-post.gif`（帖子）、`demo-versions.gif`（版本历史）、`demo-diff.gif`（版本对比），由 `scripts/record-demo.mjs` 驱动 Safari 录制生成
+> 文档只保留**当前有效**的内容；过程记录与已被实现推翻的设计稿已删除，需要时可在 git 历史中查看。
 
+## 当前能力
 
-## 里程碑
-M0 技术验证 → M1 编辑器内核 → M2 层级·聚焦·路径导航 → M3 上云 → M4 导入导出 → M5 打磨
+| 领域 | 已实现 |
+|---|---|
+| 编辑 | 键盘建树（Tab/Enter/F2/Delete）、拖拽改结构/排序、多选与框选、子树复制粘贴、撤销重做 |
+| 结构 | 普通子节点 + 引用子节点（DAG，防环）、折叠、显示层级、聚焦与面包屑、两种自动布局 |
+| 内容 | 节点帖子（Milkdown：表格/代码/图片/LaTeX）、标签、标签过滤、名称+标签组合搜索 |
+| 协作 | 每文档 WebSocket presence（在线与选中）、Yjs 增量同步、离线缓存、按本地用户撤销 |
+| 账号 | 邮箱注册/登录、可选邮箱验证、Google/Apple/微信/QQ/飞书/钉钉登录、管理员 |
+| 文档 | 多文档、owner/editor、邮箱邀请、图片按文档鉴权、旧 `shared` 自动认领 |
+| 试用 | `/try` 免注册沙盒（默认 2h），可原地升级为正式账号并保留全部内容 |
+| 历史 | 手动保存版本、只读预览、结构与帖子行级 Diff（**不支持恢复/导出**） |
+| AI | 摘要、完整报告、文字生成导图、自然语言修改（失败自动回落本地规则，可整体关闭） |
+| 运维 | SQLite + uploads 备份、恢复演练、Docker 单镜像部署 |
+| 体验 | 中英文界面、演示模式、可拖动弹窗、HUD 性能观测 |
 
-## 状态
-已实现：M0 布局/投影/聚焦/引用、M1 编辑、B1 持久化、B2 实时在线、帖子编辑器、**P1 版本 V1（只读历史）**、**P2 版本 Diff（结构 + 帖子行级）**、**P0 备份/恢复演练**、**P3 CRDT（Yjs）**、**P4 多文档+账号+邀请**、**P5 试用沙盒 `/try`（免登录，原地升级为账号）**。
-下一步：P0 剩余项（上传校验/E2E/TLS 例外）、P5 体验/导出。
+## 快速开始
+
+```bash
+cp config/env.example config/env   # 填 AI_API_KEY，或设 AI_DISABLED=1
+chmod 600 config/env
+cd server && npm ci && npm start
+# http://localhost:8787
+```
+
+完整部署（Docker、HTTPS、第三方登录、SMTP）见 [deploy.md](./deploy.md)。
+
+## 维护约定
+
+- 行为变化时同步更新 `architecture.md` 对应章节（API、协议、表结构、限额）。
+- 运维步骤只写在 `deploy.md` / `backup.md`，其他文档引用而不复制。
+- 规划与取舍写在 `roadmap.md`；已完成的里程碑从路线图中删除，不保留过程流水账。

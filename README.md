@@ -179,9 +179,11 @@ npm run restore:drill -- <备份目录> --cleanup
 
 ## 更多文档
 
-- [部署与配置说明](./docs/deploy.md)
+- [架构与实现](./docs/architecture.md)
+- [部署与配置](./docs/deploy.md)
 - [备份与恢复演练](./docs/backup.md)
-- [设计与开发文档索引](./docs/README.md)
+- [路线图](./docs/roadmap.md)
+- [文档索引](./docs/README.md)
 
 ## License
 

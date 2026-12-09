@@ -1,7 +1,8 @@
-# 备份与恢复演练（P0）
+# 备份与恢复演练
 
 > 版本历史只读、不支持恢复/导出；**数据库备份是最后的安全网**。
 > 备份必须同时包含 SQLite 数据库和帖子图片，且要定期做**恢复演练**。
+> 部署方式见 [deploy.md](./deploy.md)，数据模型见 [architecture.md](./architecture.md)。
 
 ## 1. 备份范围
 
@@ -12,7 +13,7 @@ server/data/uploads/       # 帖子里的图片
 
 `versions` 表在同一个 SQLite 中，会随数据库一起备份。
 
-不包含：`server/.npmrc`、环境变量、代码。这些属于部署配置，需单独管理。
+不包含：环境变量（`config/env`）、代码。这些属于部署配置，需单独管理。
 
 ## 2. 立即备份
 
@@ -145,11 +146,9 @@ npm run restore:drill -- /path/to/backup \
 ```bash
 npm start
 curl -s http://localhost:8787/api/health
-curl -s http://localhost:8787/api/document | head -c 200
-curl -s http://localhost:8787/api/documents/shared/versions
 ```
 
-5. 打开页面：节点、帖子、图片、版本列表、Diff 均应正常。
+5. 打开页面并登录：文档列表、节点、帖子、图片、版本列表与 Diff 均应正常。
 
 ## 6. RPO / RTO
 
@@ -169,12 +168,8 @@ curl -s http://localhost:8787/api/documents/shared/versions
 - 版本历史不是备份：它不能恢复数据库损坏、账号/权限、上传文件。
 - 建议每周至少跑一次恢复演练，重大部署前再跑一次。
 
-## 8. 验收清单
+## 8. 上线检查
 
-- [x] `npm run backup` 生成 DB + uploads + manifest
-- [x] manifest 校验 DB/上传文件 sha256
-- [x] `npm run restore:drill` 可在隔离端口启动并验证 API
-- [x] 支持 `--target --force --no-start` 实际恢复
-- [x] 默认保留 24 份，可配置
-- [ ] 生产环境配置每小时 cron + 异地同步
-- [ ] 记录首次真实恢复演练的 RTO
+- [ ] 配置每小时 cron + 异地同步
+- [ ] 每周至少跑一次恢复演练，并记录实际 RTO
+- [ ] 备份目录与数据库不在同一块磁盘，按敏感数据管理权限

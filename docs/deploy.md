@@ -1,13 +1,17 @@
-# 部署 Nous Canvas
+# 部署与配置
+
+> 架构与代码结构见 [architecture.md](./architecture.md)；数据备份见 [backup.md](./backup.md)。
 
 ## 1. 准备服务端配置
+
+直接运行需要 Node.js 24 或更高版本（使用内置 `node:sqlite`）。
 
 ```bash
 cp config/env.example config/env
 chmod 600 config/env
 ```
 
-编辑 `config/env`，至少填写一个 AI 服务商的 key：
+编辑 `config/env`，填写 AI 服务商的 key（不想用 AI 就设 `AI_DISABLED=1`）：
 
 ```bash
 # 默认：任何 OpenAI 兼容服务（默认 base/model 指向 DeepSeek）
@@ -128,10 +132,6 @@ NOUSCANVAS_SMTP_FROM=Nous Canvas <no-reply@nouscanvas.com>
 > Cookie 以明文在网络上传输。
 
 **不要把 `config/env` 提交到 Git（仓库只跟踪 `config/env.example`）。**
-
-> 从旧版本升级：配置已从 `server/.env` 移到 `config/env`，执行 `mv server/.env config/env` 即可，内容无需改动。
->
-> 另外 AI key 变量已统一为 `AI_API_KEY`：原来写 `DEEPSEEK_API_KEY` 的，改名即可（`sed -i '' 's/^DEEPSEEK_API_KEY=/AI_API_KEY=/' config/env`）。
 
 ## 2. 构建并启动
 
@@ -316,17 +316,11 @@ Docker Desktop（macOS/Windows）通常不需要额外处理。
 
 里面包含：
 
-- `nouscanvas.db` SQLite 数据库
-- `uploads/` 上传附件
-- `outbox/` 开发环境邮件
-- `backups/` 备份
+- `nouscanvas.db` SQLite 数据库（文档、账号、版本）
+- `uploads/` 帖子图片
+- `outbox/` 开发环境邮件（未配置 SMTP 时）
 
-备份示例：
-
-```bash
-mkdir -p backups
-tar czf "backups/nouscanvas-$(date +%F).tar.gz" -C server/data .
-```
+备份默认写到 `server/backups/`，使用一致性快照与校验，不要直接 `cp` 数据库；完整流程见 [backup.md](./backup.md)。
 
 ## 5. 直接使用 Dockerfile
 
