@@ -287,7 +287,7 @@ S→C  { type: "error", error }
 - 访客是一条普通 `users` 记录（`is_guest=1`），因此所有既有鉴权路径原样复用。
 - 创建/复用：`POST /api/guest/session`；会话有效期 `min(TTL, 30 天)`；起始文档带标签、引用和帖子示例。
 - 限制（`403 { code: "guest_restricted" }`）：邀请成员、上传附件、AI（除非 `NOUSCANVAS_GUEST_AI=1`）；文档数上限默认 3（`409 guest_doc_limit`）。
-- 原地升级：`POST /api/guest/upgrade` 把同一 `user_id` 改成正式账号，文档/版本/成员关系全部保留。
+- 原地升级：顶部「注册保存」及所有限制提示会跳到首页登录卡（`/?upgrade=1&next=...`），注册时调用 `POST /api/guest/upgrade`，把同一 `user_id` 改成正式账号，文档/版本/成员关系全部保留，并换成正式账号的 30 天会话。
   - 邮箱验证关闭：立即升级。
   - 邮箱验证开启：凭据暂存 `guest_upgrades`，点确认链接后才应用（避免抢占他人邮箱）。
 - 清理：启动时与每 `NOUSCANVAS_GUEST_SWEEP_MS`（默认 30 分钟）删除过期沙盒的文档、版本、上传、会话和账号；`feedback` 保留。

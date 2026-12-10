@@ -54,6 +54,10 @@
     '先试用，无需注册': 'Try it without signing up',
     '注册后即可云端保存、邀请成员并使用 AI；当前试用内容会一并保留。':
       'Sign up to save to the cloud, invite members and use AI. Your trial content is kept.',
+    '你正在试用模式；完成注册后当前内容会一并保留。':
+      'You are in trial mode; create an account to keep your current work.',
+    '确认邮件已发送，点击链接后试用内容会保留。':
+      'Confirmation email sent; click the link to keep your trial content.',
     '注册后即可邀请成员协作；当前试用内容会一并保留。':
       'Sign up to invite members. Your trial content is kept.',
     '注册后即可使用 AI 整理文档；当前试用内容会一并保留。':

@@ -208,6 +208,9 @@ export function registerAuthRoutes(app) {
       applyAdminFlag(upgraded);
       acceptPendingInvites(upgraded);
       if (!listDocuments(upgraded.id).length) createDocument(upgraded.id, 'My Nous');
+      // The browser may still hold the short-lived sandbox session; give it a
+      // normal account session now that the upgrade has been applied.
+      setSessionCookie(reply, createSession(upgraded.id));
       return reply.redirect(base + '/?verified=1&email=' + encodeURIComponent(pending.email) + '&upgraded=1');
     }
     if (!row.email_verified) activateUser({ id: row.id, email: row.email, username: row.username });

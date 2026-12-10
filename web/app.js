@@ -1,7 +1,7 @@
 /* Nous Canvas: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v28';
+  var APP_VERSION = 'p5v29';
   // UI language: i18n.js resolves Chinese/English from the browser or the
   // saved preference and exposes T(source, vars). Missing strings fall back to
   // the Chinese source text.
@@ -2953,13 +2953,17 @@
   }
 
 
-  // One call-to-action for everything a sandbox cannot do: open the auth card in
-  // "register" mode, which posts to /api/guest/upgrade and keeps the documents.
-  function promptGuestUpgrade(message) {
+  // A sandbox upgrade happens on the landing page, which owns the only login /
+  // register form. Pass the current document so the visitor returns to it.
+  function promptGuestUpgrade() {
     if (!state.isGuest) return false;
-    showAuth(true);
-    setAuthMode('register');
-    showAuthNotice(message || T('注册后即可云端保存、邀请成员并使用 AI；当前试用内容会一并保留。'), null);
+    var next = '/app';
+    if (state.docId) next += '?doc=' + encodeURIComponent(state.docId);
+    if (state.editingInput) { try { state.editingInput.blur(); } catch (e) {} }
+    // Make sure the latest edits reach the server before leaving the canvas.
+    flushPendingSave().then(function () {
+      location.href = '/?upgrade=1&next=' + encodeURIComponent(next);
+    });
     return true;
   }
   function showAuth(show) {

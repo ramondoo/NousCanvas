@@ -117,6 +117,9 @@ export function registerGuestRoutes(app) {
     const upgraded = applyGuestUpgrade(user.id, email, username, password, true);
     applyAdminFlag(upgraded);
     acceptPendingInvites(upgraded);
+    // The sandbox session was created with the short guest TTL; replace it with
+    // a normal account session so the visitor stays signed in after upgrading.
+    setSessionCookie(reply, createSession(upgraded.id));
     return {
       ok: true,
       verification_required: false,

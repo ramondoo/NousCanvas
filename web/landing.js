@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var T = window.T || function (s) { return s; };
-  var state = { mode: 'login', providers: [], busy: false };
+  var state = { mode: 'login', providers: [], busy: false, isGuest: false };
 
   function $(id) { return document.getElementById(id); }
   function apiJson(url, options) {
@@ -28,6 +28,21 @@
   function isHttpUrl(value) {
     try { var u = new URL(String(value)); return u.protocol === 'http:' || u.protocol === 'https:'; }
     catch (e) { return false; }
+  }
+  function queryParam(name) {
+    try { return new URLSearchParams(location.search).get(name) || ''; } catch (e) { return ''; }
+  }
+  // Only same-origin absolute paths are valid post-login redirects.
+  function nextPath() {
+    var next = queryParam('next');
+    if (!next || next.charAt(0) !== '/') return '/';
+    try {
+      var url = new URL(next, location.href);
+      if (url.origin !== location.origin) return '/';
+      return url.pathname + url.search + url.hash;
+    } catch (e) {
+      return '/';
+    }
   }
   function setMode(mode) {
     state.mode = mode === 'register' ? 'register' : 'login';
@@ -91,7 +106,12 @@
       : { email: email, password: password };
     state.busy = true;
     if (submitBtn) submitBtn.disabled = true;
-    apiJson('/api/auth/' + state.mode, {
+    // A guest registering from the landing page upgrades the sandbox in place,
+    // so its documents survive; a normal visitor uses the regular endpoint.
+    var endpoint = (state.isGuest && state.mode === 'register')
+      ? '/api/guest/upgrade'
+      : '/api/auth/' + state.mode;
+    apiJson(endpoint, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     }).then(function (res) {
       if (!res.ok) {
@@ -115,18 +135,33 @@
       if (res.j && res.j.verification_required && !res.j.user) {
         // The endpoint answers like a fresh registration even when the address
         // already exists, to avoid leaking which emails are registered.
-        setNotice(res.j.devVerificationUrl ? T('开发模式确认链接：') : T('如果账号存在且未验证，新的确认邮件已发送。'), res.j.devVerificationUrl || null);
+        var verifyText = state.isGuest
+          ? T('确认邮件已发送，点击链接后试用内容会保留。')
+          : T('如果账号存在且未验证，新的确认邮件已发送。');
+        setNotice(res.j.devVerificationUrl ? T('开发模式确认链接：') : verifyText, res.j.devVerificationUrl || null);
         return;
       }
-      // Session cookie is set: reload "/" and the server serves the editor.
+      // Session cookie is set: go back to the document (or the landing root).
       if (submitBtn) submitBtn.textContent = T('正在进入…');
-      location.assign('/');
+      location.assign(nextPath());
     }).catch(function (err) {
       setError(err && err.message ? err.message : T('请求失败'));
     }).then(function () {
       state.busy = false;
       if (submitBtn) submitBtn.disabled = false;
     });
+  }
+  // Landing is also the upgrade entry for /try: remember whether this browser
+  // holds a guest session so the register form can call /api/guest/upgrade.
+  function loadSession() {
+    return apiJson('/api/auth/me').then(function (res) {
+      if (res.ok && res.j && res.j.user) state.isGuest = !!res.j.user.isGuest;
+    }).catch(function () {});
+  }
+  function applyUpgradeContext() {
+    if (queryParam('upgrade') !== '1' || !state.isGuest) return;
+    setMode('register');
+    setNotice(T('你正在试用模式；完成注册后当前内容会一并保留。'));
   }
   function handleQuery() {
     var p = null;
@@ -190,6 +225,7 @@
     }
     setMode('login');
     handleQuery();
+    loadSession().then(applyUpgradeContext);
     loadProviders();
   }
   init();
