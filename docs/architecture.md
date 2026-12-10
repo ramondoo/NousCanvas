@@ -369,7 +369,8 @@ POST /api/documents/:docId/versions/:id/restore   恢复该版本（见 7.5）
   GET  /api/health
   GET  /api/auth/providers
   GET  /                      未登录/访客 → landing.html；正式账号 → 编辑器
-  GET  /app, /try             编辑器页（/try 由前端改走沙盒会话）
+  GET  /app                   编辑器页（未登录 302 到 /）
+  GET  /try                   编辑器页（前端创建/复用一个沙盒会话）
 
 账号
   POST /api/auth/register

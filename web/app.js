@@ -1,7 +1,7 @@
 /* Nous Canvas: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v29';
+  var APP_VERSION = 'p5v30';
   // UI language: i18n.js resolves Chinese/English from the browser or the
   // saved preference and exposes T(source, vars). Missing strings fall back to
   // the Chinese source text.
@@ -64,7 +64,7 @@
     versions: [], versionsOpen: false, versionsBusy: false, aiOpen: false,
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
     crdtActive: false, ydoc: null, yUndo: null, yAckSeq: 0, yLastSent: 0, yWaiters: {},
-    user: null, docId: null, docTitle: '', role: null, documents: [], docsOpen: false, deletingDoc: null, wsReconnectTimer: null, members: [], invites: [], authMode: 'login', authBusy: false, lastAuthEmail: '',
+    user: null, docId: null, docTitle: '', role: null, documents: [], docsOpen: false, deletingDoc: null, wsReconnectTimer: null, members: [], invites: [],
     isGuest: false, guest: null, accountRole: null, providers: [], expiryReloaded: false,
     camera: { scale: 1, tx: 0, ty: 0 }, layoutMs: 0, refCount: 0
   };
@@ -2869,29 +2869,10 @@
   function startOAuth(provider) {
     location.href = oauthStartUrl(provider);
   }
-  // Buttons on the login card. `suggested` marks the provider an email belongs to.
-  function renderAuthProviders(suggested) {
-    var wrap = document.getElementById('authProviders');
-    var list = document.getElementById('authProviderList');
-    if (!wrap || !list) return;
-    list.innerHTML = '';
-    if (!state.providers.length) { wrap.hidden = true; return; }
-    wrap.hidden = false;
-    for (var i = 0; i < state.providers.length; i++) {
-      (function (p) {
-        var b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'auth-provider-btn' + (suggested && suggested.indexOf(p.id) >= 0 ? ' suggested' : '');
-        b.textContent = T('使用 {provider} 登录', { provider: p.label });
-        b.addEventListener('click', function () { startOAuth(p.id); });
-        list.appendChild(b);
-      })(state.providers[i]);
-    }
-  }
+  // Enabled providers are also used by the unverified-account menu.
   function loadAuthProviders() {
     return apiJson('/api/auth/providers').then(function (res) {
       state.providers = (res && res.ok && res.j && res.j.providers) || [];
-      renderAuthProviders();
       renderVerifyMenu();
     }).catch(function () {});
   }
@@ -2966,31 +2947,6 @@
     });
     return true;
   }
-  function showAuth(show) {
-    var p = document.getElementById('authPage');
-    if (p) p.hidden = !show;
-    if (show) {
-      var err = document.getElementById('authError');
-      if (err) err.textContent = '';
-      var pw = document.getElementById('authPassword');
-      if (pw) pw.value = '';
-      var pc = document.getElementById('authPasswordConfirm');
-      if (pc) pc.value = '';
-    }
-  }
-  function showAuthNotice(text, link) {
-    var n = document.getElementById('authNotice');
-    if (!n) return;
-    n.innerHTML = '';
-    if (text) n.appendChild(document.createTextNode(text));
-    if (link && isHttpUrl(link)) {
-      if (text) n.appendChild(document.createTextNode(' '));
-      var a = document.createElement('a');
-      a.href = link; a.textContent = T('打开确认链接'); a.target = '_self';
-      a.rel = 'noopener';
-      n.appendChild(a);
-    }
-  }
   // Links come from the server's dev verification flow; never let anything but
   // http(s) reach an anchor href (javascript:/data: would execute on click).
   function isHttpUrl(value) {
@@ -2999,156 +2955,25 @@
       return u.protocol === 'http:' || u.protocol === 'https:';
     } catch (e) { return false; }
   }
-  function handleVerifyQuery() {
-    var p = null;
-    try { p = new URLSearchParams(location.search); } catch (e) {}
-    if (!p) return;
-    if (p.get('verified') === '1') {
-      var email = p.get('email') || '';
-      showAuth(true);
-      if (email) {
-        state.lastAuthEmail = email;
-        var inp = document.getElementById('authEmail'); if (inp) inp.value = email;
-      }
-      showAuthNotice(T('邮箱已验证，请使用刚才的邮箱和密码登录。'), null);
-      setAuthMode('login');
-    } else if (p.get('verify') === 'invalid') {
-      showAuth(true);
-      var err = document.getElementById('authError');
-      if (err) err.textContent = T('确认链接无效或已过期，请重新发送确认邮件。');
-    } else if (p.get('verify') === 'conflict') {
-      // A sandbox upgrade could not take the address: someone else registered it
-      // between the request and the click.
-      showAuth(true);
-      setAuthMode('register');
-      showAuthNotice(T('该邮箱或用户名已被占用，请换一个再试（试用内容仍在本浏览器里）。'), null);
-    }
-    var oauthError = p.get('oauth');
-    if (oauthError) {
-      showAuth(true);
-      setAuthMode('login');
-      var messages = {
-        denied: T('已取消第三方登录。'),
-        invalid_state: T('第三方登录已过期，请重新点击登录按钮。'),
-        error: T('第三方登录失败，请稍后重试或使用邮箱登录。'),
-        account: T('无法为这个第三方账号创建登录，请换一种方式。'),
-        config: T('服务器未正确配置第三方登录。')
-      };
-      showAuthNotice(messages[oauthError] || T('第三方登录失败，请重试。'), null);
-    }
-  }
-  function setAuthMode(mode) {
-    state.authMode = mode === 'register' ? 'register' : 'login';
-    document.querySelectorAll('[data-auth]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-auth') === state.authMode); });
-    var wrap = document.getElementById('authUsernameWrap');
-    if (wrap) wrap.hidden = state.authMode !== 'register';
-    var cwrap = document.getElementById('authPasswordConfirmWrap');
-    if (cwrap) cwrap.hidden = state.authMode !== 'register';
-    var btn = document.getElementById('authSubmit');
-    if (btn) btn.textContent = state.authMode === 'register' ? T('注册') : T('登录');
-    var resend = document.getElementById('authResend');
-    if (resend && state.authMode !== 'login') resend.hidden = true;
-    var err = document.getElementById('authError'); if (err) err.textContent = '';
-  }
   function resendVerification() {
-    var current = state.accountRole === 'unverified' && state.user ? state.user.email : '';
-    var email = current || state.lastAuthEmail || (document.getElementById('authEmail').value || '').trim();
+    var email = state.accountRole === 'unverified' && state.user ? state.user.email : '';
     if (!email) return;
-    var err = document.getElementById('authError');
-    var resend = document.getElementById('authResend');
+    var resend = document.getElementById('verifyResendBtn');
     if (resend) resend.disabled = true;
-    if (err) err.textContent = '';
-    if (current) showVerifyMenuStatus(T('正在发送…'), null);
+    showVerifyMenuStatus(T('正在发送…'), null);
     apiJson('/api/auth/resend-verification', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || T('发送失败'));
       var text = res.j.devVerificationUrl ? T('开发模式确认链接：') : T('新的确认邮件已发送，请查收。');
-      showAuthNotice(text, res.j.devVerificationUrl || null);
-      if (current) showVerifyMenuStatus(text, res.j.devVerificationUrl || null);
+      showVerifyMenuStatus(text, res.j.devVerificationUrl || null);
     }).catch(function (e) {
       var msg = T('发送失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
-      if (err) err.textContent = msg;
-      if (current) showVerifyMenuStatus(msg, null);
+      showVerifyMenuStatus(msg, null);
     }).then(function () { if (resend) resend.disabled = false; });
   }
-  function submitAuth(e) {
-    if (e) e.preventDefault();
-    if (state.authBusy) return;
-    var email = (document.getElementById('authEmail').value || '').trim();
-    var password = document.getElementById('authPassword').value || '';
-    var username = (document.getElementById('authUsername').value || '').trim();
-    var passwordConfirm = document.getElementById('authPasswordConfirm').value || '';
-    var errEl = document.getElementById('authError');
-    var notice = document.getElementById('authNotice');
-    var btn = document.getElementById('authSubmit');
-    var resend = document.getElementById('authResend');
-    state.lastAuthEmail = email;
-    state.authBusy = true; if (btn) btn.disabled = true;
-    if (errEl) errEl.textContent = '';
-    if (notice) notice.innerHTML = '';
-    if (state.authMode === 'register' && password !== passwordConfirm) {
-      if (errEl) errEl.textContent = T('两次输入的密码不一致');
-      state.authBusy = false; if (btn) btn.disabled = false;
-      return;
-    }
-    var body = state.authMode === 'register'
-      ? { email: email, username: username, password: password, passwordConfirm: passwordConfirm }
-      : { email: email, password: password };
-    // A sandbox that registers keeps its documents: the upgrade endpoint converts
-    // the same user row instead of creating a second, empty account.
-    var endpoint = (state.isGuest && state.authMode === 'register')
-      ? '/api/guest/upgrade'
-      : '/api/auth/' + state.authMode;
-    apiJson(endpoint, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
-    }).then(function (res) {
-      if (!res.ok) {
-        if (res.j && res.j.code === 'email_not_verified') {
-          if (errEl) errEl.textContent = T('邮箱还未验证，请点击邮件中的确认链接。');
-          if (resend) resend.hidden = false;
-          return;
-        }
-        if (res.j && res.j.code === 'use_third_party') {
-          // Requirement 4: this address belongs to a third-party account, so send
-          // the visitor to the provider buttons instead of "wrong password".
-          var list = (res.j.providers || []).map(function (p) { return p.id; });
-          var labels = (res.j.providers || []).map(function (p) { return p.label; });
-          renderAuthProviders(list);
-          showAuthNotice(labels.length
-            ? T('该邮箱使用第三方账号注册，请使用 {providers} 登录。', { providers: labels.join(' / ') })
-            : T('该邮箱使用第三方账号注册，请使用上方按钮登录。'), null);
-          var pwInput = document.getElementById('authPassword');
-          if (pwInput) pwInput.value = '';
-          var providersWrap = document.getElementById('authProviders');
-          if (providersWrap && providersWrap.scrollIntoView) providersWrap.scrollIntoView({ block: 'nearest' });
-          return;
-        }
-        throw new Error((res.j && res.j.error) || 'request failed');
-      }
-      if (res.j && res.j.verification_required) {
-        if (res.j.user) {
-          // Registration now signs in immediately in unverified mode, so the
-          // countdown + resend menu in the top bar are reachable right away.
-          applySession(res.j);
-          return;
-        }
-        if (res.j.devVerificationUrl) showAuthNotice(T('开发模式：点击打开确认链接。'), res.j.devVerificationUrl);
-        else showAuthNotice(T('确认邮件已发送，请点击邮件中的链接后再登录。'), null);
-        if (resend) resend.hidden = false;
-        return;
-      }
-      // Registration signs in immediately when email verification is off.
-      if (state.authMode === 'register' && btn) btn.textContent = T('注册成功，正在进入…');
-      location.reload();
-    }).catch(function (err) {
-      if (errEl) errEl.textContent = err && err.message ? err.message : T('请求失败');
-    }).then(function () {
-      state.authBusy = false; if (btn) btn.disabled = false;
-    });
-  }
   function logout() {
-    fetch('/api/auth/logout', { method: 'POST' }).catch(function () {}).then(function () { location.reload(); });
+    fetch('/api/auth/logout', { method: 'POST' }).catch(function () {}).then(function () { location.replace('/'); });
   }
   // The boot splash (index.html) hides #app until we know whether the visitor
   // is signed in; otherwise the editable canvas flashes before the login page.
@@ -3168,7 +2993,6 @@
       : (res.user.isVerified === false || res.user.isVerified === undefined) ? 'unverified' : 'verified');
     state.clientName = res.user.username || state.clientName;
     state.expiryReloaded = false;
-    showAuth(false);
     updateDocChrome();
     updateGuestChrome();
     loadAuthProviders();
@@ -3185,35 +3009,22 @@
     return true;
   }
   // /try without a session: ask the server for a disposable sandbox. Any failure
-  // (disabled, rate limited, offline) degrades to the normal login page.
+  // falls back to the landing page, which owns the only sign-in/register UI.
   function startGuestSession(done) {
     apiJson('/api/guest/session', { method: 'POST' }).then(function (res) {
-      if (!res.ok) {
-        showAuth(true);
-        if (res.status === 429) {
-          showAuthNotice(T('试用名额暂时用完，请稍后再试，或直接注册账号。'), null);
-        } else if (res.j && res.j.code === 'guest_disabled') {
-          showAuthNotice(T('试用模式已关闭，请注册或登录后使用。'), null);
-        } else {
-          showAuthNotice(T('试用会话创建失败，请注册或登录后使用。'), null);
-        }
-        return;
-      }
+      if (!res.ok) { location.replace('/'); return; }
       applySession(res.j);
     }).catch(function () {
-      showAuth(true);
-      showAuthNotice(T('试用会话创建失败，请注册或登录后使用。'), null);
+      location.replace('/');
     }).then(function () { if (done) done(); });
   }
   function boot() {
     var settled = false;
-    // A hung /api/auth/me must not leave the splash up forever: fall back to the
-    // login page, which lets the visitor retry (e.g. reload or sign in).
+    // A hung /api/auth/me must not leave the splash up forever.
     var failsafe = setTimeout(function () {
       if (settled) return;
       settled = true;
-      showAuth(true);
-      hideBootScreen();
+      location.replace('/');
     }, 10000);
     function finish() {
       settled = true;
@@ -3226,14 +3037,16 @@
       return r.json();
     }).then(function (res) {
       if (!res) {
-        // No session: /try starts a sandbox instead of showing the login form.
+        // No session: /try starts a sandbox; everything else goes to the landing
+        // page. The old in-app login screen no longer exists.
         if (TRY_MODE) { startGuestSession(finish); return; }
-        showAuth(true); handleVerifyQuery(); finish(); return;
+        location.replace('/');
+        return;
       }
       // Reveal the app only after the auth decision, and before any modal opens.
       finish();
       applySession(res);
-    }).catch(function () { showAuth(true); finish(); });
+    }).catch(function () { location.replace('/'); });
   }
   function clearReconnectTimer() {
     if (state.wsReconnectTimer) { clearTimeout(state.wsReconnectTimer); state.wsReconnectTimer = null; }
@@ -3925,7 +3738,7 @@
           if (state.crdtActive) state.saveStatus = 'offline';
           stopWsHeartbeat();
           renderPresence(); updateHUD();
-          if (code === 4401) showAuth(true);
+          if (code === 4401) location.replace('/');
           else openDocsModal();
           return;
         }
@@ -4139,7 +3952,7 @@
     }).catch(function (e) {
       if (e && (e.message === 'auth' || e.message === 'forbidden')) {
         state.doc = null;
-        if (e.message === 'auth') showAuth(true);
+        if (e.message === 'auth') location.replace('/');
         else openDocsModal();
         return;
       }
@@ -4200,11 +4013,6 @@
     state.history = new MM.History(100);
     ensureClientIdentity();
     renderPresence();
-    setAuthMode('login');
-    document.getElementById('authForm').addEventListener('submit', submitAuth);
-    document.querySelectorAll('[data-auth]').forEach(function (b) {
-      b.addEventListener('click', function () { setAuthMode(b.getAttribute('data-auth')); });
-    });
     document.getElementById('fileBtn').addEventListener('click', function () { openFileMenu(this); });
     document.getElementById('docsClose').addEventListener('click', closeDocsModal);
     document.getElementById('docsModal').addEventListener('mousedown', function (e) { if (e.target === this) closeDocsModal(); });
@@ -4225,15 +4033,7 @@
     document.getElementById('inviteEmail').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); inviteMember(); }
     });
-    document.getElementById('authResend').addEventListener('click', resendVerification);
     document.getElementById('logoutBtn').addEventListener('click', logout);
-    // Sandbox entry point on the login page; only meaningful when /try is served
-    // (in sandbox mode this page is what the visitor is already looking at).
-    var tryBtn = document.getElementById('authTry');
-    if (tryBtn) {
-      tryBtn.hidden = TRY_MODE;
-      tryBtn.addEventListener('click', function () { location.href = '/try'; });
-    }
     var upgradeBtn = document.getElementById('guestUpgradeBtn');
     if (upgradeBtn) upgradeBtn.addEventListener('click', function () { promptGuestUpgrade(); });
     // Requirement 7: the whole trial badge (countdown included) is a shortcut to

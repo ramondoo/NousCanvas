@@ -40,7 +40,12 @@ export function registerSystemRoutes(app) {
     if (user && !user.isGuest) return sendHtmlPage(reply, 'index.html');
     return sendHtmlPage(reply, 'landing.html');
   });
-  app.get('/app', async (req, reply) => sendHtmlPage(reply, 'index.html'));
+  // The editor requires a session. Signed-out visitors go to the landing page,
+  // which is the only place with a sign-in/register form.
+  app.get('/app', async (req, reply) => {
+    if (!currentUser(req)) return reply.redirect('/', 302);
+    return sendHtmlPage(reply, 'index.html');
+  });
   app.get('/app/', async (req, reply) => reply.redirect('/app', 302));
 
   // /try — the same application, but a visitor without an account gets a sandbox

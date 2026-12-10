@@ -79,21 +79,9 @@
   .verify-provider-box[hidden] { display: none; }
   .verify-provider-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
   .verify-provider-list button { width: 100%; text-align: left; }
-  /* Third-party sign-in buttons on the login card. */
-  .auth-providers { margin: 4px 0 12px; }
-  .auth-providers[hidden] { display: none; }
-  .auth-providers-label { color: var(--muted); font-size: 11px; margin-bottom: 6px; }
-  .auth-provider-list { display: flex; flex-wrap: wrap; gap: 6px; }
-  .auth-provider-btn { flex: 1 1 46%; min-width: 120px; padding: 7px 10px; font-size: 12px; }
-  .auth-provider-btn.suggested { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-  .auth-or { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; margin: 6px 0 10px; }
-  .auth-or::before, .auth-or::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--line); }
-  .auth-try { width: 100%; margin-top: 10px; padding: 8px 10px; font-size: 13px; }
-  .auth-try[hidden] { display: none; }
-
   /* Boot splash: covers the editor until /api/auth/me settles, so an
-     unauthenticated load never flashes the editable canvas before the login
-     page appears (and a signed-in load never flashes the login form). */
+     unauthenticated load never flashes the editable canvas before the landing
+     page takes over. */
   .boot-screen { position: fixed; inset: 0; z-index: 300; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 14px;
     background: linear-gradient(160deg, #eff6ff, #f8fafc 45%, #eef2ff); }
@@ -103,47 +91,6 @@
     border-top-color: var(--accent); animation: boot-spin .8s linear infinite; }
   @keyframes boot-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .boot-spinner { animation-duration: 2.4s; } }
-  .auth-page { position: fixed; inset: 0; z-index: 200; background: linear-gradient(160deg, #eff6ff, #f8fafc 45%, #eef2ff);
-    display: flex; overflow: auto; padding: 24px; }
-  .auth-page[hidden] { display: none; }
-  .auth-layout { margin: auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 400px);
-    gap: 48px; align-items: center; width: 100%; max-width: 1080px; }
-  .auth-intro { max-width: 560px; }
-  .auth-brand { margin: 0 0 10px; font-size: 34px; letter-spacing: -.5px; }
-  .auth-tagline { margin: 0 0 18px; font-size: 16px; line-height: 1.5; color: var(--ink); font-weight: 600; }
-  .auth-features { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 12px; }
-  .auth-features li { position: relative; padding-left: 26px; font-size: 13px; line-height: 1.55; color: #334155; }
-  .auth-features li::before { content: "✓"; position: absolute; left: 0; top: 0; color: var(--accent); font-weight: 700; }
-  .auth-about { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-  .auth-card { width: 100%; max-width: 400px; background: #fff; border: 1px solid var(--line); border-radius: 16px;
-    box-shadow: 0 24px 60px rgba(15,23,42,.18); padding: 22px; }
-  .auth-card h2 { margin: 0 0 4px; font-size: 20px; }
-  .auth-sub { color: var(--muted); font-size: 12px; margin-bottom: 16px; }
-  .auth-tabs { display: flex; gap: 6px; margin-bottom: 14px; }
-  .auth-tabs button { flex: 1 1 0; }
-  .auth-tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .auth-field { display: block; margin-bottom: 10px; color: var(--muted); font-size: 12px; }
-  .auth-field[hidden] { display: none; }
-  .auth-field input { display: block; width: 100%; margin-top: 4px; box-sizing: border-box; border: 1px solid var(--line);
-    border-radius: 8px; padding: 8px 10px; font: inherit; color: var(--ink); outline: none; }
-  .auth-field input:focus { border-color: var(--accent); }
-  .auth-error { min-height: 18px; color: #b91c1c; font-size: 12px; margin: 4px 0 8px; }
-  .auth-notice { color: #166534; font-size: 12px; line-height: 1.5; margin: 2px 0 8px; word-break: break-word; }
-  .auth-notice a { color: var(--accent); }
-  .auth-resend { width: 100%; margin-bottom: 8px; padding: 6px 8px; font-size: 12px; }
-  .auth-resend[hidden] { display: none; }
-  .auth-submit { width: 100%; padding: 8px 10px; background: var(--accent); border-color: var(--accent); color: #fff; }
-  .auth-note { color: var(--muted); font-size: 11px; margin: 12px 0 0; line-height: 1.5; }
-  @media (max-width: 860px) {
-    .auth-page { padding: 16px; }
-    .auth-layout { grid-template-columns: 1fr; justify-items: center; gap: 16px; max-width: 440px; }
-    .auth-intro { text-align: center; }
-    .auth-brand { font-size: 26px; margin-bottom: 6px; }
-    .auth-tagline { font-size: 14px; margin-bottom: 8px; }
-    .auth-features, .auth-about { display: none; }
-    .auth-card { max-width: 100%; }
-  }
-
   .docs-panel { width: 640px; max-height: calc(100vh - 120px); overflow: auto; }
   .docs-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
   .docs-head .modal-title { flex: 1 1 auto; margin: 0; }
@@ -702,55 +649,6 @@
     </div>
   </div>
   <div id="demoCaption" hidden></div>
-  <div id="authPage" class="auth-page" hidden>
-    <div class="auth-layout">
-      <section class="auth-intro" aria-labelledby="authBrand">
-        <h1 id="authBrand" class="auth-brand">Nous Canvas</h1>
-        <p class="auth-tagline" data-i18n="以思维导图为核心的协作式知识工作台。">以思维导图为核心的协作式知识工作台。</p>
-        <ul class="auth-features">
-          <li data-i18n="无限画布思维导图：展开、引用与聚焦节点，快速梳理复杂信息。">无限画布思维导图：展开、引用与聚焦节点，快速梳理复杂信息。</li>
-          <li data-i18n="实时协作编辑：基于 CRDT 的多人同步，改动即时合并，支持成员邀请与权限。">实时协作编辑：基于 CRDT 的多人同步，改动即时合并，支持成员邀请与权限。</li>
-          <li data-i18n="AI 辅助整理：用自然语言指令生成报告或改写当前导图，修改可随时撤销。">AI 辅助整理：用自然语言指令生成报告或改写当前导图，修改可随时撤销。</li>
-          <li data-i18n="版本历史与分享：手动保存版本快照，可恢复到任意已保存版本，并安全地分享文档。">版本历史与分享：手动保存版本快照，可恢复到任意已保存版本，并安全地分享文档。</li>
-          <li data-i18n="浏览器打开即用：界面随浏览器语言自动切换中文或英文。">浏览器打开即用：界面随浏览器语言自动切换中文或英文。</li>
-        </ul>
-        <p class="auth-about" data-i18n="Nous Canvas 是一款面向个人与团队的在线思维导图与知识管理应用。借助无限画布、实时协作、AI 辅助和版本历史，你可以更快地梳理思路、组织项目并沉淀知识。">Nous Canvas 是一款面向个人与团队的在线思维导图与知识管理应用。借助无限画布、实时协作、AI 辅助和版本历史，你可以更快地梳理思路、组织项目并沉淀知识。</p>
-      </section>
-      <div class="auth-card">
-        <h2 data-i18n="登录或注册">登录或注册</h2>
-        <div class="auth-sub" data-i18n="用邮箱创建账号，一个账号可以拥有多个思维导图。">用邮箱创建账号，一个账号可以拥有多个思维导图。</div>
-        <div id="authProviders" class="auth-providers" hidden>
-          <div class="auth-providers-label" data-i18n="使用第三方账号登录或注册">使用第三方账号登录或注册</div>
-          <div id="authProviderList" class="auth-provider-list"></div>
-          <div class="auth-or" data-i18n="或使用邮箱">或使用邮箱</div>
-        </div>
-        <div class="auth-tabs">
-          <button data-auth="login" class="active" data-i18n="登录">登录</button>
-          <button data-auth="register" data-i18n="注册">注册</button>
-        </div>
-        <form id="authForm">
-        <label class="auth-field"><span data-i18n="邮箱">邮箱</span>
-          <input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com" required />
-        </label>
-        <label class="auth-field" id="authUsernameWrap" hidden><span data-i18n="用户名">用户名</span>
-          <input id="authUsername" type="text" autocomplete="username" data-i18n-placeholder="显示名称" placeholder="显示名称" maxlength="32" />
-        </label>
-        <label class="auth-field"><span data-i18n="密码">密码</span>
-          <input id="authPassword" type="password" autocomplete="current-password" data-i18n-placeholder="至少 8 位" placeholder="至少 8 位" minlength="8" required />
-        </label>
-        <label class="auth-field" id="authPasswordConfirmWrap" hidden><span data-i18n="确认密码">确认密码</span>
-          <input id="authPasswordConfirm" type="password" autocomplete="new-password" data-i18n-placeholder="再输入一次密码" placeholder="再输入一次密码" minlength="8" />
-        </label>
-        <div id="authError" class="auth-error"></div>
-        <div id="authNotice" class="auth-notice"></div>
-        <button id="authResend" class="auth-resend" type="button" hidden data-i18n="重新发送确认邮件">重新发送确认邮件</button>
-        <button id="authSubmit" class="auth-submit" type="submit" data-i18n="登录">登录</button>
-        </form>
-        <button id="authTry" class="auth-try" type="button" hidden data-i18n="先试用，无需注册">先试用，无需注册</button>
-        <p class="auth-note" data-i18n="注册后即可开始使用；若服务端开启邮箱验证（NOUSCANVAS_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。">注册后即可开始使用；若服务端开启邮箱验证（NOUSCANVAS_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。</p>
-      </div>
-    </div>
-  </div>
   <div id="docsModal" class="modal" hidden>
     <div class="modal-panel docs-panel">
       <div class="docs-head">
@@ -833,9 +731,9 @@
   </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./i18n.js?v=p5v29"></script>
-<script src="./core.js?v=p5v29"></script>
-<script src="./vendor/crdt.js?v=p5v29"></script>
-<script src="./app.js?v=p5v29"></script>
+<script src="./i18n.js?v=p5v30"></script>
+<script src="./core.js?v=p5v30"></script>
+<script src="./vendor/crdt.js?v=p5v30"></script>
+<script src="./app.js?v=p5v30"></script>
 </body>
 </html>

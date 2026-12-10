@@ -1,4 +1,4 @@
-// Smoke: public landing page at "/", editor at /app and /try, session passthrough.
+// Smoke: landing at "/", editor at /app (session required) and /try (guest).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -65,12 +65,14 @@ try {
   await guest.req('/api/guest/session', { method: 'POST' });
   const homeGuest = await guest.req('/');
   const guestTry = await guest.req('/try');
+  const guestApp = await guest.req('/app');
   const tag = Date.now();
   const reg = await anon.req('/api/auth/register', {
     method: 'POST',
     body: JSON.stringify({ email: 'lp' + tag + '@example.com', username: 'lp' + tag, password: 'password123', passwordConfirm: 'password123' })
   });
   const homeSignedIn = await anon.req('/');
+  const appSignedIn = await anon.req('/app');
 
   out = {
     homeStatus: home.status,
@@ -78,19 +80,21 @@ try {
     homeHasTrial: home.body.includes('href="/try"'),
     homeHasPricing: home.body.includes('id="pricing"'),
     appStatus: appPage.status,
-    appIsEditor: appPage.body.includes('id="c"') && appPage.body.includes('app.js'),
+    appRedirectsHome: appPage.location === '/',
     tryStatus: tryPage.status,
     tryIsEditor: tryPage.body.includes('id="c"'),
     guestStaysOnLanding: homeGuest.body.includes('lp-hero') && !homeGuest.body.includes('id="c"'),
     guestTryStillEditor: guestTry.body.includes('id="c"'),
+    guestAppStillEditor: guestApp.body.includes('id="c"'),
     registerStatus: reg.status,
-    signedInGetsEditor: homeSignedIn.body.includes('id="c"') && !homeSignedIn.body.includes('lp-hero')
+    signedInGetsEditor: homeSignedIn.body.includes('id="c"') && !homeSignedIn.body.includes('lp-hero'),
+    signedInAppEditor: appSignedIn.body.includes('id="c"') && appSignedIn.body.includes('app.js')
   };
   ok = out.homeStatus === 200 && out.homeIsLanding && out.homeHasTrial && out.homeHasPricing &&
-    out.appStatus === 200 && out.appIsEditor &&
+    out.appStatus === 302 && out.appRedirectsHome &&
     out.tryStatus === 200 && out.tryIsEditor &&
-    out.guestStaysOnLanding && out.guestTryStillEditor &&
-    out.registerStatus === 200 && out.signedInGetsEditor;
+    out.guestStaysOnLanding && out.guestTryStillEditor && out.guestAppStillEditor &&
+    out.registerStatus === 200 && out.signedInGetsEditor && out.signedInAppEditor;
 } catch (e) {
   console.error('FAIL', e && e.message ? e.message : e);
   const logs = server.logs();
