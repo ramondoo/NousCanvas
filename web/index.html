@@ -62,6 +62,7 @@
   #userBox button { padding: 2px 8px; font-size: 12px; }
   /* Sandbox (guest) chrome: replaces #logoutBtn inside #userBox while /try has no account. */
   #guestBadge { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  #guestBadge[hidden] { display: none; }
   #guestBadge #guestBadgeText { white-space: nowrap; }
   #guestUpgradeBtn { padding: 2px 8px; font-size: 12px; background: var(--accent); border-color: var(--accent); color: #fff; }
   /* Unverified email account: countdown + a menu with resend and matching providers. */
