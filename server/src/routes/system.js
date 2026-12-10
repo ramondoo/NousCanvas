@@ -61,8 +61,9 @@ export function registerSystemRoutes(app) {
 
   // The web root is the repository's web/ directory. A source checkout also
   // contains test harness files there; they are not part of the app and must not
-  // be downloadable. (The Docker image already excludes them.)
-  for (const blocked of ['/tests', '/tests/*', '/run-tests.sh', '/README.md']) {
+  // be downloadable. (The Docker image already excludes them.) admin.html is
+  // served only through the guarded /admin route.
+  for (const blocked of ['/tests', '/tests/*', '/run-tests.sh', '/README.md', '/admin.html']) {
     app.get(blocked, async (req, reply) => reply.code(404).send({ error: 'not found' }));
   }
 }

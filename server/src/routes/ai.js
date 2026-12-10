@@ -15,6 +15,18 @@ import { requireUser } from '../auth/session.js';
 import { validDocContent } from '../lib/document-content.js';
 import { aiRateLimited } from '../security/rate-limit.js';
 import { guestBlocked, isGuest } from '../services/guest.js';
+import { recordAiCall } from '../services/ai-usage.js';
+
+/**
+ * One AI attempt: run the provider, append it to the `ai_calls` log (unless AI
+ * is switched off, so an unconfigured install never reports phantom calls) and
+ * return the text. '' means the caller should fall back to the local rules.
+ */
+async function ask(user, kind, system, prompt, maxTokens) {
+  const result = await askAI(system, prompt, maxTokens);
+  if (!result.skipped) recordAiCall({ userId: user.id, kind, ...result });
+  return result.text;
+}
 
 /**
  * Shared prerequisite for every AI route: signed in, sandbox allowed to spend,
@@ -38,7 +50,8 @@ export function registerAiRoutes(app) {
     if (!validDocContent(content)) return reply.code(400).send({ error: 'invalid document' });
     const title = String(body.title || '').slice(0, 120);
     const outline = outlineForAI(content);
-    const ai = await askAI(
+    const ai = await ask(
+      user, 'summary',
       '你是 Nous Canvas 的中文文档总结助手。只输出简洁、准确的中文总结，不要编造文档中没有的内容，不要输出 Markdown 代码块。',
       '请总结这份思维导图文档。标题：' + (title || '未命名') + '\n\n文档大纲：\n' + outline,
       700
@@ -57,7 +70,8 @@ export function registerAiRoutes(app) {
     const instruction = String(body.instruction || '').trim().slice(0, 4000);
     const fullDocumentText = buildDocumentText(content, title);
     const promptText = fullDocumentText.slice(0, 120000);
-    const ai = await askAI(
+    const ai = await ask(
+      user, 'report',
       '你是 Nous Canvas 的中文思维导图报告助手。输入是从导图展开的完整文本，包含结构、节点详情、帖子全文、引用、标签和扩展字段。' +
       '请把这些原本镶嵌在图中的全部信息转化为结构清晰的 Markdown 报告；不要遗漏帖子、标签、引用和重要分支；只基于输入内容，不编造。' +
       '使用标题、列表、引用等 Markdown；不要输出代码块包裹整份报告。',
@@ -77,7 +91,8 @@ export function registerAiRoutes(app) {
     const body = req.body || {};
     const text = String(body.text || '').trim().slice(0, 20000);
     if (text.length < 2) return reply.code(400).send({ error: 'text required' });
-    const ai = await askAI(
+    const ai = await ask(
+      user, 'mindmap',
       '你是中文思维导图整理助手。把用户输入整理成树形结构，只输出严格 JSON，不要解释，不要 Markdown 代码块。格式：{"title":"中心主题","children":[{"text":"分支","children":[{"text":"子分支","children":[]}]}]}。',
       '请整理以下文字：\n' + text,
       1600
@@ -103,7 +118,8 @@ export function registerAiRoutes(app) {
     if (!aiApiKey) return reply.code(503).send({ error: 'AI is not configured' });
     const source = JSON.stringify(content);
     if (source.length > 120000) return reply.code(413).send({ error: 'document too large for AI edit' });
-    const ai = await askAI(
+    const ai = await ask(
+      user, 'edit',
       '你是思维导图编辑助手。根据用户指令直接修改当前文档。只输出修改后的完整文档 JSON，不要解释，不要 Markdown 代码块。' +
       '必须保持 {"rootId":"...","nodes":{...}} 结构；每个节点包含 id、parentId、text、children、refs、collapsed、post。' +
       '规则：保留未被要求修改的节点 id、parentId 和内容；新增节点使用唯一 id；删除节点时同步从父节点 children 中移除；' +

@@ -60,6 +60,11 @@
   @media (max-width: 900px) { #hudbar { display: none; } }
   #userBox .uname { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #userBox button { padding: 2px 8px; font-size: 12px; }
+  /* Admin dashboard entry: only rendered for accounts in NOUSCANVAS_ADMIN_EMAILS. */
+  #userBox .admin-link { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px;
+    color: var(--muted); font-size: 12px; white-space: nowrap; }
+  #userBox .admin-link:hover { color: var(--ink); border-color: #cbd5e1; text-decoration: none; }
+  #userBox .admin-link[hidden] { display: none; }
   /* Sandbox (guest) chrome: replaces #logoutBtn inside #userBox while /try has no account. */
   #guestBadge { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
   #guestBadge[hidden] { display: none; }
@@ -480,6 +485,7 @@
           </div>
         </div>
       </span>
+      <a id="adminLink" class="admin-link" href="/admin" data-i18n="管理后台" data-i18n-title="管理后台：用户、文档与 AI 调用统计" title="管理后台：用户、文档与 AI 调用统计" hidden>管理后台</a>
       <span id="userName" class="uname"></span>
       <button id="logoutBtn" data-i18n="退出" data-i18n-title="退出登录" title="退出登录">退出</button>
     </div>

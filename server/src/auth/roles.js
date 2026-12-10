@@ -1,6 +1,7 @@
 // Account roles and the user shape exposed to clients.
 import { adminEmails } from '../config.js';
 import { db } from '../db.js';
+import { currentUser } from './session.js';
 import { normalizeEmail } from '../lib/util.js';
 
 /**
@@ -56,4 +57,15 @@ export function applyAdminFlag(user) {
   db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').run(wanted, user.id);
   user.isAdmin = !!wanted;
   return true;
+}
+
+/**
+ * Route guard for admin-only handlers: 401 when signed out, 403 when the
+ * account is not an admin. Callers `if (!user) return;`.
+ */
+export function requireAdmin(req, reply) {
+  const user = currentUser(req);
+  if (!user) { reply.code(401).send({ error: 'authentication required' }); return null; }
+  if (!user.isAdmin) { reply.code(403).send({ error: 'admin only' }); return null; }
+  return user;
 }

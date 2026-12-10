@@ -24,6 +24,7 @@ python3 -m http.server 8080 --directory web
 |---|---|
 | `index.html` | 编辑器页与全部面板/弹窗 DOM |
 | `landing.html` + `landing.js` | 未登录介绍页 |
+| `admin.html` + `admin.js` | 管理员统计页 `/admin`（仅 `NOUSCANVAS_ADMIN_EMAILS`；数据来自 `GET /api/admin/stats`） |
 | `core.js` | 纯逻辑内核（全局 `MM`）：模型、实例树、投影、布局、Diff、命令、History |
 | `app.js` | Canvas 渲染、交互、自动保存、WebSocket/CRDT、版本与 AI 面板 |
 | `i18n.js` | 中英文文案，`window.T()`；缺失翻译回退中文源文案 |

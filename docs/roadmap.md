@@ -18,6 +18,7 @@
 - AI：摘要/报告/文字转导图/自然语言编辑，本地规则兜底，可整体关闭。
 - 试用沙盒 `/try`（创建、复用、额度、原地升级、过期清理）与介绍首页。
 - 运维：`npm run backup`、`npm run restore:drill`、Docker 镜像。
+- 管理员统计页 `/admin`：用户/文档存量与增长、AI 调用次数与 token（`ai_calls` 落库）。
 - 质量：内核自测 + 10 组 HTTP/WS 冒烟测试（见 `architecture.md` 第 11 节）。
 
 ## 下一步

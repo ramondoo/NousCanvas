@@ -26,6 +26,16 @@ const AI_API_STYLES = {
     readText: (json) => {
       const message = json && json.choices && json.choices[0] && json.choices[0].message;
       return message && typeof message.content === 'string' ? message.content : '';
+    },
+    // OpenAI-compatible APIs report usage.prompt_tokens / completion_tokens.
+    readUsage: (json) => {
+      const u = json && json.usage;
+      if (!u) return null;
+      return {
+        promptTokens: u.prompt_tokens,
+        completionTokens: u.completion_tokens,
+        totalTokens: u.total_tokens
+      };
     }
   },
   anthropic: {
@@ -47,7 +57,21 @@ const AI_API_STYLES = {
     readText: (json) => (json && Array.isArray(json.content)
       ? json.content.filter((part) => part && part.type === 'text' && typeof part.text === 'string')
         .map((part) => part.text).join('')
-      : '')
+      : ''),
+    // Anthropic reports usage.input_tokens / output_tokens (no total).
+    readUsage: (json) => {
+      const u = json && json.usage;
+      if (!u) return null;
+      const promptTokens = u.input_tokens;
+      const completionTokens = u.output_tokens;
+      return {
+        promptTokens,
+        completionTokens,
+        totalTokens: Number.isFinite(promptTokens) && Number.isFinite(completionTokens)
+          ? promptTokens + completionTokens
+          : null
+      };
+    }
   }
 };
 
@@ -98,7 +122,11 @@ function postJson(url, payload, timeout, extraHeaders) {
       res.on('data', (chunk) => { data += chunk; });
       res.on('end', () => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          reject(new Error('AI http ' + res.statusCode + (data ? ': ' + data.replace(/\s+/g, ' ').slice(0, 200) : '')));
+          const err = new Error('AI http ' + res.statusCode +
+            (data ? ': ' + data.replace(/\s+/g, ' ').slice(0, 200) : ''));
+          // Kept on the error so the call log can record the upstream status.
+          err.status = res.statusCode;
+          reject(err);
           return;
         }
         try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
@@ -112,11 +140,20 @@ function postJson(url, payload, timeout, extraHeaders) {
 }
 
 /**
- * Ask the configured provider. Always resolves: a missing key, timeout or
- * upstream error returns null so callers can fall back to local rules.
+ * Ask the configured provider. Always resolves; callers fall back to the local
+ * rules when `ok` is false. The result carries the provider-reported token usage
+ * and latency so the route can append it to the `ai_calls` log.
+ *
+ * `skipped` is true when no key is configured (AI off): no request was made, so
+ * the caller must not log a call.
  */
 export async function askAI(system, user, maxTokens) {
-  if (!aiApiKey) return null;
+  const startedAt = Date.now();
+  const base = { style: aiApiStyle, model: aiModel };
+  if (!aiApiKey) {
+    return { ok: false, skipped: true, text: '', status: null, error: null, durationMs: 0,
+      promptTokens: null, completionTokens: null, totalTokens: null, ...base };
+  }
   try {
     const json = await postJson(
       aiApi.endpoint(aiBaseUrl),
@@ -125,10 +162,33 @@ export async function askAI(system, user, maxTokens) {
       aiApi.headers(aiApiKey)
     );
     const text = aiApi.readText(json);
-    return text ? String(text) : null;
+    const usage = aiApi.readUsage(json) || {};
+    return {
+      ok: !!(text && String(text).trim()),
+      skipped: false,
+      text: text ? String(text) : '',
+      status: 200,
+      error: null,
+      durationMs: Date.now() - startedAt,
+      promptTokens: usage.promptTokens == null ? null : usage.promptTokens,
+      completionTokens: usage.completionTokens == null ? null : usage.completionTokens,
+      totalTokens: usage.totalTokens == null ? null : usage.totalTokens,
+      ...base
+    };
   } catch (e) {
-    console.warn('[nouscanvas] ai request failed (style=' + aiApiStyle + ' model=' + aiModel + '): ' +
-      (e && e.message ? e.message : e));
-    return null;
+    const message = e && e.message ? e.message : String(e);
+    console.warn('[nouscanvas] ai request failed (style=' + aiApiStyle + ' model=' + aiModel + '): ' + message);
+    return {
+      ok: false,
+      skipped: false,
+      text: '',
+      status: e && Number.isFinite(e.status) ? e.status : null,
+      error: message,
+      durationMs: Date.now() - startedAt,
+      promptTokens: null,
+      completionTokens: null,
+      totalTokens: null,
+      ...base
+    };
   }
 }

@@ -13,6 +13,7 @@ import {
 import { oauthProviderList } from './services/oauth.js';
 import { sweepGuests } from './services/guest.js';
 import { sweepUnverifiedAccounts } from './services/users.js';
+import { sweepAiCalls } from './services/ai-usage.js';
 
 const app = await createApp();
 await app.listen({ port, host: '0.0.0.0' });
@@ -61,3 +62,13 @@ const unverifiedSweepTimer = setInterval(() => {
 unverifiedSweepTimer.unref();
 console.log('[auth] unverified accounts expire after ' + UNVERIFIED_TTL_HOURS + 'h'
   + '; third-party providers: ' + (oauthProviderList().map((p) => p.id).join(', ') || 'none'));
+
+// AI call history is only used for the admin dashboard; prune it at startup so a
+// long-running server does not accumulate rows forever.
+try {
+  const removed = sweepAiCalls();
+  if (removed) console.log('[ai-usage] pruned ' + removed + ' AI call row(s) older than the retention window');
+} catch (e) {
+  console.error('[ai-usage] startup sweep failed: ' + (e && e.message ? e.message : e));
+}
+

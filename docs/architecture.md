@@ -52,10 +52,10 @@
 | `lib/` | id/哈希/Cookie 解析；日志接缝；文档结构校验 |
 | `security/` | 可信 Host、`publicBase`、WS Origin；限流；安全响应头 |
 | `auth/` | 密码（scrypt）、会话、角色、验证邮件 |
-| `services/` | access / documents / versions / uploads / users / guest / oauth |
+| `services/` | access / documents / versions / uploads / users / guest / oauth / ai-usage / admin-stats |
 | `realtime/` | `bus`（房间与广播）、`crdt`（Y.Doc 与落库）、`ws`（协议处理） |
-| `ai/` | 供应商客户端（OpenAI/Anthropic 方言）+ 本地兜底与结果清洗 |
-| `routes/` | auth / oauth / guest / documents / versions / ai / system |
+| `ai/` | 供应商客户端（OpenAI/Anthropic 方言，`askAI` 返回文本 + 用量）+ 本地兜底与结果清洗 |
+| `routes/` | auth / oauth / guest / documents / versions / ai / admin / system |
 
 依赖只能自上而下：
 
@@ -77,6 +77,7 @@ db → config
 |---|---|
 | `index.html` | 编辑器页：工具栏、面包屑、HUD、全部弹窗/面板 DOM |
 | `landing.html` + `landing.js` | 未登录介绍页（功能、试用、登录/注册、订阅占位） |
+| `admin.html` + `admin.js` | 管理员统计页 `/admin`：KPI 卡片、增长曲线（内联 SVG）、AI 调用明细 |
 | `core.js` | 纯逻辑内核（全局 `MM`）：模型、实例树、投影、布局、Diff、命令、History |
 | `app.js` | 渲染与交互（全局状态 `state`）、自动保存、WS/CRDT、版本、AI、账号 UI |
 | `i18n.js` | 中英文文案，`window.T()`；缺失翻译回退中文源文案 |
@@ -134,6 +135,7 @@ npm run build:all   # → web/vendor/milkdown.js + crdt.js
 | `oauth_states` | OAuth state（只存哈希，一次性、10 分钟过期） |
 | `email_verification_tokens` | 邮箱验证令牌（只存哈希，24 小时） |
 | `feedback` | 用户反馈（沙盒过期后仍保留） |
+| `ai_calls` | 每次 AI 调用：用户、功能（kind）、方言/模型、成功与否、上游状态码、token、耗时、错误 |
 
 上传文件平铺在 `server/data/uploads/`，**文件名就是 `uploads.id`**；`GET /uploads/:file` 先查表拿到 `document_id`，再做成员校验，因此路径本身不承载权限。
 
@@ -256,6 +258,9 @@ S→C  { type: "error", error }
 
 角色不落库，由 `is_guest` / `is_admin` / `email_verified` 计算（`auth/roles.js`）。
 
+`admin` 目前只多出两个入口，没有其它特权：页面 `GET /admin`（非管理员 302 回 `/`）与
+`GET /api/admin/stats`（未登录 401、非管理员 403）。数据来自 `services/admin-stats.js` 的只读聚合。
+
 ### 6.2 会话与邮箱验证
 
 - 注册：`POST /api/auth/register`，邮箱小写归一、用户名/邮箱唯一、密码 8–200 位，`scrypt` + 随机盐。
@@ -360,6 +365,7 @@ POST /api/documents/:docId/versions/:id/restore   恢复该版本（见 7.5）
 - 超时 20s，失败只记日志并回落到本地规则；`AI_DISABLED=1` 完全关闭外部调用。
 - AI 修改结果必须通过结构清洗（`normalizeAIDoc`）：保留键过滤、断链修复、父子关系校验、去环，失败返回 502。
 - 沙盒默认禁用 AI（`NOUSCANVAS_GUEST_AI=0`）；每个账号 30 次 / 5 分钟。
+- 每次上游调用都写入 `ai_calls`（`services/ai-usage.js`）：功能、方言/模型、成功与否、上游状态码、token、耗时、错误摘要。`ok` 表示「拿到了可用文本」，超时/报错/空回复都算失败；上游没返回用量时 token 为空。AI 关闭（无密钥）不记录，避免统计里出现没发生的调用。启动时清理 180 天前的记录。
 - 提示词与本地兜底都在 `ai/fallback.js`，便于单独调整。
 
 ## 9. API 一览
@@ -371,6 +377,7 @@ POST /api/documents/:docId/versions/:id/restore   恢复该版本（见 7.5）
   GET  /                      未登录/访客 → landing.html；正式账号 → 编辑器
   GET  /app                   编辑器页（未登录 302 到 /）
   GET  /try                   编辑器页（前端创建/复用一个沙盒会话）
+  GET  /admin                 管理员统计页（非管理员 302 到 /）
 
 账号
   POST /api/auth/register
@@ -407,6 +414,12 @@ POST /api/documents/:docId/versions/:id/restore   恢复该版本（见 7.5）
 
 AI
   POST /api/ai/summary | /report | /mindmap | /edit
+
+管理（仅 NOUSCANVAS_ADMIN_EMAILS；未登录 401、非管理员 403）
+  GET /api/admin/stats?days=30
+      用户（总数/已验证/未验证/沙盒/管理员/近 7 天登录）、文档、版本、图片、反馈、
+      AI 调用（总量/失败/今日/近 7 天/token/平均耗时/按功能），
+      以及最近 N 天（1–365，默认 30）按本地日期聚合的增长曲线
 ```
 
 ## 10. 资源限额与限流
@@ -434,6 +447,7 @@ npm run test:email-off  # 关闭邮箱验证时的注册/登录/重发
 npm run test:guest      # 沙盒创建/复用、限制、额度、升级、过期清理
 npm run test:oauth      # 第三方登录、账号关联、四种角色、过期清理
 npm run test:ai         # OpenAI/Anthropic 两种方言与自动推断
+npm run test:admin      # /admin 访问控制、统计聚合、ai_calls 成功/失败记录
 npm run test:landing    # 首页、/app、/try 与登录后入口
 npm run test:uploads    # 上传/删除、启动对账、未引用文件移入 orphans
 
@@ -453,6 +467,7 @@ NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:crdt
 - 单机单进程：没有多副本/集群，备份需自行定时（见 `backup.md`）。
 - 桌面浏览器体验最佳，移动端未适配。
 - 没有找回密码、成员移除/转让、文档回收站。
+- 管理页的 AI 历史从引入 `ai_calls` 的版本开始；`documents` 没有 `created_at`，所以文档增长按 `updated_at`（最后修改）统计，只反映存量而不是严格的新建数。
 - 帖子编辑器尚未与 `Y.Text` 双向绑定；远端改动正在编辑的帖子时需重开。
 - 离线缓存用 localStorage，大文档后续应换 IndexedDB。
 - 只提供多文档 API；没有单文档兼容接口，也没有旧数据迁移层。

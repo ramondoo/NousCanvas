@@ -11,6 +11,7 @@ import { registerSecurityHeaders } from './security/headers.js';
 import { reconcileUploads } from './services/uploads.js';
 import { attachWebSocket } from './realtime/ws.js';
 import { registerAiRoutes } from './routes/ai.js';
+import { registerAdminRoutes } from './routes/admin.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerDocumentRoutes } from './routes/documents.js';
 import { registerGuestRoutes } from './routes/guest.js';
@@ -37,6 +38,7 @@ export async function createApp() {
   registerDocumentRoutes(app);
   registerVersionRoutes(app);
   registerAiRoutes(app);
+  registerAdminRoutes(app);
 
   await app.register(fastifyStatic, { root: webDir, prefix: '/' });
   app.setNotFoundHandler((req, reply) => {

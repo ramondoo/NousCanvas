@@ -135,6 +135,28 @@ db.exec(`CREATE TABLE IF NOT EXISTS feedback (
   created_at INTEGER NOT NULL
 );`);
 
+// One row per AI provider attempt. Rate limiting lives in memory only, so this
+// table is the single history of AI spend: who asked, which feature, how many
+// tokens the provider reported and how long it took. `ok` means "the provider
+// returned usable text"; empty replies and upstream errors count as failures.
+db.exec(`CREATE TABLE IF NOT EXISTS ai_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT,
+  kind TEXT NOT NULL,
+  style TEXT,
+  model TEXT,
+  ok INTEGER NOT NULL,
+  status INTEGER,
+  prompt_tokens INTEGER,
+  completion_tokens INTEGER,
+  total_tokens INTEGER,
+  duration_ms INTEGER NOT NULL,
+  error TEXT,
+  created_at INTEGER NOT NULL
+);`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_ai_calls_created ON ai_calls(created_at)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_ai_calls_user ON ai_calls(user_id, created_at)');
+
 // ---- shared document queries --------------------------------------------
 /** Current revision counter of a document (0 when it does not exist). */
 export function currentRevision(docId) {

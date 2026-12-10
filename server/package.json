@@ -15,6 +15,7 @@
     "test:uploads": "node test/uploads-smoke.mjs",
     "test:oauth": "node test/oauth-smoke.mjs",
     "test:landing": "node test/landing-smoke.mjs",
+    "test:admin": "node test/admin-smoke.mjs",
     "backup": "node scripts/backup.mjs",
     "restore:drill": "node scripts/restore-drill.mjs"
   },

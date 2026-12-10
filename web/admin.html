@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title data-i18n="管理后台 · Nous Canvas">管理后台 · Nous Canvas</title>
+<meta name="robots" content="noindex, nofollow" />
+<style>
+  :root { --bg:#f8fafc; --panel:#fff; --line:#e2e8f0; --ink:#0f172a; --muted:#64748b;
+    --accent:#2563eb; --accent-dark:#1d4ed8; --soft:#eff6ff; --ok:#16a34a; --warn:#b45309; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .ad-top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 18px;
+    padding: 12px 28px; background: rgba(248,250,252,.9); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line); }
+  .ad-brand { font-weight: 800; font-size: 18px; letter-spacing: -.4px; }
+  .ad-brand span { color: var(--accent); }
+  .ad-nav { display: flex; align-items: center; gap: 16px; margin-left: auto; font-size: 13px; color: var(--muted); }
+  .ad-nav a { color: var(--muted); font-weight: 600; }
+  .ad-nav a:hover { color: var(--ink); text-decoration: none; }
+  .ad-who { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ad-who:empty { display: none; }
+  .ad-lang { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+  .ad-lang:hover { color: var(--ink); }
+  .ad-main { max-width: 1200px; margin: 0 auto; padding: 28px 24px 64px; }
+  .ad-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; margin-bottom: 20px; }
+  .ad-head h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -.5px; }
+  .ad-sub { margin: 0; color: var(--muted); font-size: 12px; }
+  .ad-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; font-size: 13px; }
+  .ad-range { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  .ad-range select, .ad-tools button { min-height: 32px; padding: 0 10px; border: 1px solid var(--line);
+    border-radius: 7px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+  .ad-tools button:hover, .ad-range select:hover { border-color: #cbd5e1; }
+  .ad-tools button[disabled] { opacity: .55; cursor: progress; }
+  .ad-status { color: var(--muted); font-size: 12px; min-width: 96px; }
+  .ad-status.error { color: #b91c1c; }
+  .ad-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .ad-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .ad-card-label { color: var(--muted); font-size: 12px; }
+  .ad-card-value { font-size: 26px; font-weight: 800; letter-spacing: -.8px; line-height: 1.3; }
+  .ad-card-sub { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; color: var(--muted); font-size: 11px; }
+  .ad-card-sub em { font-style: normal; }
+  .ad-card-sub b { color: var(--ink); font-weight: 700; }
+  .ad-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .ad-chart { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .ad-chart figcaption { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; font-size: 13px; }
+  .ad-chart figcaption span { margin-left: auto; color: var(--muted); font-size: 11px; }
+  .ad-plot svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .ad-plot .ad-grid { stroke: var(--line); stroke-width: 1; }
+  .ad-plot .ad-axis { fill: var(--muted); font-size: 9px; }
+  .ad-plot .ad-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .ad-plot .ad-area { fill: var(--soft); stroke: none; }
+  .ad-plot .ad-bar { fill: var(--accent); opacity: .85; }
+  .ad-table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .ad-table-wrap h2 { margin: 0 0 8px; font-size: 14px; }
+  .ad-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .ad-table th, .ad-table td { padding: 7px 8px; border-bottom: 1px solid #f1f5f9; text-align: right; }
+  .ad-table th:first-child, .ad-table td:first-child { text-align: left; }
+  .ad-table th { color: var(--muted); font-weight: 600; }
+  .ad-table tbody tr:last-child td { border-bottom: none; }
+  .ad-empty { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  .ad-notes { margin-top: 16px; color: var(--muted); font-size: 11px; line-height: 1.7; }
+  .ad-notes p { margin: 0 0 2px; }
+  .ad-notes p:empty { display: none; }
+</style>
+</head>
+<body>
+<header class="ad-top">
+  <div class="ad-brand">Nous <span>Canvas</span></div>
+  <nav class="ad-nav">
+    <span class="ad-who" id="adWho"></span>
+    <a href="/" data-i18n="返回画布">返回画布</a>
+    <button type="button" class="ad-lang" id="adLang">English</button>
+  </nav>
+</header>
+<main class="ad-main">
+  <div class="ad-head">
+    <div>
+      <h1 data-i18n="管理后台">管理后台</h1>
+      <p class="ad-sub" id="adUpdated">正在加载…</p>
+    </div>
+    <div class="ad-tools">
+      <label class="ad-range"><span data-i18n="时间范围">时间范围</span>
+        <select id="adRange">
+          <option value="7" data-i18n="近 7 天">近 7 天</option>
+          <option value="30" selected data-i18n="近 30 天">近 30 天</option>
+          <option value="90" data-i18n="近 90 天">近 90 天</option>
+        </select>
+      </label>
+      <button type="button" id="adRefresh" data-i18n="刷新">刷新</button>
+      <span class="ad-status" id="adStatus" role="status" aria-live="polite"></span>
+    </div>
+  </div>
+
+  <section class="ad-cards">
+    <article class="ad-card">
+      <div class="ad-card-label" data-i18n="用户总数">用户总数</div>
+      <div class="ad-card-value" id="adUsersTotal">–</div>
+      <div class="ad-card-sub">
+        <span><em data-i18n="已验证">已验证</em> <b id="adUsersVerified">–</b></span>
+        <span><em data-i18n="未验证">未验证</em> <b id="adUsersUnverified">–</b></span>
+        <span><em data-i18n="试用沙盒">试用沙盒</em> <b id="adUsersGuests">–</b></span>
+      </div>
+    </article>
+    <article class="ad-card">
+      <div class="ad-card-label" data-i18n="管理员">管理员</div>
+      <div class="ad-card-value" id="adUsersAdmins">–</div>
+      <div class="ad-card-sub">
+        <span><em data-i18n="近 7 天登录">近 7 天登录</em> <b id="adUsersActive">–</b></span>
+      </div>
+    </article>
+    <article class="ad-card">
+      <div class="ad-card-label" data-i18n="文档总数">文档总数</div>
+      <div class="ad-card-value" id="adDocsTotal">–</div>
+      <div class="ad-card-sub">
+        <span><em data-i18n="版本总数">版本总数</em> <b id="adVersionsTotal">–</b></span>
+      </div>
+    </article>
+    <article class="ad-card">
+      <div class="ad-card-label" data-i18n="图片总数">图片总数</div>
+      <div class="ad-card-value" id="adUploadsTotal">–</div>
+      <div class="ad-card-sub">
+        <span><em data-i18n="反馈总数">反馈总数</em> <b id="adFeedbackTotal">–</b></span>
+      </div>
+    </article>
+    <article class="ad-card">
+      <div class="ad-card-label" data-i18n="AI 调用总量">AI 调用总量</div>
+      <div class="ad-card-value" id="adAiTotal">–</div>
+      <div class="ad-card-sub">
+        <span><em data-i18n="今日">今日</em> <b id="adAiToday">–</b></span>
+        <span><em data-i18n="近 7 天">近 7 天</em> <b id="adAi7d">–</b></span>
+        <span><em data-i18n="失败">失败</em> <b id="adAiFailed">–</b></span>
+      </div>
+    </article>
+    <article class="ad-card">
+      <div class="ad-card-label" data-i18n="消耗 token">消耗 token</div>
+      <div class="ad-card-value" id="adAiTokens">–</div>
+      <div class="ad-card-sub">
+        <span><em data-i18n="输入">输入</em> <b id="adAiPrompt">–</b></span>
+        <span><em data-i18n="输出">输出</em> <b id="adAiCompletion">–</b></span>
+        <span><em data-i18n="平均耗时">平均耗时</em> <b id="adAiAvg">–</b></span>
+      </div>
+    </article>
+  </section>
+
+  <section class="ad-charts" id="adCharts" hidden>
+    <figure class="ad-chart">
+      <figcaption><b data-i18n="用户增长（累计）">用户增长（累计）</b><span id="adUsersDelta"></span></figcaption>
+      <div class="ad-plot" id="adChartUsers"></div>
+    </figure>
+    <figure class="ad-chart">
+      <figcaption><b data-i18n="文档活跃（累计，按最后修改）">文档活跃（累计，按最后修改）</b><span id="adDocsDelta"></span></figcaption>
+      <div class="ad-plot" id="adChartDocs"></div>
+    </figure>
+    <figure class="ad-chart">
+      <figcaption><b data-i18n="每日 AI 调用">每日 AI 调用</b><span id="adAiDelta"></span></figcaption>
+      <div class="ad-plot" id="adChartAi"></div>
+    </figure>
+  </section>
+
+  <section class="ad-table-wrap">
+    <h2 data-i18n="AI 调用明细">AI 调用明细</h2>
+    <table class="ad-table">
+      <thead>
+        <tr>
+          <th data-i18n="功能">功能</th>
+          <th data-i18n="调用次数">调用次数</th>
+          <th data-i18n="失败">失败</th>
+          <th data-i18n="消耗 token">消耗 token</th>
+          <th data-i18n="平均耗时">平均耗时</th>
+        </tr>
+      </thead>
+      <tbody id="adAiKinds"></tbody>
+    </table>
+    <p class="ad-empty" id="adAiEmpty" hidden data-i18n="还没有 AI 调用记录。">还没有 AI 调用记录。</p>
+  </section>
+
+  <section class="ad-notes">
+    <p id="adAiSince"></p>
+    <p data-i18n="试用沙盒与未验证账号到期会自动删除，所以用户数量是当前存量；曲线按服务器本地日期汇总。">试用沙盒与未验证账号到期会自动删除，所以用户数量是当前存量；曲线按服务器本地日期汇总。</p>
+    <p data-i18n="AI 调用按功能记录次数、token 与耗时；上游未返回用量时 token 记为空。">AI 调用按功能记录次数、token 与耗时；上游未返回用量时 token 记为空。</p>
+  </section>
+</main>
+<script src="/i18n.js"></script>
+<script src="/admin.js"></script>
+</body>
+</html>

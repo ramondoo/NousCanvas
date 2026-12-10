@@ -2786,6 +2786,9 @@
     if (hb) hb.disabled = !state.doc;
     var u = document.getElementById('userName');
     if (u) u.textContent = state.user ? state.user.username : '';
+    // Admins (NOUSCANVAS_ADMIN_EMAILS) get a link to the stats dashboard.
+    var adminLink = document.getElementById('adminLink');
+    if (adminLink) adminLink.hidden = !(state.user && state.user.isAdmin);
     var st = document.getElementById('shareTitle');
     if (st) st.textContent = state.docTitle || '';
     // Browser tab title: "Nous Canvas · <文档名>" (or just "Nous Canvas" with no document).
