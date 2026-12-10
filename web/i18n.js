@@ -24,6 +24,9 @@
   var EN = {};
   Object.assign(EN, {
     /* ---------------- top bar / chrome ---------------- */
+    'Nous Canvas — 在线协作思维导图': 'Nous Canvas — Collaborative Mind Maps',
+    '切换为英文': 'Switch to English',
+    '切换为中文': 'Switch to Chinese',
     '文件': 'File',
     '文件：新建、我的文档、分享当前文档': 'File: new document, my documents, share current document',
     '文件 · {title}': 'File · {title}',
@@ -638,7 +641,16 @@
     if (next !== 'zh' && next !== 'en') return;
     if (next === lang) return;
     remember(next);
-    location.reload();
+    // Drop an explicit ?lang= from the URL, otherwise the query would win over
+    // the saved choice on the next load and the toggle would appear to do
+    // nothing.
+    try {
+      var url = new URL(location.href);
+      url.searchParams.delete('lang');
+      location.replace(url.toString());
+    } catch (e) {
+      location.reload();
+    }
   }
 
   document.documentElement.lang = HTML_LANG[lang] || lang;

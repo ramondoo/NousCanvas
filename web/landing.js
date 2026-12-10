@@ -156,6 +156,16 @@
     }
   }
   function init() {
+    // The landing page needs its own language switch; the editor exposes one in
+    // its Help menu, but visitors may never reach the editor.
+    var langBtn = $('lpLang');
+    if (langBtn && window.MMI18N) {
+      var isEnglish = window.MMI18N.lang === 'en';
+      langBtn.textContent = isEnglish ? '中文' : 'English';
+      langBtn.title = isEnglish ? T('切换为中文') : T('切换为英文');
+      langBtn.setAttribute('aria-label', langBtn.title);
+      langBtn.addEventListener('click', function () { window.MMI18N.toggle(); });
+    }
     var form = $('lpForm');
     if (form) form.addEventListener('submit', submit);
     var tabs = document.querySelectorAll('[data-mode]');

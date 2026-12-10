@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Nous Canvas — 在线协作思维导图 · Collaborative Mind Maps</title>
+<title data-i18n="Nous Canvas — 在线协作思维导图">Nous Canvas — 在线协作思维导图</title>
 <meta name="description" content="Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、版本历史与文档分享。先试用，再注册。" />
 <meta name="keywords" content="思维导图,在线思维导图,协作思维导图,CRDT,AI,mind map,collaboration,Nous Canvas" />
 <link rel="canonical" href="/" />
@@ -25,6 +25,9 @@
   .lp-nav a { color: var(--muted); }
   .lp-nav a:hover { color: var(--ink); text-decoration: none; }
   .lp-nav .lp-try { color: var(--accent); font-weight: 600; }
+  .lp-nav .lp-lang { padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px;
+    background: #fff; color: var(--muted); font: inherit; cursor: pointer; }
+  .lp-nav .lp-lang:hover { color: var(--ink); border-color: #cbd5e1; }
   .lp-main { max-width: 1160px; margin: 0 auto; padding: 0 24px 70px; }
   .lp-hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(340px, .85fr);
     gap: 46px; align-items: start; padding: 64px 0 44px; }
@@ -112,6 +115,7 @@
     <a href="#features" data-i18n="功能">功能</a>
     <a href="#pricing" data-i18n="订阅">订阅</a>
     <a href="#login" data-i18n="登录">登录</a>
+    <button type="button" class="lp-lang" id="lpLang">English</button>
     <a class="lp-try" href="/try" data-i18n="先试用，无需注册">先试用，无需注册</a>
   </nav>
 </header>
@@ -250,8 +254,8 @@
     <a href="#login" data-i18n="登录">登录</a>
   </nav>
 </footer>
-<script src="./i18n.js?v=p5v26"></script>
-<script src="./landing.js?v=p5v26"></script>
+<script src="./i18n.js?v=p5v27"></script>
+<script src="./landing.js?v=p5v27"></script>
 </body>
 </html>
 
