@@ -87,7 +87,8 @@
   .lp-card p { margin: 0; font-size: 13px; color: var(--muted); }
   .lp-card .lp-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px;
     margin-bottom: 10px; border-radius: 8px; background: var(--soft); color: var(--accent); font-size: 15px; }
-  .lp-price { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .lp-price { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 1100px) { .lp-price { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .lp-plan { display: flex; flex-direction: column; gap: 10px; background: var(--panel);
     border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
   .lp-plan.featured { border-color: var(--accent); box-shadow: 0 12px 30px rgba(37,99,235,.12); }
@@ -96,7 +97,7 @@
   .lp-plan .lp-amount small { font-size: 12px; color: var(--muted); font-weight: 500; letter-spacing: 0; }
   .lp-plan ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
   .lp-plan li::before { content: "·"; color: var(--accent); font-weight: 800; margin-right: 8px; }
-  .lp-plan .lp-btn { width: 100%; }
+  .lp-plan .lp-btn { width: 100%; margin-top: auto; }
   .lp-soon { font-size: 11px; color: var(--accent); font-weight: 700; }
   .lp-footer { max-width: 1160px; margin: 0 auto; padding: 26px 24px 40px; color: var(--muted);
     font-size: 12px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
@@ -208,26 +209,37 @@
   <section class="lp-section" id="pricing">
     <div class="lp-section-head">
       <h2 data-i18n="订阅计划">订阅计划</h2>
-      <p data-i18n="现在可以免费试用；付费计划还在准备中，先留个位置，上线后会在这里公布。">现在可以免费试用；付费计划还在准备中，先留个位置，上线后会在这里公布。</p>
+      <p data-i18n="免费注册即可长期保存；Professional 与 Team 计划还在准备中，上线后会在这里公布。">免费注册即可长期保存；Professional 与 Team 计划还在准备中，上线后会在这里公布。</p>
     </div>
     <div class="lp-price">
       <div class="lp-plan">
         <h3 data-i18n="试用">试用</h3>
         <div class="lp-amount">¥0 <small data-i18n="无需信用卡">无需信用卡</small></div>
         <ul>
-          <li data-i18n="2 小时完整画布">2 小时完整画布</li>
+          <li data-i18n="免登录试用，2 小时有效期">免登录试用，2 小时有效期</li>
           <li data-i18n="可原地升级为正式账号">可原地升级为正式账号</li>
           <li data-i18n="邀请、附件与 AI 需注册后使用">邀请、附件与 AI 需注册后使用</li>
         </ul>
         <a class="lp-btn" href="/try" data-i18n="立即试用">立即试用</a>
       </div>
+      <div class="lp-plan">
+        <h3 data-i18n="免费">免费</h3>
+        <div class="lp-amount">¥0 <small data-i18n="注册即用">注册即用</small></div>
+        <ul>
+          <li data-i18n="完成注册即可使用">完成注册即可使用</li>
+          <li data-i18n="数据长期保存">数据长期保存</li>
+          <li data-i18n="AI 整理与生成基础额度">AI 整理与生成基础额度</li>
+        </ul>
+        <a class="lp-btn" href="#login" data-mode="register" data-i18n="免费注册">免费注册</a>
+      </div>
       <div class="lp-plan featured">
-        <h3 data-i18n="个人">个人</h3>
+        <h3 data-i18n="专业版">专业版</h3>
         <div class="lp-amount"><span class="lp-soon" data-i18n="即将推出">即将推出</span></div>
         <ul>
+          <li data-i18n="更大的 AI 整理与生成额度">更大的 AI 整理与生成额度</li>
           <li data-i18n="更多文档与历史版本">更多文档与历史版本</li>
-          <li data-i18n="AI 整理与生成额度">AI 整理与生成额度</li>
-          <li data-i18n="个人云同步">个人云同步</li>
+          <li data-i18n="模板与高级导出（规划中）">模板与高级导出（规划中）</li>
+          <li data-i18n="优先体验新功能">优先体验新功能</li>
         </ul>
         <button class="lp-btn" type="button" disabled data-i18n="敬请期待">敬请期待</button>
       </div>
@@ -235,9 +247,10 @@
         <h3 data-i18n="团队">团队</h3>
         <div class="lp-amount"><span class="lp-soon" data-i18n="即将推出">即将推出</span></div>
         <ul>
-          <li data-i18n="成员与权限管理">成员与权限管理</li>
+          <li data-i18n="团队成员与权限管理">团队成员与权限管理</li>
           <li data-i18n="团队共享空间">团队共享空间</li>
           <li data-i18n="审计与备份策略">审计与备份策略</li>
+          <li data-i18n="团队 AI 额度">团队 AI 额度</li>
         </ul>
         <button class="lp-btn" type="button" disabled data-i18n="敬请期待">敬请期待</button>
       </div>
@@ -254,8 +267,8 @@
     <a href="#login" data-i18n="登录">登录</a>
   </nav>
 </footer>
-<script src="./i18n.js?v=p5v27"></script>
-<script src="./landing.js?v=p5v27"></script>
+<script src="./i18n.js?v=p5v28"></script>
+<script src="./landing.js?v=p5v28"></script>
 </body>
 </html>
 
