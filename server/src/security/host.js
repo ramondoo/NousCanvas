@@ -58,10 +58,12 @@ export function publicBase(req) {
  * defeats cross-site WebSocket hijacking even if the cookie policy changes.
  * Non-browser clients (smoke tests, sync tools) send no Origin.
  *
- * Allowed: same origin as the request Host (`Host` / `X-Forwarded-Host`), or a
- * loopback origin so local development works without any configuration. A proxy
- * that rewrites Host must therefore keep `X-Forwarded-Host` pointing at the
- * public name, otherwise the handshake is rejected with 4403.
+ * Allowed: only a page whose Origin host equals the request Host
+ * (`Host` / `X-Forwarded-Host`). Local development passes automatically because
+ * the editor connects to `location.host`; a proxy that rewrites Host must keep
+ * `X-Forwarded-Host` pointing at the public name, otherwise the handshake is
+ * rejected with 4403. There is deliberately no loopback exception: a local page
+ * must not be able to open a production socket with the user's cookies.
  */
 export function wsOriginAllowed(origin, req) {
   let parsed;
@@ -72,7 +74,6 @@ export function wsOriginAllowed(origin, req) {
   // rejected so a hand-crafted value cannot alias another host.
   if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) return false;
   const host = parsed.host.toLowerCase();
-  if (hostIsLocal(host)) return true;
   const reqHost = requestHost(req);
   return !!reqHost && reqHost === host;
 }

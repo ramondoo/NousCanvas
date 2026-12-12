@@ -89,14 +89,13 @@ Docker/Compose 固定了 `NODE_ENV=production`，所以容器会启动即退出�
 
 **WebSocket Origin**
 
-- `/ws` 只接受两类 Origin（`server/src/security/host.js`）：
-  1. **同源**：Origin 的 host（含端口）等于请求的 `Host` 或 `X-Forwarded-Host`。这条本身就是"防跨站 WebSocket 劫持"的检查；
-  2. **回环**：`localhost` / `127.0.0.1` / `[::1]`，方便本地开发。
+- `/ws` 只接受一种 Origin（`server/src/security/host.js`）：**同源**——Origin 的 host（含端口）等于请求的 `Host` 或 `X-Forwarded-Host`。这条本身就是"防跨站 WebSocket 劫持"的检查。
+- 没有回环例外：本地开发之所以能连，是因为编辑器用 `location.host` 连接，Origin 的 host 与请求 Host 天然相等。
 - 因此反代必须让 `Host` 或 `X-Forwarded-Host` 指向页面实际使用的域名（项目 nginx 模板同时设置两者）。如果代理把 `Host` 改写成 upstream 地址、又没设 `X-Forwarded-Host`，握手会被 4403 拒绝（界面显示"未连接"）——这是 fail-closed，不是放行。
 - 没有"额外白名单"配置：要支持另一个入口域名，让代理正确转发 `Host` / `X-Forwarded-Host`，或把它 301 到主域名。
 - 端口要一致：页面是 `https://host:8443` 时 Origin 带 `:8443`；nginx 的 `$host` 不带端口，改用 `$http_host`（`proxy_set_header X-Forwarded-Host $http_host;`）。
 - `PUBLIC_URL` 换成什么域名、端口，都不会影响 WebSocket 判定。
-- 开发环境什么都不配也能连（同源 + 回环），换端口/IP 都不需要改配置。
+- 开发环境什么都不配也能连（同源即可），换端口/IP 都不用改配置。
 
 **为什么"同源就允许"不是头注入漏洞**
 
@@ -197,7 +196,7 @@ EMAIL_VERIFICATION=1 ─┬─▶ 生产环境必须同时配置 SMTP
 
 PUBLIC_URL（生产必填）──▶ 邮件验证链接、OAuth 回调地址的唯一来源
 PUBLIC_URL 为空（仅开发）──▶ 只有回环主机能生成链接
-WS Origin 判定 ──▶ 同源（Origin host == 请求 Host / X-Forwarded-Host）或回环
+WS Origin 判定 ──▶ 同源（Origin host == 请求 Host / X-Forwarded-Host）
 
 BEHIND_PROXY=1 ──▶ req.ip 来自 X-Forwarded-For ⇒ 按 IP 限流按真实客户端计数
 
@@ -217,7 +216,7 @@ GUEST_SWEEP_MS ──▶ 过期沙盒、过期会话、过期未验证账号共�
 | AI 自签证书 | 默认允许 | 必须显式 `AI_TLS_INSECURE=1` |
 | 数据目录 | 默认 `server/data` | 容器 `/app/data`，需 UID 1000 可写 |
 | 访问链路 | 直连 `http://localhost:8787` | nginx/Caddy 终止 TLS → `127.0.0.1:8787`，需 `BEHIND_PROXY=1` |
-| WebSocket Origin | 同源 + 回环即可，无需配置 | 同源 + 回环即可；反代必须透传 `Host` 或设置 `X-Forwarded-Host` |
+| WebSocket Origin | 同源即可，无需配置 | 同源即可；反代必须透传 `Host` 或设置 `X-Forwarded-Host` |
 | 邮件 / OAuth / AI | 可以全部关闭，完全离线可用 | 按需开启 |
 
 ### 4.1 本地离线（当前开发机）
@@ -226,7 +225,7 @@ GUEST_SWEEP_MS ──▶ 过期沙盒、过期会话、过期未验证账号共�
 # PUBLIC_URL 留空：链接按请求的 Host + 实际端口生成，换端口不用改配置。
 # 只接受回环 Host；要用局域网 IP 调试验证邮件就填 http://<IP>:<端口>（端口变要改）。
 # NOUSCANVAS_PUBLIC_URL=
-# WS Origin 无需配置：同源或回环即可（反代需透传 Host / X-Forwarded-Host）
+# WS Origin 无需配置：同源即可（反代需透传 Host / X-Forwarded-Host）
 NOUSCANVAS_EMAIL_VERIFICATION=0
 NOUSCANVAS_GUEST=1
 AI_DISABLED=1     # 或接本地模型：AI_BASE_URL=http://127.0.0.1:11434 + AI_API_KEY=任意
@@ -240,7 +239,7 @@ AI_DISABLED=1     # 或接本地模型：AI_BASE_URL=http://127.0.0.1:11434 + AI
 # 用固定 IP 对外时，PUBLIC_URL 填实际访问地址；端口变了要同步修改。
 NOUSCANVAS_PUBLIC_URL=http://192.168.1.20:8787
 # 这是非 production 部署；若用 NODE_ENV=production，cookie 会强制 Secure、HTTP 登录失败
-# 同源（Origin host == 请求 Host）与回环始终允许，通常无需额外配置；
+# 同源（Origin host == 请求 Host）即可，通常无需额外配置；
 # 反代/网关如果改写了 Host，必须让它同时设置 X-Forwarded-Host 为页面域名
 NOUSCANVAS_EMAIL_VERIFICATION=0
 ```
@@ -313,7 +312,7 @@ AI_API_KEY=...
 ## 7. 常见坑
 
 1. **Docker 里用 HTTP 访问导致登录"成功却回登录页"**：production 的会话 cookie 始终带 `Secure`，浏览器在 `http://IP:8787` 会丢弃它。这是刻意的：生产必须走 HTTPS（反向代理 80→443）；本地开发请用非 production 运行，或通过 `localhost` 访问。
-2. **把多个域名写进 `PUBLIC_URL`**：现在会直接启动失败；它只能是一个纯 origin。WebSocket 不读它，只看同源/回环。
+2. **把多个域名写进 `PUBLIC_URL`**：现在会直接启动失败；它只能是一个纯 origin。WebSocket 不读它，只看同源。
 3. **反代改写 Host 后显示"未连接"**：页面 Origin 与请求 `Host` 不一致，`/ws` 会 4403。修 nginx 的 `proxy_set_header Host $host`，或至少设置 `proxy_set_header X-Forwarded-Host $host`（非标准端口用 `$http_host`）。
 4. **上线后邮件链接指向 localhost**：`PUBLIC_URL` 还停留在本地调试值。
 5. **`BEHIND_PROXY=1` 但 8787 对公网开放**：客户端可伪造 `X-Forwarded-For/-Proto`，必须只允许代理访问。

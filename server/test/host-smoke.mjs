@@ -29,7 +29,8 @@ Promise.all([import('./src/config.js'), import('./src/security/host.js')]).then(
     spoofedCredentials: ws('https://evil@nouscanvas.com', { host: 'nouscanvas.com' }),
     spoofedPath: ws('https://nouscanvas.com/app', { host: 'nouscanvas.com' }),
     nullOrigin: ws('null', { host: 'nouscanvas.com' }),
-    loopback: ws('http://127.0.0.1:8787', { host: '127.0.0.1:8787' })
+    loopback: ws('http://127.0.0.1:8787', { host: '127.0.0.1:8787' }),
+    loopbackCrossHost: ws('http://127.0.0.1:8787', { host: 'nouscanvas.com' })
   }));
 }).catch((e) => { console.error(e); process.exit(1); });
 `;
@@ -60,10 +61,10 @@ function result(extraEnv) {
 let ok = false;
 let out = {};
 try {
-  // 1. PUBLIC_URL set: links use it; same-origin and loopback WS origins work.
+  // 1. PUBLIC_URL set: links use it; only same-origin WS pages are accepted.
   const a = result({ NOUSCANVAS_PUBLIC_URL: 'https://nouscanvas.com' });
   // 2. Development without PUBLIC_URL: links are loopback-only, WS still
-  //    accepts same-origin/loopback connections.
+  //    requires the page's Origin host to equal the request Host.
   const c = result({});
 
   out = {
@@ -78,6 +79,7 @@ try {
     aSpoofedPath: a.spoofedPath,
     aNullOrigin: a.nullOrigin,
     aLoopback: a.loopback,
+    aLoopbackCrossHost: a.loopbackCrossHost,
     cLinkEvil: c.linkEvil,
     cLinkLoopback: c.linkLoopback,
     cCanonical: c.canonical,
@@ -87,7 +89,7 @@ try {
     out.aLinkLoopback === 'https://nouscanvas.com' && out.aCanonical === true &&
     out.aCanonicalViaXfh === true && out.aWww === true && out.aWwwRewrittenHost === false &&
     out.aEvil === false && out.aSpoofedCredentials === false && out.aSpoofedPath === false &&
-    out.aNullOrigin === false && out.aLoopback === true &&
+    out.aNullOrigin === false && out.aLoopback === true && out.aLoopbackCrossHost === false &&
     out.cLinkEvil === 'UNTRUSTED_HOST' && out.cLinkLoopback === 'http://localhost:8790' &&
     out.cCanonical === true && out.cEvil === false;
 } catch (e) {

@@ -93,8 +93,8 @@ AI_API_KEY=...
 > `NOUSCANVAS_PUBLIC_URL` 在**生产环境必填**：它是验证邮件、OAuth 回调等绝对链接的唯一来源，
 > 不配就只能从请求的 `Host` 头推导，而那是调用方可伪造的（Host 头注入）。
 > 它只能填**一个**纯 origin（`https://nouscanvas.com`，不带路径/查询/逗号）。
-> WebSocket 只看同源：`/ws` 只接受 Origin host 等于请求 `Host` / `X-Forwarded-Host` 的页面
-> （或回环）。反代如果改写了 `Host`，必须让 `X-Forwarded-Host` 指向页面域名，否则握手 4403。
+> WebSocket 只看同源：`/ws` 只接受 Origin host 等于请求 `Host` / `X-Forwarded-Host` 的页面。
+> 反代如果改写了 `Host`，必须让 `X-Forwarded-Host` 指向页面域名，否则握手 4403。
 
 报错会一次列出全部问题，并且在创建数据目录、打开数据库之前就退出：
 
@@ -397,7 +397,7 @@ server {
 
 要点：
 
-- 应用侧的 `/ws` 只接受"同源"（Origin host == 请求 `Host` / `X-Forwarded-Host`）或回环，所以上面两条 `Host` / `X-Forwarded-Host` 不能省；如果代理改写了 `Host`，务必让 `X-Forwarded-Host` 指向页面实际域名。
+- 应用侧的 `/ws` 只接受"同源"（Origin host == 请求 `Host` / `X-Forwarded-Host`），所以上面两条 `Host` / `X-Forwarded-Host` 不能省；如果代理改写了 `Host`，务必让 `X-Forwarded-Host` 指向页面实际域名。
 - 会话 cookie 是 host-only：`www` 和裸域是两套登录，建议像示例一样把 `www` 301 到规范域名。
 - 应用在 `X-Forwarded-Proto: https` 时会自己发送 HSTS，无需在 nginx 重复 `add_header`。
 - `certbot` 续期前确认证书覆盖 `www`：`openssl x509 -in /etc/letsencrypt/live/nouscanvas.com/fullchain.pem -noout -text | grep -A1 'Subject Alternative Name'`。
