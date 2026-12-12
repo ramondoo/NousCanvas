@@ -83,7 +83,8 @@ Docker/Compose 固定了 `NODE_ENV=production`，所以容器会启动即退出�
 
 1. 生产环境强制要求 `PUBLIC_URL`（启动校验，缺失即退出）；
 2. 配置了 `PUBLIC_URL` 时**永远用它**，忽略请求的 `Host` / `X-Forwarded-Host`；
-3. 没有 `PUBLIC_URL` 时只接受回环主机，其他请求直接 500，绝不降级为"用请求 Host 拼链接"（开发环境的验证邮件也因此只能用 localhost 访问时触发）。
+3. 没有 `PUBLIC_URL` 时只接受回环主机，其他请求直接 500，绝不降级为"用请求 Host 拼链接"。
+   这意味着**开发环境**不配 `PUBLIC_URL` 时，注册/重发验证等需要生成链接的请求只能从 `http://localhost:8787` / `http://127.0.0.1:8787` 发起；用局域网 IP 或其它域名打开站点时，这些接口会返回 500（日志 `refusing to build a verification link`），不会发出邮件。要在局域网设备上测试验证邮件，把 `PUBLIC_URL` 设为 `http://<局域网IP>:<端口>`。
 
 **填错 `PUBLIC_URL` 的后果**（不会启动失败，但功能会坏）：
 
