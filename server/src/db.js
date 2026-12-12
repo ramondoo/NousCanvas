@@ -160,6 +160,23 @@ db.exec(`CREATE TABLE IF NOT EXISTS ai_calls (
 db.exec('CREATE INDEX IF NOT EXISTS idx_ai_calls_created ON ai_calls(created_at)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_ai_calls_user ON ai_calls(user_id, created_at)');
 
+// One row per HTML entry page opened (the admin dashboard's visit counter).
+// `visitor_hash` = SHA-256 of the first-party visitor cookie, used for the UV
+// (daily unique visitors) count; the raw cookie value never reaches the file.
+db.exec(`CREATE TABLE IF NOT EXISTS visits (
+  id TEXT PRIMARY KEY,
+  path TEXT NOT NULL,
+  is_guest INTEGER NOT NULL DEFAULT 0,
+  visitor_hash TEXT,
+  created_at INTEGER NOT NULL
+);`);
+// Databases created by an earlier build have no visitor_hash column.
+if (!db.prepare('PRAGMA table_info(visits)').all().some((c) => c.name === 'visitor_hash')) {
+  db.exec('ALTER TABLE visits ADD COLUMN visitor_hash TEXT');
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_visits_created ON visits(created_at)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_visits_visitor ON visits(visitor_hash, created_at)');
+
 // ---- shared document queries --------------------------------------------
 /** Current revision counter of a document (0 when it does not exist). */
 export function currentRevision(docId) {

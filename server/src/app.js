@@ -5,10 +5,14 @@
 // surface can be created without listening on a port, e.g. for tests.
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
+import crypto from 'node:crypto';
 import { behindProxy, webDir } from './config.js';
 import { useLogger } from './lib/logger.js';
 import { registerSecurityHeaders } from './security/headers.js';
 import { reconcileUploads } from './services/uploads.js';
+import { recordVisit } from './services/visits.js';
+import { currentUser, cookieSecureSuffix } from './auth/session.js';
+import { parseCookies } from './lib/util.js';
 import { attachWebSocket } from './realtime/ws.js';
 import { registerAiRoutes } from './routes/ai.js';
 import { registerAdminRoutes } from './routes/admin.js';
@@ -26,6 +30,35 @@ export async function createApp() {
   useLogger(app.log);
 
   registerSecurityHeaders(app);
+
+  // Visit counter: one row per successfully rendered entry page (PV). A random
+  // first-party cookie identifies the browser for the UV count; only its SHA-256
+  // hash is stored, so no address or account identity is kept for anonymous
+  // visitors. Assets and API traffic never inflate the numbers, and redirects
+  // (signed-out /editor, non-admin /admin) do not count as visits.
+  const VISIT_ROUTES = new Set(['/', '/editor', '/try', '/admin']);
+  const VISIT_COOKIE = 'nouscanvas_vid';
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method !== 'GET') return;
+    const route = req.routeOptions && req.routeOptions.url;
+    if (!VISIT_ROUTES.has(route)) return;
+    req._visitPath = route;
+    const known = parseCookies(req.headers && req.headers.cookie)[VISIT_COOKIE];
+    if (/^[a-f0-9]{32}$/.test(String(known || ''))) {
+      req._visitorId = known;
+      return;
+    }
+    // UV needs a stable key across page loads. The value is random and opaque;
+    // the database only ever sees hashToken(value).
+    const visitor = crypto.randomBytes(16).toString('hex');
+    req._visitorId = visitor;
+    reply.header('Set-Cookie', VISIT_COOKIE + '=' + visitor +
+      '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + 365 * 24 * 3600 + cookieSecureSuffix());
+  });
+  app.addHook('onResponse', async (req, reply) => {
+    if (!req._visitPath || reply.statusCode !== 200) return;
+    recordVisit(req._visitPath, currentUser(req), req._visitorId);
+  });
   // Reconcile upload files with their ownership rows before serving requests.
   const uploads = reconcileUploads();
   if (uploads.removedRows || uploads.recovered || uploads.orphaned) {

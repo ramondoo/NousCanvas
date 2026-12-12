@@ -136,6 +136,7 @@ npm run build:all   # → web/vendor/milkdown.js + crdt.js
 | `email_verification_tokens` | 邮箱验证令牌（只存哈希，24 小时） |
 | `feedback` | 用户反馈；`doc_id`/`doc_title`/`page` 是提交时的现场快照，不是外键，文档或沙盒删除后仍保留 |
 | `ai_calls` | 每次 AI 调用：用户、功能（kind）、方言/模型、成功与否、上游状态码、token、耗时、错误 |
+| `visits` | 前台 HTML 页面打开记录：PV 每行一次；UV 由匿名访客 cookie `nouscanvas_vid` 的 SHA-256 每日去重。不存 IP/UA，保留约 400 天后惰性清理 |
 
 上传文件平铺在 `server/data/uploads/`，**文件名就是 `uploads.id`**；`GET /uploads/:file` 先查表拿到 `document_id`，再做成员校验，因此路径本身不承载权限。
 
@@ -258,8 +259,10 @@ S→C  { type: "error", error }
 
 角色不落库，由 `is_guest` / `is_admin` / `email_verified` 计算（`auth/roles.js`）。
 
-`admin` 目前只多出两个入口，没有其它特权：页面 `GET /admin`（非管理员 302 回 `/`）与
-`GET /api/admin/stats`（未登录 401、非管理员 403）。数据来自 `services/admin-stats.js` 的只读聚合。
+`admin` 目前只多出管理入口，没有其它特权：页面 `GET /admin`（非管理员 302 回 `/`）、
+`GET /api/admin/stats` 与 `GET /api/admin/users`（未登录 401、非管理员 403），以及
+`POST /api/admin/users/:id/send-verification`（为未验证账号补发验证邮件）。数据来自
+`services/admin-stats.js` 与 `services/users.js` 的只读查询。
 
 ### 6.2 会话与邮箱验证
 
@@ -429,9 +432,17 @@ AI
   GET /api/admin/stats?days=30
       用户（总数/已验证/未验证/沙盒/管理员/近 7 天登录）、文档、快照、图片、反馈、
       AI 调用（总量/失败/今日/近 7 天/token/平均耗时/按功能），
-      以及最近 N 天（1–365，默认 30）按本地日期聚合的增长曲线
+      最近 N 天（1–365，默认 30）按本地日期聚合的增长曲线，
+      访问量（PV/UV：今日/近 7 天/总量、按页面、每日 PV+UV 序列；UV 按匿名访客 cookie 的哈希每日去重），
+      以及主机当前值：数据目录所在分区磁盘、内存（Linux 用 MemAvailable，macOS 用 vm_stat）、
+      CPU 利用率（短窗口采样）+ 核心数/负载
   GET /api/admin/feedback?limit=50&before=&beforeId=
       反馈清单（倒序，游标为 created_at + id；limit ≤ 200）
+  GET /api/admin/users?limit=20&offset=0
+      账号分页（按注册时间倒序，含访客；limit ≤ 100），附注册时间与最近登录时间
+  POST /api/admin/users/:id/send-verification
+      为未验证账号补发验证邮件；访客/已验证 409，账号不存在 404；
+      开发环境无 SMTP 时返回 devVerificationUrl（同时写入 outbox）
 ```
 
 ## 10. 资源限额与限流
@@ -448,7 +459,7 @@ AI
 | 上传图片 | 10 MB |
 | AI 编辑输入文档 | 120 000 字符 |
 
-限流（进程内固定窗口）：登录 10 次/5 分钟/账号 + 60 次/5 分钟/IP；注册 20 次/小时/IP；重发验证 3 次/15 分钟/邮箱 + 10 次/小时/IP；AI 30 次/5 分钟/账号；OAuth 启动 30 次/5 分钟/IP；沙盒创建 20 次/小时/IP + 500 次/天；沙盒升级 10 次/小时/IP。
+限流（进程内固定窗口）：登录 10 次/5 分钟/账号 + 60 次/5 分钟/IP；注册 20 次/小时/IP；重发验证 3 次/15 分钟/邮箱 + 10 次/小时/IP；管理员补发验证 5 次/15 分钟/目标账号；AI 30 次/5 分钟/账号；OAuth 启动 30 次/5 分钟/IP；沙盒创建 20 次/小时/IP + 500 次/天；沙盒升级 10 次/小时/IP。
 
 ## 11. 测试
 
@@ -460,7 +471,8 @@ npm run test:email-off  # 关闭邮箱验证时的注册/登录/重发
 npm run test:guest      # 沙盒创建/复用、限制、额度、升级、过期清理
 npm run test:oauth      # 第三方登录、账号关联、四种角色、过期清理
 npm run test:ai         # OpenAI/Anthropic 两种方言与自动推断
-npm run test:admin      # /admin 访问控制、统计聚合、ai_calls 成功/失败记录
+npm run test:admin      # /admin 访问控制、统计聚合、访问计数、ai_calls 成功/失败记录
+npm run test:admin-users # 管理后台用户分页、补发验证邮件、访客/已验证/未知账号处理
 npm run test:landing    # 首页、/editor、/try 与登录后入口
 npm run test:uploads    # 上传/删除、启动对账、未引用文件移入 orphans
 npm run test:snapshots  # 快照提交/列表/详情/恢复、WS 事件、恢复后旧增量被丢弃

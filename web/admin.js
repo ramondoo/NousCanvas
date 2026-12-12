@@ -29,6 +29,19 @@
     try { return d.toLocaleString(window.MMI18N && window.MMI18N.lang === 'en' ? 'en-US' : 'zh-CN'); }
     catch (e) { return d.toISOString(); }
   }
+  function fmtBytes(n) {
+    var v = Number(n);
+    if (!isFinite(v) || v < 0) return '–';
+    var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var i = 0;
+    while (v >= 1024 && i < units.length - 1) { v = v / 1024; i++; }
+    return (i === 0 ? Math.round(v) : v.toFixed(v >= 100 ? 0 : 1)) + ' ' + units[i];
+  }
+  function fmtPercent(p) {
+    var v = Number(p);
+    if (p == null || !isFinite(v)) return '–';
+    return (Math.round(v * 10) / 10) + '%';
+  }
   function shortDate(key) { return String(key || '').slice(5); }
   function setText(id, text) { var el = $(id); if (el) el.textContent = text; }
   function setStatus(text, isError) {
@@ -107,6 +120,38 @@
     });
     host.appendChild(a.svg);
   }
+  /** PV bars with the UV series drawn as a line on the same axes. */
+  function barLineChart(host, series) {
+    if (!host) return;
+    host.textContent = '';
+    if (!series || !series.length) return;
+    var a = axes(host, 560, 150, 38, 10, 10, 20, series, function (d) {
+      return Math.max(Number(d.count) || 0, Number(d.visitors) || 0);
+    });
+    var slot = (560 - 48) / series.length;
+    var width = Math.max(1.5, Math.min(14, slot * 0.66));
+    series.forEach(function (d, i) {
+      var v = Number(d.count) || 0;
+      var top = a.y(v);
+      var h = Math.max(v > 0 ? 1.5 : 0, a.base - top);
+      a.svg.appendChild(svgEl('rect', {
+        class: 'ad-bar',
+        x: (a.x(i) - width / 2).toFixed(1), y: (a.base - h).toFixed(1),
+        width: width.toFixed(1), height: h.toFixed(1), rx: 1.5
+      }));
+    });
+    var pts = series.map(function (d, i) {
+      return a.x(i).toFixed(1) + ',' + a.y(Number(d.visitors) || 0).toFixed(1);
+    });
+    a.svg.appendChild(svgEl('polyline', { class: 'ad-line-uv', points: pts.join(' ') }));
+    series.forEach(function (d, i) {
+      a.svg.appendChild(svgEl('circle', {
+        class: 'ad-uv-dot',
+        cx: a.x(i).toFixed(1), cy: a.y(Number(d.visitors) || 0).toFixed(1), r: 1.8
+      }));
+    });
+    host.appendChild(a.svg);
+  }
 
   // ---- rendering -----------------------------------------------------------
   var KIND_LABELS = { summary: '总结', report: '报告', mindmap: '文字转导图', edit: '修改文档' };
@@ -133,6 +178,32 @@
       body.appendChild(tr);
     });
   }
+  /** Host readings: disk and memory are instant, CPU is a short sample. */
+  function renderSystem(system) {
+    var disk = system && system.disk;
+    setText('adDiskUsed', disk ? fmtPercent(disk.usedPercent) : '–');
+    setText('adDiskUsedAbs', disk ? fmtBytes(disk.used) : '–');
+    setText('adDiskFree', disk ? fmtBytes(disk.free) : '–');
+    setText('adDiskTotal', disk ? fmtBytes(disk.total) : '–');
+
+    var memory = system && system.memory;
+    setText('adMemoryUsed', memory ? fmtPercent(memory.usedPercent) : '–');
+    setText('adMemoryUsedAbs', memory ? fmtBytes(memory.used) : '–');
+    setText('adMemoryAvailable', memory ? fmtBytes(memory.available) : '–');
+    setText('adMemoryTotal', memory ? fmtBytes(memory.total) : '–');
+
+    var cpu = system && system.cpu;
+    setText('adCpuUsed', cpu ? fmtPercent(cpu.usedPercent) : '–');
+    setText('adCpuCores', cpu ? num(cpu.cores) : '–');
+    var load = $('adCpuLoad');
+    if (load) {
+      load.textContent = cpu && cpu.loadavg
+        ? cpu.loadavg.map(function (n) { return (Math.round(Number(n) * 100) / 100).toFixed(2); }).join(' / ')
+        : '–';
+      load.title = T('1 / 5 / 15 分钟平均负载');
+    }
+  }
+
   function render() {
     var d = state.data;
     if (!d) return;
@@ -140,8 +211,15 @@
     setText('adUsersVerified', num(d.users.verified));
     setText('adUsersUnverified', num(d.users.unverified));
     setText('adUsersGuests', num(d.users.guests));
-    setText('adUsersAdmins', num(d.users.admins));
     setText('adUsersActive', num(d.users.active7d));
+    if (d.visits) {
+      setText('adVisitsToday', num(d.visits.today));
+      setText('adVisits7d', num(d.visits.last7d));
+      setText('adVisitsTotal', num(d.visits.total));
+      setText('adUvToday', num(d.visits.uniqueToday));
+      setText('adUv7d', num(d.visits.unique7d));
+      setText('adUvTotal', num(d.visits.uniqueTotal));
+    }
     setText('adDocsTotal', num(d.documents.total));
     setText('adSnapshotsTotal', num(d.snapshots.total));
     setText('adUploadsTotal', num(d.uploads.total));
@@ -155,6 +233,7 @@
     setText('adAiPrompt', num(d.ai.promptTokens));
     setText('adAiCompletion', num(d.ai.completionTokens));
     setText('adAiAvg', fmtDuration(d.ai.avgDurationMs));
+    renderSystem(d.system);
 
     setText('adUpdated', T('数据生成于 {time}', { time: fmtTime(d.generatedAt) }));
     $('adCharts').hidden = false;
@@ -163,9 +242,12 @@
     lineChart($('adChartUsers'), growth.users, 'total');
     lineChart($('adChartDocs'), growth.documents, 'total');
     barChart($('adChartAi'), growth.ai);
+    var visits = d.visits || { byDay: [] };
+    barLineChart($('adChartVisits'), visits.byDay);
     setText('adUsersDelta', T('窗口内新增 {n}', { n: num(sumCount(growth.users)) }));
     setText('adDocsDelta', T('窗口内改动 {n}', { n: num(sumCount(growth.documents)) }));
     setText('adAiDelta', T('窗口内 {n} 次', { n: num(sumCount(growth.ai)) }));
+    setText('adVisitsDelta', T('窗口内 {n} 次 · 柱 PV · 线 UV', { n: num(sumCount(visits.byDay)) }));
 
     renderAiKinds(d.ai.byKind);
     setText('adAiSince', d.ai.since
@@ -254,6 +336,152 @@
       });
   }
 
+  // ---- user list -----------------------------------------------------------
+  // Separate paginated endpoint from the aggregates: the dashboard may hold
+  // thousands of accounts, and paging keeps the payload small.
+  var USERS_PAGE = 20;
+  var users = { items: [], total: 0, offset: 0, busy: false, sent: {} };
+
+  function roleBadge(row) {
+    var cls = 'ad-badge';
+    var label;
+    if (row.isGuest) { cls += ' ad-badge-guest'; label = T('访客'); }
+    else if (!row.emailVerified) { cls += ' ad-badge-unverified'; label = T('未验证'); }
+    else if (row.isAdmin) { cls += ' ad-badge-admin'; label = T('管理员'); }
+    else { cls += ' ad-badge-verified'; label = T('已验证'); }
+    var span = document.createElement('span');
+    span.className = cls;
+    span.textContent = label;
+    return span;
+  }
+
+  function td(text, className, title) {
+    var cell = document.createElement('td');
+    if (className) cell.className = className;
+    cell.textContent = text;
+    if (title) cell.title = title;
+    return cell;
+  }
+
+  function sendVerification(row, btn) {
+    btn.disabled = true;
+    btn.textContent = T('发送中…');
+    fetch('/api/admin/users/' + encodeURIComponent(row.id) + '/send-verification', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' }
+    }).then(function (res) {
+      if (res.status === 401 || res.status === 403) { location.replace('/'); return null; }
+      return res.json().catch(function () { return {}; })
+        .then(function (body) { return { ok: res.ok, status: res.status, body: body }; });
+    }).then(function (out) {
+      if (!out) return;
+      if (!out.ok) {
+        var error = (out.body && out.body.error) || '';
+        var message = T('验证邮件发送失败');
+        if (/guest accounts/i.test(error)) message = T('访客账号不能发送验证邮件');
+        else if (/already verified/i.test(error)) message = T('对方已经验证邮箱');
+        else if (/not configured/i.test(error)) message = T('邮件服务尚未配置，请联系管理员');
+        else if (out.status === 429) message = T('操作过于频繁，请稍后再试');
+        setStatus(message, true);
+        btn.disabled = false;
+        btn.textContent = T('发送验证邮件');
+        return;
+      }
+      users.sent[row.id] = (out.body && out.body.devVerificationUrl) || true;
+      setStatus(T('验证邮件已发送'));
+      renderUsers();
+    }).catch(function (e) {
+      setStatus(T('验证邮件发送失败'), true);
+      console.warn('[admin] send verification failed: ' + (e && e.message ? e.message : e));
+      btn.disabled = false;
+      btn.textContent = T('发送验证邮件');
+    });
+  }
+
+  function userRow(row) {
+    var tr = document.createElement('tr');
+    tr.appendChild(td(row.username || '–', 'ad-user-name'));
+    tr.appendChild(td(row.email || '–', 'ad-user-mail', row.email || ''));
+    var state = document.createElement('td');
+    state.appendChild(roleBadge(row));
+    tr.appendChild(state);
+    tr.appendChild(td(fmtTime(new Date(row.createdAt).toISOString())));
+    tr.appendChild(td(row.lastLoginAt ? fmtTime(new Date(row.lastLoginAt).toISOString()) : '–'));
+
+    var action = document.createElement('td');
+    action.className = 'ad-user-actions';
+    if (!row.isGuest && !row.emailVerified) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ad-user-action';
+      btn.textContent = users.sent[row.id] ? T('重新发送') : T('发送验证邮件');
+      btn.addEventListener('click', function () { sendVerification(row, btn); });
+      action.appendChild(btn);
+      // Development without SMTP: the generated link is shown so it can be
+      // opened without digging through the outbox directory.
+      var devUrl = users.sent[row.id];
+      if (typeof devUrl === 'string') {
+        var link = document.createElement('a');
+        link.href = devUrl;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = T('打开验证链接');
+        action.appendChild(link);
+      }
+    } else {
+      action.textContent = '–';
+    }
+    tr.appendChild(action);
+    return tr;
+  }
+
+  function renderUsers() {
+    var body = $('adUserRows');
+    if (!body) return;
+    body.textContent = '';
+    users.items.forEach(function (row) { body.appendChild(userRow(row)); });
+    var empty = $('adUsersEmpty');
+    if (empty) empty.hidden = users.items.length > 0 || users.busy;
+    var pages = Math.max(1, Math.ceil(users.total / USERS_PAGE));
+    var page = Math.floor(users.offset / USERS_PAGE) + 1;
+    setText('adUsersPage', users.busy && !users.items.length
+      ? T('加载中…')
+      : T('第 {page} / {pages} 页 · 共 {total} 个用户', { page: page, pages: pages, total: num(users.total) }));
+    var prev = $('adUsersPrev');
+    if (prev) prev.disabled = users.busy || users.offset <= 0;
+    var next = $('adUsersNext');
+    if (next) next.disabled = users.busy || users.offset + USERS_PAGE >= users.total;
+  }
+
+  function loadUsers(reset) {
+    if (users.busy) return;
+    users.busy = true;
+    if (reset) { users.items = []; users.total = 0; users.offset = 0; }
+    renderUsers();
+    var url = '/api/admin/users?limit=' + USERS_PAGE + '&offset=' + users.offset;
+    fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(function (res) {
+        if (res.status === 401 || res.status === 403) { location.replace('/'); return null; }
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (json) {
+        if (!json) return;
+        users.items = (json && json.users) || [];
+        users.total = Number(json && json.total) || 0;
+        users.offset = Number(json && json.offset) || 0;
+        users.busy = false;
+        renderUsers();
+      })
+      .catch(function (e) {
+        users.busy = false;
+        renderUsers();
+        setStatus(T('无法加载用户列表'), true);
+        console.warn('[admin] users failed: ' + (e && e.message ? e.message : e));
+      });
+  }
+
   // ---- data ----------------------------------------------------------------
   function load() {
     if (state.busy) return;
@@ -308,9 +536,20 @@
       });
     }
     var refresh = $('adRefresh');
-    if (refresh) refresh.addEventListener('click', function () { load(); loadFeedback(true); });
+    if (refresh) refresh.addEventListener('click', function () { load(); loadFeedback(true); loadUsers(true); });
     var more = $('adFeedbackMore');
     if (more) more.addEventListener('click', function () { loadFeedback(false); });
+    var usersPrev = $('adUsersPrev');
+    if (usersPrev) usersPrev.addEventListener('click', function () {
+      if (users.offset <= 0) return;
+      users.offset = Math.max(0, users.offset - USERS_PAGE);
+      loadUsers(false);
+    });
+    var usersNext = $('adUsersNext');
+    if (usersNext) usersNext.addEventListener('click', function () {
+      users.offset += USERS_PAGE;
+      loadUsers(false);
+    });
     var lang = $('adLang');
     if (lang) {
       lang.textContent = (window.MMI18N && window.MMI18N.lang === 'en') ? '中文' : 'English';
@@ -323,6 +562,7 @@
     setInterval(function () { if (!document.hidden) load(); }, 60000);
     loadIdentity();
     load();
+    loadUsers(true);
     loadFeedback(true);
   }
 

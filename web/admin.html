@@ -54,6 +54,8 @@
   .ad-plot .ad-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .ad-plot .ad-area { fill: var(--soft); stroke: none; }
   .ad-plot .ad-bar { fill: var(--accent); opacity: .85; }
+  .ad-plot .ad-line-uv { fill: none; stroke: #f59e0b; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .ad-plot .ad-uv-dot { fill: #f59e0b; }
   .ad-table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
   .ad-table-wrap h2 { margin: 0 0 8px; font-size: 14px; }
   .ad-table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -74,6 +76,25 @@
     background: #fff; color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
   .ad-fb-foot button:hover { border-color: #cbd5e1; }
   .ad-fb-foot button[disabled] { opacity: .55; cursor: progress; }
+  .ad-users-wrap { overflow-x: auto; }
+  .ad-users th, .ad-users td { text-align: left; white-space: nowrap; }
+  .ad-users td.ad-user-mail { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  .ad-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .ad-badge-verified { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; }
+  .ad-badge-unverified { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; }
+  .ad-badge-guest { color: #475569; background: #f1f5f9; border: 1px solid #e2e8f0; }
+  .ad-badge-admin { color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; }
+  .ad-user-action { padding: 2px 10px; border: 1px solid var(--line); border-radius: 7px;
+    background: #fff; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
+  .ad-user-action:hover { border-color: #bfdbfe; background: var(--soft); }
+  .ad-user-action[disabled] { opacity: .55; cursor: progress; }
+  .ad-user-actions a { margin-left: 8px; font-size: 11px; }
+  .ad-users-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+    margin-top: 12px; color: var(--muted); font-size: 12px; }
+  .ad-users-foot button { min-height: 30px; padding: 0 12px; border: 1px solid var(--line);
+    border-radius: 7px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+  .ad-users-foot button:hover { border-color: #cbd5e1; }
+  .ad-users-foot button[disabled] { opacity: .55; cursor: default; }
   .ad-notes { margin-top: 16px; color: var(--muted); font-size: 11px; line-height: 1.7; }
   .ad-notes p { margin: 0 0 2px; }
   .ad-notes p:empty { display: none; }
@@ -115,13 +136,23 @@
         <span><em data-i18n="已验证">已验证</em> <b id="adUsersVerified">–</b></span>
         <span><em data-i18n="未验证">未验证</em> <b id="adUsersUnverified">–</b></span>
         <span><em data-i18n="试用沙盒">试用沙盒</em> <b id="adUsersGuests">–</b></span>
+        <span><em data-i18n="近 7 天登录">近 7 天登录</em> <b id="adUsersActive">–</b></span>
       </div>
     </article>
     <article class="ad-card">
-      <div class="ad-card-label" data-i18n="管理员">管理员</div>
-      <div class="ad-card-value" id="adUsersAdmins">–</div>
+      <div class="ad-card-label" data-i18n="访问量（PV）">访问量（PV）</div>
+      <div class="ad-card-value" id="adVisitsToday">–</div>
       <div class="ad-card-sub">
-        <span><em data-i18n="近 7 天登录">近 7 天登录</em> <b id="adUsersActive">–</b></span>
+        <span><em data-i18n="近 7 天">近 7 天</em> <b id="adVisits7d">–</b></span>
+        <span><em data-i18n="总访问量">总访问量</em> <b id="adVisitsTotal">–</b></span>
+      </div>
+    </article>
+    <article class="ad-card">
+      <div class="ad-card-label" data-i18n="独立访客（UV）">独立访客（UV）</div>
+      <div class="ad-card-value" id="adUvToday">–</div>
+      <div class="ad-card-sub">
+        <span><em data-i18n="近 7 天">近 7 天</em> <b id="adUv7d">–</b></span>
+        <span><em data-i18n="总独立访客">总独立访客</em> <b id="adUvTotal">–</b></span>
       </div>
     </article>
     <article class="ad-card">
@@ -156,6 +187,32 @@
         <span><em data-i18n="平均耗时">平均耗时</em> <b id="adAiAvg">–</b></span>
       </div>
     </article>
+    <article class="ad-card">
+      <div class="ad-card-label" data-i18n="磁盘空间">磁盘空间</div>
+      <div class="ad-card-value" id="adDiskUsed">–</div>
+      <div class="ad-card-sub">
+        <span><em data-i18n="已用">已用</em> <b id="adDiskUsedAbs">–</b></span>
+        <span><em data-i18n="剩余">剩余</em> <b id="adDiskFree">–</b></span>
+        <span><em data-i18n="总容量">总容量</em> <b id="adDiskTotal">–</b></span>
+      </div>
+    </article>
+    <article class="ad-card">
+      <div class="ad-card-label" data-i18n="内存">内存</div>
+      <div class="ad-card-value" id="adMemoryUsed">–</div>
+      <div class="ad-card-sub">
+        <span><em data-i18n="已用">已用</em> <b id="adMemoryUsedAbs">–</b></span>
+        <span><em data-i18n="可用">可用</em> <b id="adMemoryAvailable">–</b></span>
+        <span><em data-i18n="总容量">总容量</em> <b id="adMemoryTotal">–</b></span>
+      </div>
+    </article>
+    <article class="ad-card">
+      <div class="ad-card-label" data-i18n="CPU 利用率">CPU 利用率</div>
+      <div class="ad-card-value" id="adCpuUsed">–</div>
+      <div class="ad-card-sub">
+        <span><em data-i18n="核心数">核心数</em> <b id="adCpuCores">–</b></span>
+        <span><em data-i18n="系统负载">系统负载</em> <b id="adCpuLoad">–</b></span>
+      </div>
+    </article>
   </section>
 
   <section class="ad-charts" id="adCharts" hidden>
@@ -170,6 +227,10 @@
     <figure class="ad-chart">
       <figcaption><b data-i18n="每日 AI 调用">每日 AI 调用</b><span id="adAiDelta"></span></figcaption>
       <div class="ad-plot" id="adChartAi"></div>
+    </figure>
+    <figure class="ad-chart">
+      <figcaption><b data-i18n="每日访问量">每日访问量</b><span id="adVisitsDelta"></span></figcaption>
+      <div class="ad-plot" id="adChartVisits"></div>
     </figure>
   </section>
 
@@ -191,6 +252,32 @@
   </section>
 
   <section class="ad-table-wrap">
+    <h2 data-i18n="用户列表">用户列表</h2>
+    <p class="ad-fb-hint" data-i18n="按注册时间倒序。未验证账号到期会被自动删除；可以在这里为其补发验证邮件。">按注册时间倒序。未验证账号到期会被自动删除；可以在这里为其补发验证邮件。</p>
+    <div class="ad-users-wrap">
+      <table class="ad-table ad-users">
+        <thead>
+          <tr>
+            <th data-i18n="用户名">用户名</th>
+            <th data-i18n="邮箱">邮箱</th>
+            <th data-i18n="状态">状态</th>
+            <th data-i18n="注册时间">注册时间</th>
+            <th data-i18n="最近登录">最近登录</th>
+            <th data-i18n="操作">操作</th>
+          </tr>
+        </thead>
+        <tbody id="adUserRows"></tbody>
+      </table>
+    </div>
+    <p class="ad-empty" id="adUsersEmpty" hidden data-i18n="还没有用户。">还没有用户。</p>
+    <div class="ad-users-foot">
+      <button type="button" id="adUsersPrev" data-i18n="上一页">上一页</button>
+      <span id="adUsersPage"></span>
+      <button type="button" id="adUsersNext" data-i18n="下一页">下一页</button>
+    </div>
+  </section>
+
+  <section class="ad-table-wrap">
     <h2 data-i18n="问题反馈">问题反馈</h2>
     <p class="ad-fb-hint" data-i18n="按提交时间倒序。文档标题与页面地址是提交时记录的现场信息，文档删除后反馈仍保留。">按提交时间倒序。文档标题与页面地址是提交时记录的现场信息，文档删除后反馈仍保留。</p>
     <div class="ad-fb-list" id="adFeedbackList"></div>
@@ -204,6 +291,8 @@
     <p id="adAiSince"></p>
     <p data-i18n="试用沙盒与未验证账号到期会自动删除，所以用户数量是当前存量；曲线按服务器本地日期汇总。">试用沙盒与未验证账号到期会自动删除，所以用户数量是当前存量；曲线按服务器本地日期汇总。</p>
     <p data-i18n="AI 调用按功能记录次数、token 与耗时；上游未返回用量时 token 记为空。">AI 调用按功能记录次数、token 与耗时；上游未返回用量时 token 记为空。</p>
+    <p data-i18n="访问量按成功打开的前台页面计数；PV 是页面打开次数，UV 按匿名访客 cookie（只存哈希）每日去重。不含接口请求与静态资源；数据保留约 400 天。">访问量按成功打开的前台页面计数；PV 是页面打开次数，UV 按匿名访客 cookie（只存哈希）每日去重。不含接口请求与静态资源；数据保留约 400 天。</p>
+    <p data-i18n="磁盘、内存与 CPU 是服务器当前值；磁盘统计数据目录所在分区，CPU 为短窗口采样。">磁盘、内存与 CPU 是服务器当前值；磁盘统计数据目录所在分区，CPU 为短窗口采样。</p>
   </section>
 </main>
 <script src="/i18n.js"></script>

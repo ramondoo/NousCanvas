@@ -18,6 +18,7 @@
     "test:oauth": "node test/oauth-smoke.mjs",
     "test:landing": "node test/landing-smoke.mjs",
     "test:admin": "node test/admin-smoke.mjs",
+    "test:admin-users": "node test/admin-users-smoke.mjs",
     "test:health": "node test/health-smoke.mjs",
     "test:feedback": "node test/feedback-smoke.mjs",
     "test:session": "node test/session-smoke.mjs",

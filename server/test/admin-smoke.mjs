@@ -112,10 +112,20 @@ try {
   // --- access control -------------------------------------------------------
   const anonStats = await stats('');
   const userStats = await stats(user.cookie);
-  const userPage = await fetch(base + '/admin', { redirect: 'manual', headers: { Cookie: user.cookie } });
-  const adminPage = await fetch(base + '/admin', { redirect: 'manual', headers: { Cookie: admin.cookie } });
+
+  // One browser (visitor cookie) opening three counted pages: home, admin, home.
+  const homeAnon = await fetch(base + '/', { redirect: 'manual' });
+  const visitorCookie = cookieOf(homeAnon);
+  const visitorCookieSet = /nouscanvas_vid=/.test(String(homeAnon.headers.get('set-cookie') || ''));
+  const userPage = await fetch(base + '/admin', {
+    redirect: 'manual', headers: { Cookie: user.cookie + '; ' + visitorCookie }
+  });
+  const adminPage = await fetch(base + '/admin', {
+    redirect: 'manual', headers: { Cookie: admin.cookie + '; ' + visitorCookie }
+  });
   const adminPageHtml = adminPage.status === 200 ? await adminPage.text() : '';
   const directHtml = await fetch(base + '/admin.html', { redirect: 'manual' });
+  const homeAgain = await fetch(base + '/', { redirect: 'manual', headers: { Cookie: visitorCookie } });
 
   // --- aggregates before any AI call ---------------------------------------
   const before = await stats(admin.cookie, 7);
@@ -133,7 +143,31 @@ try {
     userPage: userPage.status,
     adminPage: adminPage.status,
     adminPageHasTitle: adminPageHtml.indexOf('管理后台') >= 0,
+    adminPageHasNoAdminsCard: adminPageHtml.indexOf('adUsersAdmins') === -1,
     directHtml: directHtml.status,
+    home: homeAnon.status,
+    homeAgain: homeAgain.status,
+    visitorCookieSet: visitorCookieSet,
+    visits: (function (v) {
+      var visits = v || {};
+      var byPath = (visits.byPath || []).reduce(function (acc, p) { acc[p.path] = p; return acc; }, {});
+      var byDay = visits.byDay || [];
+      var last = byDay[byDay.length - 1] || {};
+      return {
+        total: visits.total,
+        today: visits.today,
+        last7d: visits.last7d,
+        uniqueTotal: visits.uniqueTotal,
+        uniqueToday: visits.uniqueToday,
+        unique7d: visits.unique7d,
+        byDayCount: byDay.length,
+        byDayVisitors: last.visitors,
+        home: (byPath['/'] || {}).count,
+        admin: (byPath['/admin'] || {}).count,
+        homeVisitors: (byPath['/'] || {}).visitors,
+        adminVisitors: (byPath['/admin'] || {}).visitors
+      };
+    })(before.body.visits),
     before: {
       days: before.body.days,
       users: before.body.users,
@@ -142,6 +176,24 @@ try {
       aiSince: before.body.ai && before.body.ai.since,
       growthUsers: ((before.body.growth && before.body.growth.users) || []).length
     },
+    system: (function (s) {
+      var sys = s || {};
+      var disk = sys.disk || {};
+      var mem = sys.memory || {};
+      var cpu = sys.cpu || {};
+      return {
+        hasDisk: !!sys.disk,
+        diskTotal: disk.total || 0,
+        diskFree: disk.free || 0,
+        diskUsed: disk.used || 0,
+        memTotal: mem.total || 0,
+        memUsed: mem.used || 0,
+        memPercent: mem.usedPercent,
+        cpuCores: cpu.cores || 0,
+        cpuPercent: cpu.usedPercent,
+        loadCount: (cpu.loadavg || []).length
+      };
+    })(before.body.system),
     ai: {
       happyStatus: happy.status,
       happySource: happy.body.source,
@@ -167,8 +219,19 @@ try {
   ok = out.register.user === 200 && out.register.admin === 200 && out.register.guest === 200 &&
     out.anonStats === 401 && out.userStats === 403 &&
     out.userPage === 302 && out.adminPage === 200 && out.adminPageHasTitle && out.directHtml === 404 &&
+    out.adminPageHasNoAdminsCard && out.home === 200 && out.homeAgain === 200 && out.visitorCookieSet &&
     out.before.days === 7 && out.before.growthUsers === 7 &&
-    u.total >= 3 && u.guests >= 1 && u.admins === 1 && u.verified >= 2 &&
+    out.visits.total === 3 && out.visits.today === 3 && out.visits.last7d === 3 &&
+    out.visits.uniqueTotal === 1 && out.visits.uniqueToday === 1 && out.visits.unique7d === 1 &&
+    out.visits.byDayCount === 7 && out.visits.byDayVisitors === 1 &&
+    out.visits.home === 2 && out.visits.admin === 1 &&
+    out.visits.homeVisitors === 1 && out.visits.adminVisitors === 1 &&
+    out.system.hasDisk && out.system.diskTotal > 0 && out.system.diskUsed > 0 &&
+    out.system.diskUsed + out.system.diskFree === out.system.diskTotal &&
+    out.system.memTotal > 0 && out.system.memUsed >= 0 &&
+    out.system.cpuCores >= 1 && out.system.loadCount === 3 &&
+    (out.system.cpuPercent === null || (out.system.cpuPercent >= 0 && out.system.cpuPercent <= 100)) &&
+    u.total >= 3 && u.guests >= 1 && u.admins === undefined && u.verified >= 2 &&
     out.before.documents.total >= 2 && out.before.aiTotal === 0 && out.before.aiSince === null &&
     out.ai.happyStatus === 200 && out.ai.happySource === 'ai' &&
     out.ai.failStatus === 200 && out.ai.failSource === 'local' &&
