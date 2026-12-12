@@ -121,8 +121,8 @@
       'AI organisation: summaries, reports, text-to-map, and one-sentence edits',
     '一个账号可以拥有多个思维导图，也可以邀请同事一起写。':
       'One account can hold many maps, and you can invite teammates to write together.',
-    '密码使用 scrypt 加盐保存；第三方登录自动创建或关联同一邮箱的账号。':
-      'Passwords are salted with scrypt; third-party sign-in creates or links the account with the same email.',
+    '我们会妥善保护你的账号；使用同一邮箱登录不会产生重复账号。':
+      'We keep your account safe. Signing in with the same email never creates a duplicate account.',
     '为「想清楚」而做的画布': 'A canvas built for thinking things through',
     '从随手记下第一个想法，到整理成完整方案，都在同一张图里完成。':
       'From jotting down the first idea to a complete plan, it all happens on one map.',
@@ -130,8 +130,8 @@
     'Tab 加子节点、Enter 加同级，选中即改名；拖动、框选、复制整棵子树。':
       'Tab adds a child, Enter adds a sibling, selection renames; drag, box-select and copy whole subtrees.',
     '实时协作，不互相覆盖': 'Real-time collaboration, no overwriting',
-    '基于 CRDT 的同步：多人同时编辑，断线重连后自动合并，看到谁在看哪个节点。':
-      'CRDT sync: edit together, merge automatically after a reconnect, and see who is looking at which node.',
+    '实时同步，不互相覆盖：多人同时编辑，断线重连后自动合并，还能看到谁在看哪个节点。':
+      'Real-time sync that never overwrites: edit together, merge automatically after a reconnect, and see who is looking at which node.',
     '每个节点都是一篇笔记': 'Every node is a note',
     '节点标题只是提纲，右键「编辑帖子」可写排版、表格、代码、图片与公式。':
       'A node title is just the outline; right-click "Edit post" to write formatted text, tables, code, images and maths.',
@@ -252,7 +252,7 @@
     '删除筛选条件': 'Remove filter',
     '删除筛选条件 {name}': 'Remove filter {name}',
     '已有 {n} 个节点': ['{n} nodes', '{n} node'],
-    '“{kw}”': '“{kw}”',
+    '“{kw}”': '"{kw}"',
 
     /* ---------------- tag modal ---------------- */
     '标签 · {name}': 'Tags · {name}',
@@ -425,7 +425,7 @@
     '登录或注册': 'Sign in or sign up',
     '以思维导图为核心的协作式知识工作台。': 'A collaborative knowledge workspace built around mind maps.',
     '无限画布思维导图：展开、引用与聚焦节点，快速梳理复杂信息。': 'Infinite-canvas mind maps: expand, reference and focus nodes to make sense of complex information.',
-    '实时协作编辑：基于 CRDT 的多人同步，改动即时合并，支持成员邀请与权限。': 'Real-time collaboration: CRDT-based multi-user sync merges edits instantly, with member invites and permissions.',
+    '实时协作编辑：多人在同一张图上同时修改，改动即时合并，支持成员邀请与权限。': 'Real-time collaboration: edit the same map together with instant merging, member invites and permissions.',
     'AI 辅助整理：用自然语言指令生成报告或改写当前导图，修改可随时撤销。': 'AI-assisted organization: use natural-language prompts to generate a report or rewrite the current map, always undoable.',
     '快照历史与分享：手动保存快照，可恢复到任意已保存快照，并安全地分享文档。': 'Snapshot history & sharing: manual snapshots, restore any saved snapshot, and share documents safely.',
     '浏览器打开即用：界面随浏览器语言自动切换中文或英文。': 'Runs in the browser, with the interface switching between Chinese and English based on your browser language.',
@@ -439,9 +439,6 @@
     '至少 8 位': 'At least 8 characters',
     '确认密码': 'Confirm password',
     '再输入一次密码': 'Enter the password again',
-    '重新发送确认邮件': 'Resend verification email',
-    '注册后即可开始使用；若服务端开启邮箱验证（NOUSCANVAS_EMAIL_VERIFICATION=1），需要先点击邮件中的确认链接。密码使用 scrypt 加盐保存。':
-      'Sign up to get started. When the server enables email verification (NOUSCANVAS_EMAIL_VERIFICATION=1) you must click the confirmation link in the email first. Passwords are stored salted with scrypt.',
     '打开确认链接': 'Open confirmation link',
     '邮箱已验证，请使用刚才的邮箱和密码登录。': 'Email verified. Sign in with that email and password.',
     '确认链接无效或已过期，请重新发送确认邮件。': 'The confirmation link is invalid or expired; resend the email.',
@@ -608,7 +605,28 @@
     '用户代理': 'User agent',
     '未关联文档': 'No document',
     '文档 ID': 'Document ID',
-    '无法加载反馈': 'Could not load feedback'
+    '无法加载反馈': 'Could not load feedback',
+
+    /* ---------------- customer-facing errors / status ---------------- */
+    '正在加载…': 'Loading…',
+    '已删除': 'Deleted',
+    '重新发送验证邮件': 'Resend verification email',
+    '不含 {tag}': 'No {tag}',
+    '邮箱或密码不正确': 'Incorrect email or password',
+    '邮箱或用户名已被注册': 'That email or username is already registered',
+    '用户名需为 2–32 个字符': 'Username must be 2–32 characters',
+    '密码需为 8–200 位': 'Password must be 8–200 characters',
+    '操作过于频繁，请稍后再试': 'Too many attempts; please try again later',
+    '网络或服务异常，请稍后重试': 'Network or service problem; please try again later',
+    '文档数量已达上限': 'You have reached the document limit',
+    '快照数量已达上限': 'You have reached the snapshot limit',
+    '图片太大，请压缩后再上传': 'That image is too large; please compress it and try again',
+    '没有访问权限': 'You do not have access to this content',
+    '试用模式不支持此操作，请先注册': 'This is not available in trial mode; sign up to use it',
+    '操作失败，请稍后重试': 'That did not work; please try again later',
+    '页面出现异常，请刷新重试；若持续出现请联系我们。': 'Something went wrong. Refresh the page; contact us if it keeps happening.',
+    '邮件服务尚未配置，请联系管理员': 'Email is not configured yet; please contact the administrator',
+    '服务器配置不完整，请联系管理员': 'The server is not fully configured; please contact the administrator'
   });
   var STORAGE_KEY = 'nouscanvas.lang';
   var HTML_LANG = { zh: 'zh-CN', en: 'en' };

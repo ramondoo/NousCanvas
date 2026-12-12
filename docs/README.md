@@ -44,5 +44,6 @@ cd server && npm ci && npm start
 
 - 行为变化时同步更新 `architecture.md` 对应章节（API、协议、表结构、限额）。
 - 配置项增删改时同步 `config/env.example`、`config.md` 和 `server/src/config.js` 的启动校验。
+- 修改 `web/*.js` / `web/*.html` 后把页面里的 `?v=` 版本号（当前 `p5v32`）和 `APP_VERSION` 一起递增，避免浏览器继续用旧缓存。
 - 运维步骤只写在 `deploy.md` / `backup.md`，其他文档引用而不复制。
 - 规划与取舍写在 `roadmap.md`；已完成的里程碑从路线图中删除，不保留过程流水账。

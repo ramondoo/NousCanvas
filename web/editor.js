@@ -1,7 +1,7 @@
 /* Nous Canvas: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v30';
+  var APP_VERSION = 'p5v32';
   // UI language: i18n.js resolves Chinese/English from the browser or the
   // saved preference and exposes T(source, vars). Missing strings fall back to
   // the Chinese source text.
@@ -10,9 +10,9 @@
   var TAG_SEP = (window.MMI18N && window.MMI18N.lang === 'en') ? ', ' : '、';
   // Per-tab collaborator identity.
   var CLIENT_ID_KEY = 'nouscanvas-client-id';
-  // Debug-only system status row (mode / instances / FPS / version). For a
-  // release build set this to false, or open the app with ?hud=0 to hide it.
-  var HUD_ENABLED = !/[?&](?:hud=0|nohud=1)\b/.test(location.search);
+  // The perf HUD is a developer tool. Regular visitors get a clean canvas; open
+  // the app with ?hud=1 only when debugging rendering/performance.
+  var HUD_ENABLED = /[?&](?:hud=1|showhud=1)\b/.test(location.search);
   // /try serves this same application to visitors without an account. Instead of
   // the login page, boot() asks the server for a disposable sandbox session
   // (POST /api/guest/session) and the UI marks every account-only feature.
@@ -28,12 +28,40 @@
     }
     b.textContent = String(msg);
   }
+  var DEBUG = /[?&]debug=1\b/.test(location.search);
+  function reportError(kind, detail) {
+    // Keep the technical detail for support/debugging, but never show it to a
+    // customer unless ?debug=1 is set.
+    try { console.error('[nouscanvas] ' + kind + ': ' + detail); } catch (e) {}
+    showError(DEBUG ? kind + ': ' + detail : T('页面出现异常，请刷新重试；若持续出现请联系我们。'));
+  }
+  // Server errors are written in English and transport failures expose status
+  // codes. Map the common ones to short localized sentences; unknown English
+  // text is replaced with a generic message so the UI stays in one language.
+  function errorText(err) {
+    var raw = err && err.message ? String(err.message) : '';
+    if (!raw) return T('未知错误');
+    if (/^(?:http|upload)\s+\d+$/i.test(raw) || /^(?:auth|forbidden|no url|read error)$/i.test(raw)) {
+      return T('网络或服务异常，请稍后重试');
+    }
+    if (/^document limit reached/i.test(raw)) return T('文档数量已达上限');
+    if (/^snapshot limit reached/i.test(raw)) return T('快照数量已达上限');
+    if (/^image too large/i.test(raw)) return T('图片太大，请压缩后再上传');
+    if (/^invalid email or password$/i.test(raw)) return T('邮箱或密码不正确');
+    if (/^invalid email$/i.test(raw)) return T('请输入有效的邮箱地址');
+    if (/^too many requests/i.test(raw)) return T('操作过于频繁，请稍后再试');
+    if (/no access/i.test(raw)) return T('没有访问权限');
+    if (/not available in the guest sandbox|guest_restricted/i.test(raw)) return T('试用模式不支持此操作，请先注册');
+    if (/^failed to send verification email$/i.test(raw)) return T('邮件服务尚未配置，请联系管理员');
+    if (!/[\u4e00-\u9fff]/.test(raw)) return T('操作失败，请稍后重试');
+    return raw;
+  }
   window.addEventListener('error', function (e) {
-    showError('JS Error: ' + (e.message || e) + (e.filename ? ' @ ' + e.filename + ':' + e.lineno : ''));
+    reportError('JS Error', (e.message || e) + (e.filename ? ' @ ' + e.filename + ':' + e.lineno : ''));
   });
   window.addEventListener('unhandledrejection', function (e) {
     var r = e && e.reason;
-    showError('Promise Error: ' + (r && r.message ? r.message : String(r || 'unknown')));
+    reportError('Promise Error', r && r.message ? r.message : String(r || 'unknown'));
   });
   var canvas = document.getElementById('c');
   var ctx = canvas.getContext('2d');
@@ -1542,7 +1570,7 @@
       box.appendChild(inc); any = true;
     }
     for (i = 0; i < found.excludeTags.length; i++) {
-      var exc = document.createElement('span'); exc.className = 'fchip exclude'; exc.textContent = 'No ' + found.excludeTags[i];
+      var exc = document.createElement('span'); exc.className = 'fchip exclude'; exc.textContent = T('不含 {tag}', { tag: found.excludeTags[i] });
       box.appendChild(exc); any = true;
     }
     box.hidden = !any;
@@ -1983,7 +2011,7 @@
       if (hint) hint.textContent = T('已保存 s{seq} · 可恢复历史', { seq: (v && v.seq ? v.seq : '') });
       return loadSnapshots();
     }).catch(function (err) {
-      if (hint) hint.textContent = T('保存失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
+      if (hint) hint.textContent = T('保存失败：{msg}', { msg: errorText(err) });
     }).then(function () {
       state.snapshotsBusy = false;
       if (btn) btn.disabled = state.readOnly;
@@ -2017,7 +2045,7 @@
       if (locateNodeId) locateNodeInCurrent(locateNodeId);
     }).catch(function (err) {
       var hint = document.getElementById('snapshotsHint');
-      if (hint) hint.textContent = T('预览失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
+      if (hint) hint.textContent = T('预览失败：{msg}', { msg: errorText(err) });
     });
   }
   function exitPreview() {
@@ -2111,7 +2139,7 @@
     }).then(function (j) {
       applyRestoredDoc(j.content, j.revision, j.snapshotSeq == null ? seq : j.snapshotSeq);
     }).catch(function (err) {
-      var text = T('恢复失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
+      var text = T('恢复失败：{msg}', { msg: errorText(err) });
       if (hint) hint.textContent = text;
       window.alert(text);
       setTimeout(function () { if (hint) hint.textContent = T('可恢复历史 · 不支持导出'); }, 4000);
@@ -2188,7 +2216,7 @@
       { sep: true },
       { label: T('反馈问题'), action: openFeedbackModal },
       { sep: true },
-      { label: window.MMI18N && window.MMI18N.lang === 'en' ? '语言：中文' : 'Language: English', action: function () { if (window.MMI18N) window.MMI18N.toggle(); } }
+      { label: window.MMI18N && window.MMI18N.lang === 'en' ? 'Language: 中文' : '语言：English', action: function () { if (window.MMI18N) window.MMI18N.toggle(); } }
     ];
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
@@ -2337,7 +2365,7 @@
       renderDiffDetail(null);
     }).catch(function (err) {
       if (token !== state.diffRun) return;
-      if (summary) summary.textContent = T('对比失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
+      if (summary) summary.textContent = T('对比失败：{msg}', { msg: errorText(err) });
     });
   }
   function renderDiffSummary() {
@@ -2971,7 +2999,7 @@
       var text = res.j.devVerificationUrl ? T('开发模式确认链接：') : T('新的确认邮件已发送，请查收。');
       showVerifyMenuStatus(text, res.j.devVerificationUrl || null);
     }).catch(function (e) {
-      var msg = T('发送失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
+      var msg = T('发送失败：{msg}', { msg: errorText(e) });
       showVerifyMenuStatus(msg, null);
     }).then(function () { if (resend) resend.disabled = false; });
   }
@@ -3014,7 +3042,15 @@
   // /try without a session: ask the server for a disposable sandbox. Any failure
   // falls back to the landing page, which owns the only sign-in/register UI.
   function startGuestSession(done) {
-    apiJson('/api/guest/session', { method: 'POST' }).then(function (res) {
+    // The server localizes the starter document and the guest display name, so
+    // send the UI language explicitly (an Accept-Language header would ignore a
+    // ?lang= override).
+    var uiLang = (window.MMI18N && window.MMI18N.lang) || 'en';
+    apiJson('/api/guest/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lang: uiLang })
+    }).then(function (res) {
       if (!res.ok) { location.replace('/'); return; }
       applySession(res.j);
     }).catch(function () {
@@ -3116,7 +3152,7 @@
     }).catch(function (e) {
       state.deletingDoc = null;
       if (state.docsOpen) renderDocsList();
-      window.alert(T('删除失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) }));
+      window.alert(T('删除失败：{msg}', { msg: errorText(e) }));
     });
   }
   function handleDocDeleted(docId) {
@@ -3238,7 +3274,7 @@
       if (btn) btn.textContent = T('已提交');
       setTimeout(closeFeedbackModal, 900);
     }).catch(function (e) {
-      if (status) { status.textContent = T('提交失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) }); status.className = 'feedback-status error'; }
+      if (status) { status.textContent = T('提交失败：{msg}', { msg: errorText(e) }); status.className = 'feedback-status error'; }
       if (btn) { btn.disabled = false; btn.textContent = T('提交反馈'); }
     });
   }
@@ -3343,7 +3379,7 @@
       if (status) status.textContent = res.j.status === 'added' ? T('已加入文档') : T('已记录邀请，对方注册/登录后自动加入');
       return loadMembers();
     }).catch(function (e) {
-      if (status) status.textContent = T('邀请失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
+      if (status) status.textContent = T('邀请失败：{msg}', { msg: errorText(e) });
     });
   }
   function createDocFromUI() {
@@ -3374,7 +3410,7 @@
       });
     }).catch(function (e) {
       if (status) {
-        status.textContent = T('创建失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
+        status.textContent = T('创建失败：{msg}', { msg: errorText(e) });
         status.className = 'newdoc-status error';
       }
     }).then(function () {
@@ -3439,7 +3475,7 @@
       if (copy) copy.disabled = false;
       aiPanelSetStatus(res.j.source === 'ai' ? T('AI 已生成 Markdown 报告') : T('已生成本地 Markdown 报告'));
     }).catch(function (e) {
-      if (output) output.textContent = T('生成报告失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
+      if (output) output.textContent = T('生成报告失败：{msg}', { msg: errorText(e) });
       aiPanelSetStatus(T('生成报告失败'), true);
     }).then(function () { updateAIPanelButtons(); });
   }
@@ -3485,7 +3521,7 @@
     requestAIEdit(instruction).then(function () {
       aiPanelSetStatus(T('修改已应用，可用撤销恢复'));
     }).catch(function (e) {
-      aiPanelSetStatus(T('修改失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) }), true);
+      aiPanelSetStatus(T('修改失败：{msg}', { msg: errorText(e) }), true);
     }).then(function () {
       if (applyBtn) applyBtn.textContent = T('修改当前文档');
       updateAIPanelButtons();
@@ -3510,7 +3546,7 @@
       if (source) source.textContent = res.j.source === 'ai' ? T('AI 生成') : T('本地整理');
       if (copy) copy.disabled = false;
     }).catch(function (e) {
-      if (text) text.textContent = T('总结失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) });
+      if (text) text.textContent = T('总结失败：{msg}', { msg: errorText(e) });
       if (source) source.textContent = '';
     });
   }
@@ -3547,7 +3583,7 @@
       if (status) status.textContent = T('修改已应用');
       closeAIMindmap();
     }).catch(function (e) {
-      if (status) { status.textContent = T('修改失败：{msg}', { msg: (e && e.message ? e.message : T('未知错误')) }); status.className = 'ai-status error'; }
+      if (status) { status.textContent = T('修改失败：{msg}', { msg: errorText(e) }); status.className = 'ai-status error'; }
       if (btn) { btn.disabled = false; btn.textContent = T('应用修改'); }
     });
   }

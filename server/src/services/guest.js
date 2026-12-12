@@ -45,23 +45,64 @@ export function guestBlocked(reply, user, what) {
   return true;
 }
 
+/**
+ * UI language for server-generated sandbox data. An explicit body.lang (the web
+ * client sends it) wins; otherwise the first Accept-Language entry decides.
+ * Defaults to English, matching the UI fallback for non-Chinese browsers.
+ */
+export function guestLang(req, explicit) {
+  const forced = String(explicit || '').trim().toLowerCase();
+  if (forced === 'zh' || forced === 'en') return forced;
+  const header = String((req && req.headers && req.headers['accept-language']) || '');
+  const first = header.split(',')[0].trim().toLowerCase();
+  return /^zh(?:[-_]|$)/.test(first) ? 'zh' : 'en';
+}
+
 /** A starter tree so /try opens on something meaningful instead of a root. */
-export function guestStarterContent() {
+export function guestStarterContent(lang) {
+  const zh = lang === 'zh';
+  const text = zh ? {
+    root: '试用 Nous Canvas',
+    canvas: '无限画布',
+    focus: '引用与聚焦',
+    history: '历史与协作',
+    tab: 'Tab 新增子节点',
+    enter: 'Enter 新增同级节点',
+    dbl: '双击节点聚焦分支',
+    undo: 'Ctrl/⌘+Z 撤销 · Ctrl/⌘+⇧+Z 重做',
+    tagCanvas: '画布',
+    tagInteraction: '交互',
+    post: '这是试用沙盒：过期后数据会自动删除，注册账号即可长期保存。\n\n'
+      + '· 双击节点聚焦分支\n· Tab / Enter 新增节点\n· Shift+Tab 添加引用\n· 右键查看更多操作'
+  } : {
+    root: 'Try Nous Canvas',
+    canvas: 'Infinite canvas',
+    focus: 'References & focus',
+    history: 'History & collaboration',
+    tab: 'Tab adds a child node',
+    enter: 'Enter adds a sibling',
+    dbl: 'Double-click a node to focus its branch',
+    undo: 'Ctrl/⌘+Z undo · Ctrl/⌘+⇧+Z redo',
+    tagCanvas: 'Canvas',
+    tagInteraction: 'Interaction',
+    post: 'This is a trial workspace: it is deleted when the countdown ends. Create an account to keep it.\n\n'
+      + '· Double-click a node to focus its branch\n· Tab / Enter add nodes\n· Shift+Tab adds a reference\n· Right-click for more actions'
+  };
   const nodes = {};
-  const add = (id, parentId, text, extra) => {
+  const add = (id, parentId, label, extra) => {
     nodes[id] = Object.assign(
-      { id, parentId, text, post: '', tags: [], children: [], refs: [], collapsed: false },
+      { id, parentId, text: label, post: '', tags: [], children: [], refs: [], collapsed: false },
       extra || {}
     );
   };
-  add('root', null, 'Try Nous Canvas');
-  add('n1', 'root', '无限画布');
-  add('n2', 'root', '引用与聚焦');
-  add('n3', 'root', '版本与协作');
-  add('n11', 'n1', 'Tab 新增子节点');
-  add('n12', 'n1', 'Enter 新增同级节点');
-  add('n21', 'n2', '双击节点聚焦分支');
-  add('n31', 'n3', '⌘Z 撤销 · ⇧⌘Z 重做');
+  add('root', null, text.root);
+  add('n1', 'root', text.canvas);
+  add('n2', 'root', text.focus);
+  add('n3', 'root', text.history);
+  add('n11', 'n1', text.tab);
+  add('n12', 'n1', text.enter);
+  add('n21', 'n2', text.dbl);
+  add('n31', 'n3', text.undo);
   nodes.root.children = ['n1', 'n2', 'n3'];
   nodes.n1.children = ['n11', 'n12'];
   nodes.n2.children = ['n21'];
@@ -69,10 +110,9 @@ export function guestStarterContent() {
   // A reference instance (dashed node) is the hardest feature to discover, so the
   // starter document demonstrates it directly.
   nodes.n2.refs = ['n31'];
-  nodes.n1.tags = ['画布'];
-  nodes.n2.tags = ['交互'];
-  nodes.root.post = '这是试用沙盒：过期后数据会自动删除，注册账号即可长期保存。\n\n'
-    + '· 双击节点聚焦分支\n· Tab / Enter 新增节点\n· Shift+Tab 添加引用\n· 右键查看更多操作';
+  nodes.n1.tags = [text.tagCanvas];
+  nodes.n2.tags = [text.tagInteraction];
+  nodes.root.post = text.post;
   return { rootId: 'root', nodes };
 }
 
@@ -80,13 +120,13 @@ export function guestStarterContent() {
  * Create a sandbox account. Guests get an address in the reserved .invalid TLD:
  * it can never receive mail and can never collide with a real registration.
  */
-export function createGuestUser() {
+export function createGuestUser(lang) {
   const now = Date.now();
   const expiresAt = now + guestTtlMs();
   for (let attempt = 0; attempt < 5; attempt++) {
     const id = newId('u_guest_');
     const email = 'guest-' + crypto.randomBytes(8).toString('hex') + '@guest.invalid';
-    const username = '来访者 ' + crypto.randomBytes(3).toString('hex').toUpperCase();
+    const username = (lang === 'zh' ? '来访者 ' : 'Guest ') + crypto.randomBytes(3).toString('hex').toUpperCase();
     const pw = makePassword(crypto.randomBytes(18).toString('hex'));
     try {
       db.prepare(

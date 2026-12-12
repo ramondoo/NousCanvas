@@ -19,6 +19,7 @@ import { insertDocument, listDocuments } from '../services/documents.js';
 import {
   applyGuestUpgrade,
   createGuestUser,
+  guestLang,
   guestMeta,
   guestStarterContent,
   isGuest
@@ -44,8 +45,10 @@ export function registerGuestRoutes(app) {
     const byIp = rateLimited('guest:ip:' + clientIp(req), GUEST_SESSIONS_PER_IP, 60 * 60 * 1000);
     const daily = rateLimited('guest:day', GUEST_SESSIONS_PER_DAY, 24 * 60 * 60 * 1000);
     if (byIp.limited || daily.limited) return tooMany(reply, Math.max(byIp.retryAfter, daily.retryAfter));
-    const user = createGuestUser();
-    const doc = insertDocument(user.id, 'Try Nous Canvas', guestStarterContent());
+    const lang = guestLang(req, req.body && req.body.lang);
+    const user = createGuestUser(lang);
+    const title = lang === 'zh' ? '试用 Nous Canvas' : 'Try Nous Canvas';
+    const doc = insertDocument(user.id, title, guestStarterContent(lang));
     startSession(reply, user.id, guestTtlMs());
     return {
       user: publicUser(user),

@@ -89,6 +89,22 @@ try {
   // --- reloading /try must reuse the sandbox instead of creating another ---
   const reused = await browser.req('/api/guest/session', { method: 'POST' });
 
+  // --- server-generated sandbox data follows the UI language ---
+  const enBrowser = client(base);
+  const enSession = await enBrowser.req('/api/guest/session', {
+    method: 'POST',
+    body: JSON.stringify({ lang: 'en' })
+  });
+  const enDocId = enSession.body.documents[0].id;
+  const enContent = await enBrowser.req('/api/documents/' + enDocId + '/content');
+  const zhBrowser = client(base);
+  const zhSession = await zhBrowser.req('/api/guest/session', {
+    method: 'POST',
+    body: JSON.stringify({ lang: 'zh' })
+  });
+  const zhDocId = zhSession.body.documents[0].id;
+  const zhContent = await zhBrowser.req('/api/documents/' + zhDocId + '/content');
+
   // --- document budget (default 3) ---
   const doc2 = await browser.req('/api/documents', { method: 'POST', body: JSON.stringify({ title: 'second' }) });
   const doc3 = await browser.req('/api/documents', { method: 'POST', body: JSON.stringify({ title: 'third' }) });
@@ -133,6 +149,13 @@ try {
     memberEmailMasked: !!(members.body && members.body.members && members.body.members[0] && members.body.members[0].email === null),
     reusedFlag: !!(reused.body && reused.body.reused),
     reusedSameDocs: !!(reused.body && reused.body.documents && reused.body.documents.length === 1),
+    enGuestIsEnglish: /^Guest /.test(enSession.body.user.username),
+    enDocTitle: enSession.body.documents[0].title,
+    enRootText: enContent.body.content.nodes.root.text,
+    enChildText: enContent.body.content.nodes.n1.text,
+    zhGuestIsChinese: /^来访者 /.test(zhSession.body.user.username),
+    zhDocTitle: zhSession.body.documents[0].title,
+    zhChildText: zhContent.body.content.nodes.n1.text,
     doc2Status: doc2.status,
     doc3Status: doc3.status,
     doc4Status: doc4.status,
@@ -152,6 +175,9 @@ try {
     out.meGuest && out.meHasGuestMeta && out.contentStatus === 200 && out.contentSeeded && out.editStatus === 200 &&
     out.inviteStatus === 403 && out.inviteCode === 'guest_restricted' && out.uploadStatus === 403 && out.aiStatus === 403 &&
     out.memberEmailMasked && out.reusedFlag && out.reusedSameDocs &&
+    out.enGuestIsEnglish && out.enDocTitle === 'Try Nous Canvas' &&
+    out.enRootText === 'Try Nous Canvas' && out.enChildText === 'Infinite canvas' &&
+    out.zhGuestIsChinese && out.zhDocTitle === '试用 Nous Canvas' && out.zhChildText === '无限画布' &&
     out.doc2Status === 200 && out.doc3Status === 200 && out.doc4Status === 409 && out.doc4Code === 'guest_doc_limit' &&
     out.weakUpgradeStatus === 400 && out.upgradeStatus === 200 && out.upgradedIsGuest && out.upgradedDocCount === 3 &&
     out.meAfterGuest && out.inviteAfterStatus === 200 && out.upgradeTwiceStatus === 400 &&

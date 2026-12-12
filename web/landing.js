@@ -12,6 +12,26 @@
       });
     });
   }
+  // The API writes errors in English. Customers should only ever see a short
+  // localized sentence, so known messages are mapped and unknown ones fall back.
+  var ERROR_TEXT = {
+    'invalid email or password': '邮箱或密码不正确',
+    'email or username already registered': '邮箱或用户名已被注册',
+    'invalid email': '请输入有效的邮箱地址',
+    'username must be 2-32 chars': '用户名需为 2–32 个字符',
+    'password must be 8-200 chars': '密码需为 8–200 位',
+    'passwords do not match': '两次输入的密码不一致',
+    'email service is not configured': '邮件服务尚未配置，请联系管理员',
+    'server public URL is not configured': '服务器配置不完整，请联系管理员',
+    'too many requests, please retry later': '操作过于频繁，请稍后再试'
+  };
+  function errorText(res) {
+    var raw = res && res.j && res.j.error ? String(res.j.error) : '';
+    if (!raw) return T('请求失败');
+    var key = ERROR_TEXT[raw.toLowerCase()];
+    if (key) return T(key);
+    return /[\u4e00-\u9fff]/.test(raw) ? raw : T('请求失败');
+  }
   function setError(text) { var el = $('lpError'); if (el) el.textContent = text || ''; }
   function setNotice(text, link) {
     var el = $('lpNotice');
@@ -137,7 +157,9 @@
           $('lpPassword').value = '';
           return;
         }
-        throw new Error((res.j && res.j.error) || 'request failed');
+        var localized = new Error(errorText(res));
+        localized.localized = true;
+        throw localized;
       }
       if (res.j && res.j.verification_required && !res.j.user) {
         // The endpoint answers like a fresh registration even when the address
@@ -152,7 +174,9 @@
       if (submitBtn) submitBtn.textContent = T('正在进入…');
       location.assign(nextPath());
     }).catch(function (err) {
-      setError(err && err.message ? err.message : T('请求失败'));
+      var msg = err && err.message ? String(err.message) : '';
+      if (err && err.localized) setError(msg);
+      else setError(/[\u4e00-\u9fff]/.test(msg) ? msg : T('网络或服务异常，请稍后重试'));
     }).then(function () {
       state.busy = false;
       if (submitBtn) submitBtn.disabled = false;
