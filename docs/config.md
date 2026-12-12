@@ -13,21 +13,21 @@ config/env 文件（只填充环境里没设置的键）
 ```
 
 - `config/env` 由 `cp config/env.example config/env` 生成，已被 git 忽略，不要提交。
-- 文件路径可以用 `NOUSCANVAS_CONFIG_FILE=/abs/path` 覆盖；这个变量本身**只能来自真实环境变量**，不能写进配置文件。
+- **`NOUSCANVAS_CONFIG_FILE` 不是运行时配置项**，而是"配置文件路径"的引导变量（类似 Docker 的 `--env-file`）：它只从真实环境变量读取，不能写进配置文件；默认 `config/env`。只有需要换路径（或测试隔离）时才设置，平时不需要。
+- 与它不同，`NODE_ENV` / `PORT` / `NOUSCANVAS_DATA_DIR` 是普通运行配置，可以写在配置文件里；而 `CONFIG_FILE` 决定"去读哪个文件"。
 - 同一个键出现多次时，后出现的值生效。
 - 启动前会一次性校验全部配置，把所有问题列出来后 `exit 1`（在打开数据库之前）。
 - Docker 部署时 `NODE_ENV` / `PORT` / `NOUSCANVAS_DATA_DIR` 由 `docker-compose.yml` 固定，写在配置文件里不会生效。
 
 ## 2. 配置项
 
-### 2.1 运行与存储
+### 2.1 运行与存储（可写入配置文件）
 
 | 变量 | 作用 | 默认 | 备注 |
 |---|---|---|---|
 | `NODE_ENV` | 运行模式 | 未设置（等同开发） | `production` 会改变 Cookie、邮件、AI 的默认行为，见第 4 节 |
 | `PORT` | HTTP 监听端口 | `8787` | 只能是 1–65535；Docker 固定 8787 |
 | `NOUSCANVAS_DATA_DIR` | 数据目录 | `server/data`（容器内 `/app/data`） | SQLite、上传图片、开发模式邮件 outbox 都在这里；启动时自动创建，不可写则退出 |
-| `NOUSCANVAS_CONFIG_FILE` | 配置文件路径 | `<repo>/config/env` | 只能通过环境变量指定 |
 
 ### 2.2 对外地址、反向代理与 Cookie
 
