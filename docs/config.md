@@ -114,7 +114,7 @@ Docker/Compose 固定了 `NODE_ENV=production`，所以容器会启动即退出�
 | `req.protocol` | TCP 是否加密（代理后面通常是 `http`） | `X-Forwarded-Proto`（多值取最后一个），缺失时回退 TCP |
 | `req.host` | 请求的 `Host` 头 | `X-Forwarded-Host`（多值取最后一个），缺失时回退 `Host` |
 
-- 开启后按 IP 的限流才能按真实客户端计数；开发环境拼链接时也能识别 https（`security/host.js`）。
+- 开启后按 IP 的限流才能按真实客户端计数。业务只使用 `req.ip`（`security/rate-limit.js`）；`req.protocol` / `req.host` 是 Fastify 派生值，仅用于日志。验证链接与 HSTS 直接读 `X-Forwarded-Proto/-Host`，不依赖这个开关。
 - 含义是"无条件信任直连对端"，所以后端必须只允许代理访问（绑定 `127.0.0.1:8787` 或防火墙拦截），否则客户端可以伪造转发头绕过限流。
 
 **Cookie 的 Secure 规则**（`server/src/auth/session.js`）
@@ -200,8 +200,7 @@ PUBLIC_URL（生产必填）──▶ 邮件验证链接、OAuth 回调地址的
 PUBLIC_URL 为空（仅开发）──▶ 只有回环主机能生成链接
 WS Origin 判定 ──▶ 同源（Origin host == 请求 Host / X-Forwarded-Host）或回环
 
-BEHIND_PROXY=1 ─┬─▶ req.ip 来自 X-Forwarded-For ⇒ 按 IP 限流按真实客户端计数
-                └─▶ req.protocol 来自 X-Forwarded-Proto ⇒ 开发环境拼链接时识别 https
+BEHIND_PROXY=1 ──▶ req.ip 来自 X-Forwarded-For ⇒ 按 IP 限流按真实客户端计数
 
 GUEST=0 ──▶ /try 重定向、沙盒接口 403；/api/capabilities 的 guest=false
 GUEST_SWEEP_MS ──▶ 过期沙盒、过期会话、过期未验证账号共用同一个清理周期
