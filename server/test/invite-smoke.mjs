@@ -202,6 +202,10 @@ try {
     guestUpgrade: {
       status: guestUpgrade.status,
       mailSubject: guestMail && guestMail.subject
+    },
+    mailLog: {
+      verify: /\[mail\] verify outbox/.test(logs),
+      invite: /\[mail\] invite outbox/.test(logs)
     }
   };
 
@@ -232,7 +236,8 @@ try {
     out.invite2.lookupEmail === 'invitee-en@example.com' &&
     out.accept.status === 302 && out.accept.accepted && out.accept.lookupAfter === 404 &&
     out.guestUpgrade.status === 200 &&
-    out.guestUpgrade.mailSubject === 'Confirm your Nous Canvas email';
+    out.guestUpgrade.mailSubject === 'Confirm your Nous Canvas email' &&
+    out.mailLog.verify && out.mailLog.invite;
 
   if (!ok) {
     console.error('FAIL details', JSON.stringify(out, null, 2));

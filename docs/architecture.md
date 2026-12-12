@@ -278,6 +278,7 @@ S→C  { type: "error", error }
 - 生产环境开启验证时必须配置 SMTP 与 `NOUSCANVAS_PUBLIC_URL`；开发环境没有 SMTP 时链接写入 `server/data/outbox/` 并打印到日志。
 - 邮件语言跟随用户选择：注册/登录/访客升级的请求体 `{ "lang": "zh" | "en" }` 会写入 `users.lang`；验证邮件按它渲染，补发时优先用请求语言、否则用已存语言。SMTP 与开发 outbox 均写 `to=` / `subject=` / `link=`。
 - 重复用同一邮箱注册时响应保持统一（不暴露账号是否存在）；若该地址是未验证账号，会按重发限流（3 次/15 分钟）真实补发一封新链接，旧链接立即失效——这样首次邮件丢失后重新提交表单也能恢复。已验证账号与纯用户名冲突不会发信。
+- 每次邮件投递都会写一行服务器日志（`docker compose logs` 可见）：成功为 `[mail] <kind> sent to=... id=<SMTP messageId> subject="..."`，开发 outbox 为 `[mail] <kind> outbox ...`，失败为 `[mail] <kind> failed to=...: <原因>`。`id` 只代表 SMTP 已接收，不保证送达收件箱。
 - 仅第三方注册的账号没有可用密码：邮箱登录返回 `409 { code: "use_third_party", providers }`。
 
 ### 6.3 第三方登录

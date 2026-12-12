@@ -8,6 +8,7 @@ import nodemailer from 'nodemailer';
 import { dataDir, env, mailConfigured } from '../config.js';
 import { db } from '../db.js';
 import { escapeHtml, hashToken } from '../lib/util.js';
+import { logInfo, logWarn } from '../lib/logger.js';
 
 let mailTransport = null;
 
@@ -64,20 +65,30 @@ function devOutbox(prefix, email, subject, link) {
       'to=' + email + '\nsubject=' + subject + '\nlink=' + link + '\n'
     );
   } catch {}
-  console.log('[email-' + prefix + '] ' + email + ' -> ' + link);
   return { sent: false, devUrl: link };
 }
 
 async function deliver(prefix, email, subject, text, html, link) {
   if (!mailConfigured()) {
     if (process.env.NODE_ENV === 'production') {
+      logWarn('[mail] ' + prefix + ' not sent: SMTP is not configured (to=' + email + ')');
       const err = new Error('SMTP is not configured'); err.code = 'SMTP_NOT_CONFIGURED'; throw err;
     }
-    return devOutbox(prefix, email, subject, link);
+    const out = devOutbox(prefix, email, subject, link);
+    logInfo('[mail] ' + prefix + ' outbox to=' + email + ' subject="' + subject + '" link=' + link);
+    return out;
   }
   const from = env('SMTP_FROM') || env('SMTP_USER');
-  await getMailTransport().sendMail({ from, to: email, subject, text, html });
-  return { sent: true };
+  try {
+    const info = await getMailTransport().sendMail({ from, to: email, subject, text, html });
+    const messageId = (info && info.messageId) || '-';
+    logInfo('[mail] ' + prefix + ' sent to=' + email + ' id=' + messageId + ' subject="' + subject + '"');
+    return { sent: true, messageId };
+  } catch (e) {
+    const detail = (e && (e.response || e.message)) || String(e);
+    logWarn('[mail] ' + prefix + ' failed to=' + email + ': ' + detail);
+    throw e;
+  }
 }
 
 /**
