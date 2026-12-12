@@ -60,8 +60,8 @@
     tagNodeId: null, tagBefore: null, tagDirty: false, tagResults: [],
     searchName: '', searchIncludeTags: [], searchExcludeTags: [], searchTagSuggestions: [],
     tagFilterInclude: [], tagFilterExclude: [],
-    readOnly: false, previewVersion: null, previewStale: false, lastRestoredRevision: 0,
-    versions: [], versionsOpen: false, versionsBusy: false, aiOpen: false,
+    readOnly: false, previewSnapshot: null, previewStale: false, lastRestoredRevision: 0,
+    snapshots: [], snapshotsOpen: false, snapshotsBusy: false, aiOpen: false,
     diff: null, diffBase: 'current', diffTarget: null, diffSelectedNode: null, diffSnapshots: {}, diffRun: 0,
     crdtActive: false, ydoc: null, yUndo: null, yAckSeq: 0, yLastSent: 0, yWaiters: {},
     user: null, docId: null, docTitle: '', role: null, documents: [], docsOpen: false, deletingDoc: null, wsReconnectTimer: null, members: [], invites: [],
@@ -351,7 +351,7 @@
     var online = state.remoteUsers ? state.remoteUsers.length : 0;
     var saveMap = { idle: T('未保存'), saving: T('保存中…'), saved: T('已保存'), error: T('保存失败'), offline: T('离线') };
     var saveText = state.readOnly ? '' : (saveMap[state.saveStatus] || '');
-    var roText = state.readOnly ? T(' · 只读预览') + (state.previewVersion ? ' v' + state.previewVersion.seq : '') : '';
+    var roText = state.readOnly ? T(' · 只读预览') + (state.previewSnapshot ? ' v' + state.previewSnapshot.seq : '') : '';
     var filterText = tagFilterActive() ? T(' · 标签过滤 {n}', { n: state.tagFilterInclude.length + state.tagFilterExclude.length }) : '';
     var modeText = state.mode === 'balanced' ? T('平衡图') : T('逻辑图');
     hudEl.textContent = T('{mode} · 可见实例 {vis}/{inst} · 节点 {nodes} · 引用 {refs} · 选中 {sel} · 在线 {online} · 布局 {ms}ms · {fps} fps · v{version}', {
@@ -861,7 +861,7 @@
     if (e.key === 'Enter') { e.preventDefault(); addSiblingToSelected(); return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
     if (e.key === 'F2') { e.preventDefault(); startRename(); return; }
-    if (e.key === 'Escape') { hideMenu(); closeRefModal(); closeVersionsPanel(); return; }
+    if (e.key === 'Escape') { hideMenu(); closeRefModal(); closeSnapshotsPanel(); return; }
   });
   window.addEventListener('resize', hideMenu);
 
@@ -972,7 +972,7 @@
     if (!keys.length) return;
     var delCount = 0;
     for (var d = 0; d < keys.length; d++) if (keys[d] !== state.doc.rootId) delCount++;
-    if (delCount >= 20 && !window.confirm(T('将删除 {n} 个节点，且不可恢复。建议先保存一个版本。继续？', { n: delCount }))) return;
+    if (delCount >= 20 && !window.confirm(T('将删除 {n} 个节点，且不可恢复。建议先保存一个快照。继续？', { n: delCount }))) return;
     var before = MM.cloneDoc(state.doc), any = false;
     for (var i = 0; i < keys.length; i++) {
       if (keys[i] === state.doc.rootId) continue;
@@ -1882,15 +1882,15 @@
     updateHUD();
   }
 
-  // --------------------------- version history (P1) ---------------------------
-  function fmtVersionTime(ts) {
+  // --------------------------- snapshot history (P1) ---------------------------
+  function fmtSnapshotTime(ts) {
     if (!ts) return '';
     var d = new Date(ts), now = new Date();
     function p(n) { return n < 10 ? '0' + n : '' + n; }
     if (d.getFullYear() !== now.getFullYear()) return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
     return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
-  function versionStatsText(v) {
+  function snapshotStatsText(v) {
     var s = v.stats || {};
     if (!v.parentId) return T('基线 · 节点 {nodes} · 帖子 {posts}', { nodes: s.nodes || 0, posts: s.posts || 0, n: s.nodes || 0 });
     var parts = [];
@@ -1900,77 +1900,77 @@
     if (!parts.length) parts.push(T('无结构变化'));
     return T('节点 {nodes} · {parts}', { nodes: s.nodes || 0, parts: parts.join(' / '), n: s.nodes || 0 });
   }
-  function openVersionsPanel() {
+  function openSnapshotsPanel() {
     if (!state.doc) return;
     closeAIPanel();
-    state.versionsOpen = true;
-    var p = document.getElementById('versionsPanel');
+    state.snapshotsOpen = true;
+    var p = document.getElementById('snapshotsPanel');
     if (p) p.hidden = false;
-    var hint = document.getElementById('versionsHint');
+    var hint = document.getElementById('snapshotsHint');
     if (hint) hint.textContent = T('可恢复历史 · 不支持导出');
-    renderVersions();
-    loadVersions();
-    var inp = document.getElementById('versionMessage');
+    renderSnapshots();
+    loadSnapshots();
+    var inp = document.getElementById('snapshotMessage');
     if (inp && !state.readOnly) { try { inp.focus(); } catch (e) {} }
   }
-  function closeVersionsPanel() {
-    state.versionsOpen = false;
-    var p = document.getElementById('versionsPanel');
+  function closeSnapshotsPanel() {
+    state.snapshotsOpen = false;
+    var p = document.getElementById('snapshotsPanel');
     if (p) p.hidden = true;
   }
-  function loadVersions() {
-    return fetch(docApi() + '/versions?limit=50', { cache: 'no-store' }).then(function (r) {
+  function loadSnapshots() {
+    return fetch(docApi() + '/snapshots?limit=50', { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error('http ' + r.status);
       return r.json();
     }).then(function (res) {
-      state.versions = (res && res.versions) || [];
-      renderVersions();
+      state.snapshots = (res && res.snapshots) || [];
+      renderSnapshots();
     }).catch(function () {});
   }
-  function renderVersions() {
-    var box = document.getElementById('versionsList');
+  function renderSnapshots() {
+    var box = document.getElementById('snapshotsList');
     if (!box) return;
     box.innerHTML = '';
-    if (!state.versions.length) {
-      var e = document.createElement('div'); e.className = 'versions-empty';
-      e.textContent = T('还没有版本。保存一个当前状态作为起点。');
+    if (!state.snapshots.length) {
+      var e = document.createElement('div'); e.className = 'snapshots-empty';
+      e.textContent = T('还没有快照。保存一个当前状态作为起点。');
       box.appendChild(e); return;
     }
-    for (var i = 0; i < state.versions.length; i++) {
+    for (var i = 0; i < state.snapshots.length; i++) {
       (function (v) {
         var row = document.createElement('div');
-        row.className = 'versions-item' + (state.previewVersion && state.previewVersion.id === v.id ? ' current' : '');
-        var top = document.createElement('div'); top.className = 'v-top';
-        var seq = document.createElement('span'); seq.className = 'v-seq'; seq.textContent = 'v' + v.seq;
-        var msg = document.createElement('span'); msg.className = 'v-msg'; msg.textContent = v.message; msg.title = v.message;
+        row.className = 'snapshots-item' + (state.previewSnapshot && state.previewSnapshot.id === v.id ? ' current' : '');
+        var top = document.createElement('div'); top.className = 's-top';
+        var seq = document.createElement('span'); seq.className = 's-seq'; seq.textContent = 's' + v.seq;
+        var msg = document.createElement('span'); msg.className = 's-msg'; msg.textContent = v.message; msg.title = v.message;
         top.appendChild(seq); top.appendChild(msg);
-        var meta = document.createElement('div'); meta.className = 'v-meta';
-        meta.textContent = (v.authorName || T('访客')) + ' · ' + fmtVersionTime(v.createdAt) + ' · ' + versionStatsText(v);
-        var actions = document.createElement('div'); actions.className = 'v-actions';
-        var prev = document.createElement('button'); prev.textContent = T('预览'); prev.title = T('只读预览此版本');
-        prev.addEventListener('click', function () { previewVersion(v); });
-        var diff = document.createElement('button'); diff.textContent = T('对比'); diff.title = T('与当前工作区或另一个版本对比');
+        var meta = document.createElement('div'); meta.className = 's-meta';
+        meta.textContent = (v.authorName || T('访客')) + ' · ' + fmtSnapshotTime(v.createdAt) + ' · ' + snapshotStatsText(v);
+        var actions = document.createElement('div'); actions.className = 's-actions';
+        var prev = document.createElement('button'); prev.textContent = T('预览'); prev.title = T('只读预览此快照');
+        prev.addEventListener('click', function () { previewSnapshot(v); });
+        var diff = document.createElement('button'); diff.textContent = T('对比'); diff.title = T('与当前工作区或另一个快照对比');
         diff.addEventListener('click', function () { openDiff(v.id); });
         var restore = document.createElement('button'); restore.textContent = T('恢复');
-        restore.title = T('用此版本覆盖当前工作区（会同步给所有协作者）');
-        restore.addEventListener('click', function () { restoreVersion(v); });
+        restore.title = T('用此快照覆盖当前工作区（会同步给所有协作者）');
+        restore.addEventListener('click', function () { restoreSnapshot(v); });
         actions.appendChild(prev); actions.appendChild(diff); actions.appendChild(restore);
         row.appendChild(top); row.appendChild(meta); row.appendChild(actions);
         box.appendChild(row);
-      })(state.versions[i]);
+      })(state.snapshots[i]);
     }
   }
-  function commitVersion() {
-    if (state.readOnly || state.versionsBusy) return;
-    var inp = document.getElementById('versionMessage');
+  function commitSnapshot() {
+    if (state.readOnly || state.snapshotsBusy) return;
+    var inp = document.getElementById('snapshotMessage');
     var msg = inp ? inp.value.trim() : '';
     if (!msg) { if (inp) inp.focus(); return; }
-    var btn = document.getElementById('versionCommit');
-    var hint = document.getElementById('versionsHint');
-    state.versionsBusy = true; if (btn) btn.disabled = true;
-    if (hint) hint.textContent = T('正在保存版本…');
+    var btn = document.getElementById('snapshotCommit');
+    var hint = document.getElementById('snapshotsHint');
+    state.snapshotsBusy = true; if (btn) btn.disabled = true;
+    if (hint) hint.textContent = T('正在保存快照…');
     flushPendingSave().then(function () {
-      return apiJson(docApi() + '/versions', {
+      return apiJson(docApi() + '/snapshots', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: msg })
@@ -1980,28 +1980,28 @@
       return res.j;
     }).then(function (v) {
       if (inp) inp.value = '';
-      if (hint) hint.textContent = T('已保存 v{seq} · 可恢复历史', { seq: (v && v.seq ? v.seq : '') });
-      return loadVersions();
+      if (hint) hint.textContent = T('已保存 s{seq} · 可恢复历史', { seq: (v && v.seq ? v.seq : '') });
+      return loadSnapshots();
     }).catch(function (err) {
       if (hint) hint.textContent = T('保存失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
     }).then(function () {
-      state.versionsBusy = false;
+      state.snapshotsBusy = false;
       if (btn) btn.disabled = state.readOnly;
       setTimeout(function () { if (hint) hint.textContent = T('可恢复历史 · 不支持导出'); }, 4000);
     });
   }
-  function previewVersion(v, locateNodeId) {
+  function previewSnapshot(v, locateNodeId) {
     if (!v || !v.id) return;
     if (state.editingInput) state.editingInput.blur();
     flushPendingSave().then(function () {
-      return fetch(docApi() + '/versions/' + encodeURIComponent(v.id), { cache: 'no-store' });
+      return fetch(docApi() + '/snapshots/' + encodeURIComponent(v.id), { cache: 'no-store' });
     }).then(function (r) {
       if (!r.ok) throw new Error('http ' + r.status);
       return r.json();
     }).then(function (res) {
       var d = normalizeDoc(res && res.doc);
-      if (!d) throw new Error(T('版本快照无效'));
-      state.previewVersion = { id: res.id, seq: res.seq, message: res.message, createdAt: res.createdAt };
+      if (!d) throw new Error(T('快照无效'));
+      state.previewSnapshot = { id: res.id, seq: res.seq, message: res.message, createdAt: res.createdAt };
       state.previewStale = false;
       state.readOnly = true;
       state.doc = d;
@@ -2010,19 +2010,19 @@
       state.saveStatus = 'saved';
       recompute();
       centerOnRoot(0.85);
-      closeVersionsPanel();
+      closeSnapshotsPanel();
       setReadOnlyUI();
       renderPreviewBanner();
       updateHUD();
       if (locateNodeId) locateNodeInCurrent(locateNodeId);
     }).catch(function (err) {
-      var hint = document.getElementById('versionsHint');
+      var hint = document.getElementById('snapshotsHint');
       if (hint) hint.textContent = T('预览失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
     });
   }
   function exitPreview() {
     if (!state.readOnly) return Promise.resolve();
-    state.readOnly = false; state.previewVersion = null; state.previewStale = false;
+    state.readOnly = false; state.previewSnapshot = null; state.previewStale = false;
     setReadOnlyUI(); renderPreviewBanner();
     if (state.crdtActive && state.ydoc) {
       var p = window.MyCRDT.project(state.ydoc);
@@ -2058,19 +2058,19 @@
         + 'box-shadow:0 6px 20px rgba(0,0,0,.25);';
       document.body.appendChild(el);
     }
-    el.textContent = T('已恢复到 v{seq}', { seq: seq == null ? '' : seq });
+    el.textContent = T('已恢复到 s{seq}', { seq: seq == null ? '' : seq });
     el.hidden = false;
     clearTimeout(showRestoreToast._timer);
     showRestoreToast._timer = setTimeout(function () { el.hidden = true; }, 3200);
   }
-  function applyRestoredDoc(content, revision, versionSeq) {
+  function applyRestoredDoc(content, revision, snapshotSeq) {
     if (typeof revision === 'number' && revision === state.lastRestoredRevision) return;
     var d = normalizeDoc(content);
     if (!d) return;
     if (typeof revision === 'number') state.lastRestoredRevision = revision;
     if (state.editingInput) { try { state.editingInput.blur(); } catch (e) {} }
     if (state.postNodeId) { try { closePostEditor(true); } catch (e) {} }
-    state.readOnly = false; state.previewVersion = null; state.previewStale = false;
+    state.readOnly = false; state.previewSnapshot = null; state.previewStale = false;
     state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.focusInstanceId = null;
     state.visitHistory = [];
     state.history = new MM.History(100);
@@ -2084,40 +2084,40 @@
       if (state.ws && state.ws.readyState === 1) sendYFullSync();
       else state.ySyncPending = true;
     }
-    setReadOnlyUI(); renderPreviewBanner(); closeVersionsPanel();
+    setReadOnlyUI(); renderPreviewBanner(); closeSnapshotsPanel();
     recompute(); centerOnRoot(0.85); updateDocChrome(); updateHUD(); updateUndoButtons();
-    showRestoreToast(versionSeq);
+    showRestoreToast(snapshotSeq);
   }
   function handleRestoreNotice(msg) {
     if (!msg || !msg.docId || msg.docId !== state.docId) return;
     if (typeof msg.revision === 'number' && msg.revision === state.lastRestoredRevision) return;
     fetchDocContent().then(function (res) {
       if (!res || !res.content) return;
-      applyRestoredDoc(res.content, typeof res.revision === 'number' ? res.revision : msg.revision, msg.versionSeq);
+      applyRestoredDoc(res.content, typeof res.revision === 'number' ? res.revision : msg.revision, msg.snapshotSeq);
     }).catch(function () {});
   }
-  function restoreVersion(v) {
-    if (!v || !v.id || state.versionsBusy) return;
+  function restoreSnapshot(v) {
+    if (!v || !v.id || state.snapshotsBusy) return;
     var seq = v.seq == null ? '' : v.seq;
-    if (!window.confirm(T('恢复 v{seq} 会覆盖当前工作区（未保存的改动将丢失），并同步给所有协作者。建议先保存当前版本。继续？', { seq: seq }))) return;
-    state.versionsBusy = true;
-    var hint = document.getElementById('versionsHint');
+    if (!window.confirm(T('恢复 s{seq} 会覆盖当前工作区（未保存的改动将丢失），并同步给所有协作者。建议先保存当前快照。继续？', { seq: seq }))) return;
+    state.snapshotsBusy = true;
+    var hint = document.getElementById('snapshotsHint');
     if (hint) hint.textContent = T('正在恢复…');
     flushPendingSave().then(function () {
-      return apiJson(docApi() + '/versions/' + encodeURIComponent(v.id) + '/restore', { method: 'POST' });
+      return apiJson(docApi() + '/snapshots/' + encodeURIComponent(v.id) + '/restore', { method: 'POST' });
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || ('http ' + res.status));
       return res.j;
     }).then(function (j) {
-      applyRestoredDoc(j.content, j.revision, j.versionSeq == null ? seq : j.versionSeq);
+      applyRestoredDoc(j.content, j.revision, j.snapshotSeq == null ? seq : j.snapshotSeq);
     }).catch(function (err) {
       var text = T('恢复失败：{msg}', { msg: (err && err.message ? err.message : T('未知错误')) });
       if (hint) hint.textContent = text;
       window.alert(text);
       setTimeout(function () { if (hint) hint.textContent = T('可恢复历史 · 不支持导出'); }, 4000);
     }).then(function () {
-      state.versionsBusy = false;
-      var btn = document.getElementById('versionCommit');
+      state.snapshotsBusy = false;
+      var btn = document.getElementById('snapshotCommit');
       if (btn) btn.disabled = state.readOnly;
     });
   }
@@ -2125,12 +2125,12 @@
     var b = document.getElementById('previewBanner'); if (!b) return;
     b.hidden = !state.readOnly;
     var t = document.getElementById('previewText');
-    if (t && state.readOnly && state.previewVersion) {
-      t.textContent = T('只读预览 v{seq} · {msg}', { seq: state.previewVersion.seq, msg: state.previewVersion.message }) + (state.previewStale ? T(' · 工作区已更新') : '');
+    if (t && state.readOnly && state.previewSnapshot) {
+      t.textContent = T('只读预览 s{seq} · {msg}', { seq: state.previewSnapshot.seq, msg: state.previewSnapshot.message }) + (state.previewStale ? T(' · 工作区已更新') : '');
     }
   }
   function setReadOnlyUI() {
-    var ids = ['editBtn', 'versionCommit', 'versionMessage'];
+    var ids = ['editBtn', 'snapshotCommit', 'snapshotMessage'];
     for (var i = 0; i < ids.length; i++) {
       var el = document.getElementById(ids[i]);
       if (el) el.disabled = state.readOnly;
@@ -2141,7 +2141,7 @@
   function canRedoNow() { return !state.readOnly && undoState().canRedo; }
   function generateSample(n) {
     if (state.readOnly) return;
-    if (Object.keys(state.doc.nodes).length > 1 && !window.confirm(T('生成样例会覆盖当前文档，且不可恢复。建议先保存一个版本。继续？'))) return;
+    if (Object.keys(state.doc.nodes).length > 1 && !window.confirm(T('生成样例会覆盖当前文档，且不可恢复。建议先保存一个快照。继续？'))) return;
     state.doc = MM.generateTree({ count: n, depth: 7 });
     state.focusInstanceId = null; state.selectedIid = null; state.selectedNodeId = null;
     state.visitHistory = [];
@@ -2233,24 +2233,24 @@
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
   }
-  // --------------------------- version diff (P2) ---------------------------
+  // --------------------------- snapshot diff (P2) ---------------------------
   var DIFF_CURRENT = 'current';
-  function findVersionById(id) {
-    for (var i = 0; i < state.versions.length; i++) if (state.versions[i].id === id) return state.versions[i];
+  function findSnapshotById(id) {
+    for (var i = 0; i < state.snapshots.length; i++) if (state.snapshots[i].id === id) return state.snapshots[i];
     return null;
   }
-  function versionLabel(v) { return 'v' + v.seq + ' · ' + v.message; }
+  function snapshotLabel(v) { return 's' + v.seq + ' · ' + v.message; }
   function diffEl(tag, cls, text) {
     var el = document.createElement(tag);
     if (cls) el.className = cls;
     if (text != null) el.textContent = text;
     return el;
   }
-  function openDiff(versionId) {
-    if (!state.versions.length) return;
-    closeVersionsPanel();
-    state.diffBase = versionId || state.versions[0].id;
-    if (!findVersionById(state.diffBase)) state.diffBase = state.versions[0].id;
+  function openDiff(snapshotId) {
+    if (!state.snapshots.length) return;
+    closeSnapshotsPanel();
+    state.diffBase = snapshotId || state.snapshots[0].id;
+    if (!findSnapshotById(state.diffBase)) state.diffBase = state.snapshots[0].id;
     state.diffTarget = DIFF_CURRENT;
     state.diffSelectedNode = null;
     var page = document.getElementById('diffPage');
@@ -2272,14 +2272,14 @@
     ob.value = DIFF_CURRENT; base.appendChild(ob);
     var ot = diffEl('option', '', T('当前工作区'));
     ot.value = DIFF_CURRENT; target.appendChild(ot);
-    for (var i = 0; i < state.versions.length; i++) {
-      var v = state.versions[i];
-      var vb = diffEl('option', '', versionLabel(v)); vb.value = v.id; base.appendChild(vb);
-      var vt = diffEl('option', '', versionLabel(v)); vt.value = v.id; target.appendChild(vt);
+    for (var i = 0; i < state.snapshots.length; i++) {
+      var v = state.snapshots[i];
+      var sb = diffEl('option', '', snapshotLabel(v)); sb.value = v.id; base.appendChild(sb);
+      var st = diffEl('option', '', snapshotLabel(v)); st.value = v.id; target.appendChild(st);
     }
     base.value = state.diffBase;
     if (base.value !== state.diffBase) {
-      state.diffBase = state.versions[0].id;
+      state.diffBase = state.snapshots[0].id;
       base.value = state.diffBase;
     }
     target.value = state.diffTarget;
@@ -2298,12 +2298,12 @@
       });
     }
     if (state.diffSnapshots[id]) return Promise.resolve(state.diffSnapshots[id]);
-    return fetch(docApi() + '/versions/' + encodeURIComponent(id), { cache: 'no-store' }).then(function (r) {
+    return fetch(docApi() + '/snapshots/' + encodeURIComponent(id), { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error('http ' + r.status);
       return r.json();
     }).then(function (res) {
       var d = normalizeDoc(res && res.doc);
-      if (!d) throw new Error(T('版本快照无效'));
+      if (!d) throw new Error(T('快照无效'));
       state.diffSnapshots[id] = d;
       return d;
     });
@@ -2313,8 +2313,8 @@
     if (!baseSel || !targetSel) return;
     state.diffBase = baseSel.value;
     state.diffTarget = targetSel.value;
-    var baseV = state.diffBase === DIFF_CURRENT ? null : findVersionById(state.diffBase);
-    var targetV = state.diffTarget === DIFF_CURRENT ? null : findVersionById(state.diffTarget);
+    var baseV = state.diffBase === DIFF_CURRENT ? null : findSnapshotById(state.diffBase);
+    var targetV = state.diffTarget === DIFF_CURRENT ? null : findSnapshotById(state.diffTarget);
     if ((state.diffBase !== DIFF_CURRENT && !baseV) || (state.diffTarget !== DIFF_CURRENT && !targetV)) return;
     state.diffSelectedNode = null;
     var summary = document.getElementById('diffSummary'), list = document.getElementById('diffList'), detail = document.getElementById('diffDetail');
@@ -2327,9 +2327,9 @@
       var result = MM.diffDocuments(docs[0], docs[1]);
       state.diff = {
         baseId: state.diffBase, targetId: state.diffTarget,
-        baseKind: state.diffBase === DIFF_CURRENT ? 'current' : 'version',
-        targetKind: state.diffTarget === DIFF_CURRENT ? 'current' : 'version',
-        baseVersion: baseV, targetVersion: targetV,
+        baseKind: state.diffBase === DIFF_CURRENT ? 'current' : 'snapshot',
+        targetKind: state.diffTarget === DIFF_CURRENT ? 'current' : 'snapshot',
+        baseSnapshot: baseV, targetSnapshot: targetV,
         baseDoc: docs[0], targetDoc: docs[1], result: result
       };
       renderDiffSummary();
@@ -2424,7 +2424,7 @@
     var actions = diffEl('div', 'diff-actions');
     if (sideDoc && sideDoc.nodes && sideDoc.nodes[entry.nodeId]) {
       var locateBtn = diffEl('button', 'primary', T('定位到画布'));
-      locateBtn.title = entry.side === 'base' ? T('定位到基准版本的该节点') : T('定位到目标版本的该节点');
+      locateBtn.title = entry.side === 'base' ? T('定位到基准快照的该节点') : T('定位到目标快照的该节点');
       locateBtn.addEventListener('click', function () { locateDiff(entry); });
       actions.appendChild(locateBtn);
     }
@@ -2496,14 +2496,14 @@
     if (!state.diff) return;
     var side = entry.side === 'base' ? 'base' : 'target';
     var kind = side === 'base' ? state.diff.baseKind : state.diff.targetKind;
-    var version = side === 'base' ? state.diff.baseVersion : state.diff.targetVersion;
+    snapshot = side === 'base' ? state.diff.baseSnapshot : state.diff.targetSnapshot;
     var nodeId = entry.nodeId;
     closeDiffPage();
     if (kind === 'current') {
       if (state.readOnly) exitPreview().then(function () { locateNodeInCurrent(nodeId); });
       else locateNodeInCurrent(nodeId);
-    } else if (version) {
-      previewVersion(version, nodeId);
+    } else if (snapshot) {
+      previewSnapshot(snapshot, nodeId);
     }
   }
   function locateNodeInCurrent(nodeId) {
@@ -2515,7 +2515,7 @@
   document.getElementById('aiBtn').addEventListener('click', openAIPanel);
   document.getElementById('helpBtn').addEventListener('click', function () { openHelpMenu(this); });
   document.getElementById('historyBtn').addEventListener('click', function () {
-    if (state.versionsOpen) closeVersionsPanel(); else openVersionsPanel();
+    if (state.snapshotsOpen) closeSnapshotsPanel(); else openSnapshotsPanel();
   });
   document.getElementById('refCancel').addEventListener('click', closeRefModal);
   document.getElementById('refConfirm').addEventListener('click', confirmRef);
@@ -2530,12 +2530,12 @@
   document.getElementById('visitClear').addEventListener('click', function () { state.visitHistory.length = 0; renderVisit(); });
   document.getElementById('remoteBannerReload').addEventListener('click', function () { reloadFromServer(); });
   document.getElementById('postClose').addEventListener('click', function () { closePostEditor(); });
-  document.getElementById('versionsClose').addEventListener('click', closeVersionsPanel);
-  document.getElementById('versionCommit').addEventListener('click', commitVersion);
-  document.getElementById('versionMessage').addEventListener('keydown', function (e) {
+  document.getElementById('snapshotsClose').addEventListener('click', closeSnapshotsPanel);
+  document.getElementById('snapshotCommit').addEventListener('click', commitSnapshot);
+  document.getElementById('snapshotMessage').addEventListener('keydown', function (e) {
     if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Enter') { e.preventDefault(); commitVersion(); }
-    else if (e.key === 'Escape') { e.preventDefault(); closeVersionsPanel(); }
+    if (e.key === 'Enter') { e.preventDefault(); commitSnapshot(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeSnapshotsPanel(); }
   });
   document.getElementById('feedbackCancel').addEventListener('click', closeFeedbackModal);
   document.getElementById('feedbackSubmit').addEventListener('click', submitFeedback);
@@ -2581,7 +2581,7 @@
   var previewRestoreBtn = document.getElementById('previewRestore');
   if (previewRestoreBtn) {
     previewRestoreBtn.addEventListener('click', function () {
-      if (state.previewVersion) restoreVersion(state.previewVersion);
+      if (state.previewSnapshot) restoreSnapshot(state.previewSnapshot);
     });
   }
   document.getElementById('diffClose').addEventListener('click', closeDiffPage);
@@ -3077,12 +3077,12 @@
     state.connId = null; state.wsStatus = 'offline'; state.remoteUsers = []; state.wsBackoff = 1000; state.lastWsMessageAt = 0; state.ySyncPending = false; state.lastPresenceKey = null;
     state.crdtActive = false; state.ydoc = null; state.yUndo = null; state.yWaiters = {}; state.yAckSeq = 0; state.yLastSent = 0;
     state.doc = null; state.layoutResult = null;
-    state.previewVersion = null; state.previewStale = false; state.readOnly = false; state.lastRestoredRevision = 0;
-    state.versions = []; state.versionsOpen = false; state.diff = null; state.diffSnapshots = {};
+    state.previewSnapshot = null; state.previewStale = false; state.readOnly = false; state.lastRestoredRevision = 0;
+    state.snapshots = []; state.snapshotsOpen = false; state.diff = null; state.diffSnapshots = {};
     state.selectedIid = null; state.selectedNodeId = null; state.multiSel = {}; state.focusInstanceId = null; state.visitHistory = [];
     state.saveStatus = 'idle'; state.revision = 0; state.remoteDirty = false;
     state.history = new MM.History(100);
-    var vp = document.getElementById('versionsPanel'); if (vp) vp.hidden = true;
+    var vp = document.getElementById('snapshotsPanel'); if (vp) vp.hidden = true;
     var dp = document.getElementById('diffPage'); if (dp) dp.hidden = true;
   }
   function clearActiveDocument() {
@@ -3098,7 +3098,7 @@
     if (!doc || doc.role !== 'owner' || !doc.id) return;
     if (state.deletingDoc === doc.id) return;
     var name = doc.title || T('未命名');
-    if (!window.confirm(T('确定删除「{name}」？此操作不可恢复，会同时删除版本、成员和附件。', { name: name }))) return;
+    if (!window.confirm(T('确定删除「{name}」？此操作不可恢复，会同时删除快照、成员和附件。', { name: name }))) return;
     state.deletingDoc = doc.id;
     apiJson('/api/documents/' + encodeURIComponent(doc.id), { method: 'DELETE' }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || T('删除失败'));
@@ -3277,7 +3277,7 @@
       (function (d) {
         var row = diffEl('div', 'doc-row' + (state.docId === d.id ? ' current' : ''));
         row.appendChild(diffEl('span', 'd-title', d.title || T('未命名')));
-        row.appendChild(diffEl('span', 'd-meta', (d.role === 'owner' ? T('拥有者') : T('成员')) + ' · ' + fmtVersionTime(d.updatedAt)));
+        row.appendChild(diffEl('span', 'd-meta', (d.role === 'owner' ? T('拥有者') : T('成员')) + ' · ' + fmtSnapshotTime(d.updatedAt)));
         if (d.role === 'owner') {
           var del = diffEl('button', 'd-del', T('删除'));
           del.type = 'button';
@@ -3395,7 +3395,7 @@
       return;
     }
     if (state.aiOpen) { closeAIPanel(); return; }
-    closeVersionsPanel();
+    closeSnapshotsPanel();
     state.aiOpen = true;
     var p = document.getElementById('aiPanel');
     if (p) p.hidden = false;
@@ -3825,8 +3825,8 @@
       state.remoteUsers = msg.users || []; renderPresence(); updateHUD();
     } else if (msg.type === 'doc-deleted') {
       handleDocDeleted(msg.docId);
-    } else if (msg.type === 'version') {
-      if (state.versionsOpen) loadVersions();
+    } else if (msg.type === 'snapshot') {
+      if (state.snapshotsOpen) loadSnapshots();
     } else if (msg.type === 'yjs-state') {
       if (msg.update) applyYRemote(yFromB64(msg.update));
       if (typeof msg.revision === 'number') state.revision = msg.revision;

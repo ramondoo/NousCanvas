@@ -35,7 +35,7 @@
       'Edit menu: ⌘F search / Tab add child / Shift+Tab add reference child / Enter add sibling / F2 rename / Delete delete',
     'AI：生成报告 / 修改当前文档': 'AI: generate a report / edit the current document',
     '历史': 'History',
-    '历史：保存版本 / 恢复版本 / 查看版本历史': 'History: save, restore or view versions',
+    '历史：保存快照 / 恢复快照 / 查看快照列表': 'History: save, restore or view snapshots',
     '显示': 'Display',
     '显示：布局、层级、适配视图': 'Display: layout, depth, fit to view',
     '帮助': 'Help',
@@ -108,7 +108,7 @@
     '把脑子里的一团乱麻，写成一张能一起改的图。':
       'Turn a tangle of thoughts into a map you can edit together.',
     'Nous Canvas 是围绕思维导图的协作知识工作台：无限画布、实时同步、每个节点都能展开成长篇笔记，历史随时回看，AI 帮你整理成摘要或新图。':
-      'Nous Canvas is a collaborative knowledge workspace built around mind maps: an infinite canvas, real-time sync, long-form notes on every node, version history, and AI that turns it into summaries or a new map.',
+      'Nous Canvas is a collaborative knowledge workspace built around mind maps: an infinite canvas, real-time sync, long-form notes on every node, snapshot history, and AI that turns it into summaries or a new map.',
     '先试用 2 小时，无需注册': 'Try it for 2 hours, no sign-up',
     '登录 / 注册': 'Sign in / Sign up',
     '实时协作：同一张图多人同时编辑，改动立即合并':
@@ -133,9 +133,9 @@
     '每个节点都是一篇笔记': 'Every node is a note',
     '节点标题只是提纲，右键「编辑帖子」可写排版、表格、代码、图片与公式。':
       'A node title is just the outline; right-click "Edit post" to write formatted text, tables, code, images and maths.',
-    '历史随时回看': 'Look back at any version',
-    '给图留快照，翻看任意版本，对比结构增删与帖子行级差异。':
-      'Snapshot the map, browse any version and compare structural changes and line-level post diffs.',
+    '历史随时回看': 'Look back at any snapshot',
+    '给图留快照，翻看任意快照，对比结构增删与帖子行级差异。':
+      'Snapshot the map, browse any snapshot and compare structural changes and line-level post diffs.',
     'AI 帮你整理': 'Let AI organise it',
     '一键总结、生成报告、把一段文字变成导图，或用一句话让它直接改这张图。':
       'Summarise, generate a report, turn text into a map, or edit the map with one sentence.',
@@ -159,7 +159,7 @@
     '专业版': 'Professional',
     '即将推出': 'Coming soon',
     '更大的 AI 整理与生成额度': 'A larger AI organising and generation quota',
-    '更多文档与历史版本': 'More documents and version history',
+    '更多文档与历史快照': 'More documents and snapshot history',
     '模板与高级导出（规划中）': 'Templates and advanced export (planned)',
     '优先体验新功能': 'Early access to new features',
     '敬请期待': 'Stay tuned',
@@ -216,10 +216,10 @@
     '剪切子树 (⌘X)': 'Cut subtree (⌘X)',
     '展开子树': 'Expand subtree',
     '折叠子树': 'Collapse subtree',
-    '将删除 {n} 个节点，且不可恢复。建议先保存一个版本。继续？':
-      'This deletes {n} nodes and cannot be undone. Save a version first? Continue?',
-    '生成样例会覆盖当前文档，且不可恢复。建议先保存一个版本。继续？':
-      'Generating the sample overwrites the current document and cannot be undone. Save a version first? Continue?'
+    '将删除 {n} 个节点，且不可恢复。建议先保存一个快照。继续？':
+      'This deletes {n} nodes and cannot be undone. Save a snapshot first? Continue?',
+    '生成样例会覆盖当前文档，且不可恢复。建议先保存一个快照。继续？':
+      'Generating the sample overwrites the current document and cannot be undone. Save a snapshot first? Continue?'
   });
   Object.assign(EN, {
     /* ---------------- reference / search ---------------- */
@@ -299,45 +299,45 @@
     '有他人更新了文档': 'Someone else updated this document',
     '刷新': 'Refresh',
 
-    /* ---------------- post editor / versions ---------------- */
+    /* ---------------- post editor / snapshots ---------------- */
     '用 Markdown 写点什么…': 'Write something in Markdown…',
     '正在加载编辑器…': 'Loading editor…',
     '只读预览': 'Read-only preview',
     '自动保存中…': 'Auto-saving…',
     '已自动保存': 'Auto-saved',
-    '版本历史': 'Version history',
+    '快照历史': 'Snapshot history',
     '这次改了什么？': 'What changed?',
-    '保存版本': 'Save version',
+    '保存快照': 'Save snapshot',
     '可恢复历史 · 不支持导出': 'Restorable history · export not supported',
-    '还没有版本。保存一个当前状态作为起点。': 'No versions yet. Save the current state as a starting point.',
+    '还没有快照。保存一个当前状态作为起点。': 'No snapshots yet. Save the current state as a starting point.',
     '基线 · 节点 {nodes} · 帖子 {posts}': 'Baseline · {nodes} nodes · {posts} posts',
     '节点 {nodes} · {parts}': ['{nodes} nodes · {parts}', '{nodes} node · {parts}'],
     '无结构变化': 'no structural change',
     '预览': 'Preview',
     '对比': 'Diff',
-    '只读预览此版本': 'Read-only preview of this version',
-    '与当前工作区或另一个版本对比': 'Diff against the working copy or another version',
-    '正在保存版本…': 'Saving version…',
-    '已保存 v{seq} · 可恢复历史': 'Saved v{seq} · history can be restored',
+    '只读预览此快照': 'Read-only preview of this snapshot',
+    '与当前工作区或另一个快照对比': 'Diff against the working copy or another snapshot',
+    '正在保存快照…': 'Saving snapshot…',
+    '已保存 s{seq} · 可恢复历史': 'Saved s{seq} · history can be restored',
     '恢复': 'Restore',
-    '恢复此版本': 'Restore this version',
-    '用此版本覆盖当前工作区（会同步给所有协作者）': 'Overwrite the working copy with this version (synced to all collaborators)',
-    '恢复 v{seq} 会覆盖当前工作区（未保存的改动将丢失），并同步给所有协作者。建议先保存当前版本。继续？':
-      'Restore v{seq}? This overwrites the working copy (unsaved changes are lost) and syncs to all collaborators. Save the current version first if needed. Continue?',
+    '恢复此快照': 'Restore this snapshot',
+    '用此快照覆盖当前工作区（会同步给所有协作者）': 'Overwrite the working copy with this snapshot (synced to all collaborators)',
+    '恢复 s{seq} 会覆盖当前工作区（未保存的改动将丢失），并同步给所有协作者。建议先保存当前快照。继续？':
+      'Restore s{seq}? This overwrites the working copy (unsaved changes are lost) and syncs to all collaborators. Save the current snapshot first if needed. Continue?',
     '正在恢复…': 'Restoring…',
-    '已恢复到 v{seq}': 'Restored to v{seq}',
+    '已恢复到 s{seq}': 'Restored to s{seq}',
     '恢复失败：{msg}': 'Restore failed: {msg}',
     '保存失败：{msg}': 'Save failed: {msg}',
     '预览失败：{msg}': 'Preview failed: {msg}',
-    '版本快照无效': 'Invalid version snapshot',
-    '只读预览 v{seq} · {msg}': 'Read-only preview v{seq} · {msg}',
+    '快照无效': 'Invalid snapshot',
+    '只读预览 s{seq} · {msg}': 'Read-only preview s{seq} · {msg}',
     ' · 工作区已更新': ' · working copy updated',
     '返回当前': 'Back to current',
     '未知错误': 'Unknown error'
   });
   Object.assign(EN, {
-    /* ---------------- version diff ---------------- */
-    '版本对比': 'Version diff',
+    /* ---------------- snapshot diff ---------------- */
+    '快照对比': 'Snapshot diff',
     '基准': 'Base',
     '目标': 'Target',
     '当前工作区': 'Working copy',
@@ -368,8 +368,8 @@
     '（根）': '(root)',
     '（空帖子）': '(empty post)',
     '定位到画布': 'Locate on canvas',
-    '定位到基准版本的该节点': 'Locate this node in the base version',
-    '定位到目标版本的该节点': 'Locate this node in the target version',
+    '定位到基准快照的该节点': 'Locate this node in the base snapshot',
+    '定位到目标快照的该节点': 'Locate this node in the target snapshot',
     '选择左侧变更查看详情；帖子变更会显示行级 diff。': 'Pick a change on the left for details; post changes show a line-level diff.',
     '文本变化（旧 → 新）': 'Text change (old → new)',
     '新增节点文本': 'Added node text',
@@ -425,9 +425,9 @@
     '无限画布思维导图：展开、引用与聚焦节点，快速梳理复杂信息。': 'Infinite-canvas mind maps: expand, reference and focus nodes to make sense of complex information.',
     '实时协作编辑：基于 CRDT 的多人同步，改动即时合并，支持成员邀请与权限。': 'Real-time collaboration: CRDT-based multi-user sync merges edits instantly, with member invites and permissions.',
     'AI 辅助整理：用自然语言指令生成报告或改写当前导图，修改可随时撤销。': 'AI-assisted organization: use natural-language prompts to generate a report or rewrite the current map, always undoable.',
-    '版本历史与分享：手动保存版本快照，可恢复到任意已保存版本，并安全地分享文档。': 'Version history & sharing: manual snapshots, restore any saved version, and share documents safely.',
+    '快照历史与分享：手动保存快照，可恢复到任意已保存快照，并安全地分享文档。': 'Snapshot history & sharing: manual snapshots, restore any saved snapshot, and share documents safely.',
     '浏览器打开即用：界面随浏览器语言自动切换中文或英文。': 'Runs in the browser, with the interface switching between Chinese and English based on your browser language.',
-    'Nous Canvas 是一款面向个人与团队的在线思维导图与知识管理应用。借助无限画布、实时协作、AI 辅助和版本历史，你可以更快地梳理思路、组织项目并沉淀知识。': 'Nous Canvas is an online mind-mapping and knowledge-management app for individuals and teams. With an infinite canvas, real-time collaboration, AI assistance and version history, you can outline ideas, organize projects and capture knowledge faster.',
+    'Nous Canvas 是一款面向个人与团队的在线思维导图与知识管理应用。借助无限画布、实时协作、AI 辅助和快照历史，你可以更快地梳理思路、组织项目并沉淀知识。': 'Nous Canvas is an online mind-mapping and knowledge-management app for individuals and teams. With an infinite canvas, real-time collaboration, AI assistance and snapshot history, you can outline ideas, organize projects and capture knowledge faster.',
     '登录': 'Sign in',
     '注册': 'Sign up',
     '邮箱': 'Email',
@@ -467,8 +467,8 @@
     '创建失败：{msg}': 'Create failed: {msg}',
     '删除失败': 'Delete failed',
     '删除失败：{msg}': 'Delete failed: {msg}',
-    '确定删除「{name}」？此操作不可恢复，会同时删除版本、成员和附件。':
-      'Delete “{name}”? This cannot be undone and also removes versions, members and attachments.',
+    '确定删除「{name}」？此操作不可恢复，会同时删除快照、成员和附件。':
+      'Delete “{name}”? This cannot be undone and also removes snapshots, members and attachments.',
     '删除': 'Delete',
     '删除文档': 'Delete document',
     '拥有者': 'Owner',
@@ -562,7 +562,7 @@
     '管理员': 'Admins',
     '近 7 天登录': 'Signed in (7d)',
     '文档总数': 'Documents',
-    '版本总数': 'Versions',
+    '快照总数': 'Snapshots',
     '图片总数': 'Images',
     '反馈总数': 'Feedback',
     'AI 调用总量': 'AI calls',

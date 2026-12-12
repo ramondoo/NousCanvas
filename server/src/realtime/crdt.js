@@ -1,6 +1,6 @@
 // Server-side CRDT state: one Y.Doc per document plus debounced persistence.
 //
-// The server never stores Yjs binaries in versions; it projects each Y.Doc back
+// The server never stores Yjs binaries in snapshots; it projects each Y.Doc back
 // to the portable JSON document shape and saves that.
 import * as Y from 'yjs';
 import { createYDoc, projectYDoc } from '../../../shared/yjs-model.js';
@@ -45,7 +45,7 @@ export function hydrateYDocIfMissing(docId, content) {
 
 /**
  * Replace the server Y.Doc with a fresh one built from `content`.
- * Used by version restore: the snapshot becomes the new canonical state and
+ * Used by snapshot restore: the snapshot becomes the new canonical state and
  * every connected client is told to reset its local CRDT cache.
  */
 export function replaceYDoc(docId, content) {

@@ -70,14 +70,14 @@ export function listDocuments(userId) {
   }));
 }
 
-/** Remove a document, its versions, memberships, invites and uploaded files. */
+/** Remove a document, its snapshots, memberships, invites and uploaded files. */
 export function deleteDocumentData(docId) {
   destroyYDoc(docId);
 
   const uploads = db.prepare('SELECT id FROM uploads WHERE document_id = ?').all(docId);
   db.exec('BEGIN');
   try {
-    db.prepare('DELETE FROM versions WHERE document_id = ?').run(docId);
+    db.prepare('DELETE FROM snapshots WHERE document_id = ?').run(docId);
     db.prepare('DELETE FROM document_invites WHERE document_id = ?').run(docId);
     db.prepare('DELETE FROM document_members WHERE document_id = ?').run(docId);
     db.prepare('DELETE FROM uploads WHERE document_id = ?').run(docId);

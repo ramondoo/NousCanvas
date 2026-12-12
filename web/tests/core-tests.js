@@ -350,7 +350,7 @@
   eq(Object.keys(fIds).sort().join(','), 'A,A1,A1x,A2,R', 'applyView drops instances outside the filtered node set');
 
 
-  // ---- tags participate in version diff ----
+  // ---- tags participate in snapshot diff ----
   var tgBase = MM.cloneDoc(ts);
   var tgNext = MM.cloneDoc(ts);
   tgNext.nodes.A.tags = ['标签B', '新标签'];

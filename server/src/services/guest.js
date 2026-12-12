@@ -1,7 +1,7 @@
 // Guest sandbox (the /try page).
 //
 // A guest is an ordinary `users` row flagged is_guest with an expiry, so every
-// existing permission path (requireDoc, WS join, versions, content) keeps working
+// existing permission path (requireDoc, WS join, snapshots, content) keeps working
 // unchanged. What differs is deliberate: no invitations, no uploads, no AI spend,
 // a small document budget, and the whole sandbox is deleted when it expires.
 import crypto from 'node:crypto';
@@ -126,7 +126,7 @@ export function sweepGuests(now) {
 }
 
 /**
- * Turn a sandbox into a real account in place, so every document, version and
+ * Turn a sandbox into a real account in place, so every document, snapshot and
  * membership it already has stays attached to the same user id.
  */
 export function applyGuestUpgrade(userId, email, username, password, verified) {

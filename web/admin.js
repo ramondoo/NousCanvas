@@ -143,7 +143,7 @@
     setText('adUsersAdmins', num(d.users.admins));
     setText('adUsersActive', num(d.users.active7d));
     setText('adDocsTotal', num(d.documents.total));
-    setText('adVersionsTotal', num(d.versions.total));
+    setText('adSnapshotsTotal', num(d.snapshots.total));
     setText('adUploadsTotal', num(d.uploads.total));
     setText('adFeedbackTotal', num(d.feedback.total));
 

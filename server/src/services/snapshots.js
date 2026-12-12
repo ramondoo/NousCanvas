@@ -1,16 +1,16 @@
-// Read-only version history: commit a snapshot, list and fetch snapshots.
+// Snapshot history: commit a snapshot, list and fetch snapshots.
 //
-// Snapshots are compressed document JSON (never Yjs binaries), so a version can
+// Snapshots are compressed document JSON (never Yjs binaries), so a snapshot can
 // be inspected and diffed without any CRDT machinery.
 import zlib from 'node:zlib';
-import { MAX_VERSIONS_PER_DOC } from '../config.js';
+import { MAX_SNAPSHOTS_PER_DOC } from '../config.js';
 import { db } from '../db.js';
 import { validDocContent } from '../lib/document-content.js';
 import { sha256, stableStringify } from '../lib/util.js';
 import { broadcastToDoc, bumpRoomEpoch } from '../realtime/bus.js';
 import { readCurrentDocument, replaceYDoc } from '../realtime/crdt.js';
 
-/** Node/post/added/removed/changed counters stored with a version. */
+/** Node/post/added/removed/changed counters stored with a snapshot. */
 export function computeStats(doc, parent) {
   const nodes = (doc && doc.nodes) || {};
   const ids = Object.keys(nodes);
@@ -33,7 +33,7 @@ export function computeStats(doc, parent) {
   return { nodes: ids.length, posts, added, removed, changed };
 }
 
-/** API shape of a `versions` row (without the document body). */
+/** API shape of a `snapshots` row (without the document body). */
 export function rowMeta(row) {
   let stats = {};
   try { stats = JSON.parse(row.stats_json || '{}'); } catch {}
@@ -42,10 +42,10 @@ export function rowMeta(row) {
 
 /**
  * Snapshot the freshest document state.
- * Returns `{ ok: true, version }` or `{ ok: false, code }` for handled errors;
+ * Returns `{ ok: true, snapshot }` or `{ ok: false, code }` for handled errors;
  * storage failures throw so the route can answer 500.
  */
-export function commitVersion(docId, rawMessage, author) {
+export function commitSnapshot(docId, rawMessage, author) {
   const current = readCurrentDocument(docId);
   if (!current.content || typeof current.content.rootId !== 'string' || !current.content.nodes) {
     return { ok: false, code: 'document_not_found' };
@@ -57,11 +57,11 @@ export function commitVersion(docId, rawMessage, author) {
   const now = Date.now();
   try {
     db.exec('BEGIN IMMEDIATE');
-    const prev = db.prepare('SELECT id, seq, doc_json FROM versions WHERE document_id = ? ORDER BY seq DESC LIMIT 1').get(docId);
+    const prev = db.prepare('SELECT id, seq, doc_json FROM snapshots WHERE document_id = ? ORDER BY seq DESC LIMIT 1').get(docId);
     const seq = (prev ? prev.seq : 0) + 1;
-    if (seq > MAX_VERSIONS_PER_DOC) {
+    if (seq > MAX_SNAPSHOTS_PER_DOC) {
       db.exec('ROLLBACK');
-      return { ok: false, code: 'version_limit' };
+      return { ok: false, code: 'snapshot_limit' };
     }
     const parentId = prev ? prev.id : null;
     let parentDoc = null;
@@ -70,34 +70,34 @@ export function commitVersion(docId, rawMessage, author) {
     }
     const content = current.content;
     const hash = sha256(stableStringify(content)).slice(0, 12);
-    const id = 'v_' + seq + '_' + hash.slice(0, 8);
+    const id = 's_' + seq + '_' + hash.slice(0, 8);
     const stats = computeStats(content, parentDoc);
     const gz = zlib.gzipSync(Buffer.from(JSON.stringify(content)));
     db.prepare(
-      `INSERT INTO versions (id, document_id, seq, parent_id, hash, message, author_id, author_name, created_at, revision, doc_json, stats_json)
+      `INSERT INTO snapshots (id, document_id, seq, parent_id, hash, message, author_id, author_name, created_at, revision, doc_json, stats_json)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(id, docId, seq, parentId, hash, message, authorId, authorName, now, current.revision, gz, JSON.stringify(stats));
     db.exec('COMMIT');
-    const version = { id, seq, parentId, hash, message, authorId, authorName, createdAt: now, revision: current.revision, stats };
-    broadcastToDoc(docId, { type: 'version', docId, ...version });
-    return { ok: true, version };
+    const snapshot = { id, seq, parentId, hash, message, authorId, authorName, createdAt: now, revision: current.revision, stats };
+    broadcastToDoc(docId, { type: 'snapshot', docId, ...snapshot });
+    return { ok: true, snapshot };
   } catch (e) {
     try { db.exec('ROLLBACK'); } catch {}
     throw e;
   }
 }
 
-/** Newest-first page of version metadata. */
-export function listVersions(docId, { limit, before }) {
+/** Newest-first page of snapshot metadata. */
+export function listSnapshots(docId, { limit, before }) {
   const rows = before
-    ? db.prepare('SELECT id, seq, parent_id, hash, message, author_id, author_name, created_at, revision, stats_json FROM versions WHERE document_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?').all(docId, before, limit)
-    : db.prepare('SELECT id, seq, parent_id, hash, message, author_id, author_name, created_at, revision, stats_json FROM versions WHERE document_id = ? ORDER BY seq DESC LIMIT ?').all(docId, limit);
+    ? db.prepare('SELECT id, seq, parent_id, hash, message, author_id, author_name, created_at, revision, stats_json FROM snapshots WHERE document_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?').all(docId, before, limit)
+    : db.prepare('SELECT id, seq, parent_id, hash, message, author_id, author_name, created_at, revision, stats_json FROM snapshots WHERE document_id = ? ORDER BY seq DESC LIMIT ?').all(docId, limit);
   return rows.map(rowMeta);
 }
 
-/** One version including its decompressed document body (null when corrupt). */
-export function getVersion(docId, id) {
-  const row = db.prepare('SELECT * FROM versions WHERE document_id = ? AND id = ?').get(docId, id);
+/** One snapshot including its decompressed document body (null when corrupt). */
+export function getSnapshot(docId, id) {
+  const row = db.prepare('SELECT * FROM snapshots WHERE document_id = ? AND id = ?').get(docId, id);
   if (!row) return null;
   let doc = null;
   try { doc = JSON.parse(zlib.gunzipSync(row.doc_json).toString('utf8')); } catch {}
@@ -109,16 +109,16 @@ export function getVersion(docId, id) {
  *
  * This is a destructive operation by design: the snapshot replaces the current
  * document (and the room's Y.Doc), then every connected client is told to reset
- * its local CRDT cache and reload. Versions are not modified or appended.
+ * its local CRDT cache and reload. Snapshots are not modified or appended.
  * Returns `{ ok: false, code }` for handled failures.
  */
-export function restoreVersion(docId, versionId) {
-  const row = db.prepare('SELECT id, seq, message, doc_json FROM versions WHERE document_id = ? AND id = ?')
-    .get(docId, versionId);
-  if (!row) return { ok: false, code: 'version_not_found' };
+export function restoreSnapshot(docId, snapshotId) {
+  const row = db.prepare('SELECT id, seq, message, doc_json FROM snapshots WHERE document_id = ? AND id = ?')
+    .get(docId, snapshotId);
+  if (!row) return { ok: false, code: 'snapshot_not_found' };
   let content = null;
   try { content = JSON.parse(zlib.gunzipSync(row.doc_json).toString('utf8')); } catch {}
-  if (!validDocContent(content)) return { ok: false, code: 'version_corrupt' };
+  if (!validDocContent(content)) return { ok: false, code: 'snapshot_corrupt' };
   const prev = db.prepare('SELECT revision FROM documents WHERE id = ?').get(docId);
   if (!prev) return { ok: false, code: 'document_not_found' };
 
@@ -135,8 +135,8 @@ export function restoreVersion(docId, versionId) {
     updatedAt: now,
     restored: true,
     epoch,
-    versionId: row.id,
-    versionSeq: row.seq
+    snapshotId: row.id,
+    snapshotSeq: row.seq
   });
-  return { ok: true, revision, updatedAt: now, content, versionId: row.id, versionSeq: row.seq };
+  return { ok: true, revision, updatedAt: now, content, snapshotId: row.id, snapshotSeq: row.seq };
 }

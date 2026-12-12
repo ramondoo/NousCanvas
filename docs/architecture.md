@@ -52,10 +52,10 @@
 | `lib/` | id/哈希/Cookie 解析；日志接缝；文档结构校验 |
 | `security/` | 可信 Host、`publicBase`、WS Origin；限流；安全响应头 |
 | `auth/` | 密码（scrypt）、会话、角色、验证邮件 |
-| `services/` | access / documents / versions / uploads / users / guest / oauth / ai-usage / admin-stats / feedback / health |
+| `services/` | access / documents / snapshots / uploads / users / guest / oauth / ai-usage / admin-stats / feedback / health |
 | `realtime/` | `bus`（房间与广播）、`crdt`（Y.Doc 与落库）、`ws`（协议处理） |
 | `ai/` | 供应商客户端（OpenAI/Anthropic 方言，`askAI` 返回文本 + 用量）+ 本地兜底与结果清洗 |
-| `routes/` | auth / oauth / guest / documents / versions / feedback / ai / admin / system |
+| `routes/` | auth / oauth / guest / documents / snapshots / feedback / ai / admin / system |
 
 依赖只能自上而下：
 
@@ -79,7 +79,7 @@ db → config
 | `landing.html` + `landing.js` | 未登录介绍页（功能、试用、登录/注册、订阅占位） |
 | `admin.html` + `admin.js` | 管理员统计页 `/admin`：KPI 卡片、增长曲线（内联 SVG）、AI 调用明细 |
 | `core.js` | 纯逻辑内核（全局 `MM`）：模型、实例树、投影、布局、Diff、命令、History |
-| `editor.js` | 渲染与交互（全局状态 `state`）、自动保存、WS/CRDT、版本、AI、账号 UI |
+| `editor.js` | 渲染与交互（全局状态 `state`）、自动保存、WS/CRDT、快照、AI、账号 UI |
 | `i18n.js` | 中英文文案，`window.T()`；缺失翻译回退中文源文案 |
 | `vendor/` | 预打包产物 + KaTeX 字体，运行时不依赖 CDN |
 
@@ -124,7 +124,7 @@ npm run build:all   # → web/vendor/milkdown.js + crdt.js
 | 表 | 用途 |
 |---|---|
 | `documents` | 文档 JSON、`revision`、`owner_id`、`title`、`updated_at` |
-| `versions` | 版本快照（gzip JSON）、`seq`/`parent_id`/`hash`/作者/stats |
+| `snapshots` | 快照（gzip JSON）、`seq`/`parent_id`/`hash`/作者/stats |
 | `users` | 账号；角色由 `is_guest` / `is_admin` / `email_verified` 派生 |
 | `sessions` | 会话令牌（只存 sha256）；`expires_at` 有索引，启动与定时清理过期行 |
 | `document_members` | 文档成员与角色（`owner` / `editor`） |
@@ -158,7 +158,7 @@ nodes: Y.Map<nodeId, Y.Map { id, parentId, collapsed,
                              refs: Y.Array<string> }>
 ```
 
-版本库**不存 Yjs 二进制**：提交快照时从 Y.Doc 投影回普通 JSON。这样版本、Diff、预览都不依赖 CRDT。
+快照库**不存 Yjs 二进制**：提交快照时从 Y.Doc 投影回普通 JSON。这样快照、Diff、预览都不依赖 CRDT。
 
 ## 4. 前端架构
 
@@ -192,14 +192,14 @@ doc → buildInstanceTree（DAG → 实例树）
 | 节点内容 | 右键「编辑帖子…」（Milkdown：表格/代码/图片/LaTeX）、「标签…」 |
 | 查找 | `Cmd/Ctrl+F` 搜索：名称关键词（AND）+ 标签包含/排除 |
 | 标签过滤 | 「显示 → 按标签过滤…」，条件显示在导航栏，可随时删除 |
-| 版本 | 工具栏「历史」：保存版本、列表、只读预览、恢复到工作区、两版本对比（结构 + 帖子行级） |
+| 快照 | 工具栏「历史」：保存快照、列表、只读预览、恢复到工作区、两快照对比（结构 + 帖子行级） |
 | AI | 工具栏「AI」：总结、生成报告、文字生成导图、自然语言修改当前图 |
 | 账号 | 登录/注册、第三方登录、试用倒计时、未验证倒计时、文档列表、成员/邀请 |
 | 其他 | 访问历史面板、演示模式 `?demo=1`、中英文切换、可拖动弹窗 |
 
 ### 4.4 只读预览
 
-预览历史版本时 `state.readOnly` 生效：编辑命令、拖拽、粘贴、帖子保存、自动保存全部禁用；收到普通 `doc` 广播不覆盖预览，只提示“工作区已更新”。退出预览重新拉取当前工作区。预览横幅和版本列表提供「恢复」入口（见 7.5）。
+预览历史快照时 `state.readOnly` 生效：编辑命令、拖拽、粘贴、帖子保存、自动保存全部禁用；收到普通 `doc` 广播不覆盖预览，只提示“工作区已更新”。退出预览重新拉取当前工作区。预览横幅和快照列表提供「恢复」入口（见 7.5）。
 
 ## 5. 实时协作与离线
 
@@ -217,8 +217,8 @@ S→C  { type: "yjs-state",  docId, update: "<base64>", revision }
 S→C  { type: "yjs-update", docId, update: "<base64>", connId }
 S→C  { type: "yjs-ack",    docId, seq }
 
-S→C  { type: "doc",      docId, revision, updatedAt, crdt?, restored?, epoch?, versionSeq?, clientId?, connId? }
-S→C  { type: "version",  docId, ...version }
+S→C  { type: "doc",      docId, revision, updatedAt, crdt?, restored?, epoch?, snapshotSeq?, clientId?, connId? }
+S→C  { type: "snapshot", docId, ...snapshot }
 S→C  { type: "doc-deleted", docId }
 S→C  { type: "error", error }
 ```
@@ -235,14 +235,14 @@ S→C  { type: "error", error }
 4. 服务端把合并后的**增量**广播给同文档其他连接，并回 `yjs-state`。
 5. 本地编辑：把普通文档投影的字段差异写入 Y.Doc（文本用公共前后缀计算增删，`children/refs` 用 LCS 保留顺序），产生 `yjs-update`。
 6. 服务端 120ms 去抖把 Y.Doc 投影回 JSON 写入 `documents`，并广播 `doc`（CRDT 客户端只更新 revision，不重载文档）。
-7. 版本提交直接读当前 Y.Doc 投影，因此包含尚未落库的最新改动。
+7. 快照提交直接读当前 Y.Doc 投影，因此包含尚未落库的最新改动。
 
 ### 5.3 离线与撤销
 
 - 每个 Yjs update 写入 localStorage；重连发送完整状态后由服务端合并。
 - `Y.UndoManager` 的 `trackedOrigins = new Set(['local'])`：只撤销本机操作，远端更新不进入本地撤销栈。
 - 只读预览期间仍接收并合并普通远端更新到 Y.Doc，但不覆盖预览内容，退出时再从 Y.Doc 投影回工作区。
-- 版本恢复例外：服务端重建 Y.Doc 并广播 `restored`，客户端会清空本地缓存、退出预览并重新同步。
+- 快照恢复例外：服务端重建 Y.Doc 并广播 `restored`，客户端会清空本地缓存、退出预览并重新同步。
 - 已知限制：帖子编辑器（Milkdown）尚未直接绑定 `Y.Text`，远端改动正在编辑的帖子时需要重开；localStorage 容量有限，大文档后续应换 IndexedDB。
 
 ## 6. 账号、权限与试用
@@ -288,17 +288,17 @@ S→C  { type: "error", error }
 - 权限：`owner`（读/写/邀请/改名/删除文档）、`editor`（读/写）；非成员一律 403。
 - 邀请按邮箱：对方已有账号则直接成为 `editor`；否则写入 `document_invites`，注册（并完成验证）后自动接受。
 - 新账号没有文档时自动创建默认文档 `My Nous`；不存在跨账号的共享/旧文档。
-- 所有内容、版本、CRDT、上传都按 `:docId` 做成员校验。
+- 所有内容、快照、CRDT、上传都按 `:docId` 做成员校验。
 
 ### 6.5 试用沙盒 `/try`
 
 - 访客是一条普通 `users` 记录（`is_guest=1`），因此所有既有鉴权路径原样复用。
 - 创建/复用：`POST /api/guest/session`；会话有效期 `min(TTL, 30 天)`；起始文档带标签、引用和帖子示例。
 - 限制（`403 { code: "guest_restricted" }`）：邀请成员、上传附件、AI（除非 `NOUSCANVAS_GUEST_AI=1`）；文档数上限默认 3（`409 guest_doc_limit`）。
-- 原地升级：顶部「注册保存」及所有限制提示会跳到首页登录卡（`/?upgrade=1&next=...`），注册时调用 `POST /api/guest/upgrade`，把同一 `user_id` 改成正式账号，文档/版本/成员关系全部保留，并换成正式账号的 30 天会话。
+- 原地升级：顶部「注册保存」及所有限制提示会跳到首页登录卡（`/?upgrade=1&next=...`），注册时调用 `POST /api/guest/upgrade`，把同一 `user_id` 改成正式账号，文档/快照/成员关系全部保留，并换成正式账号的 30 天会话。
   - 邮箱验证关闭：立即升级。
   - 邮箱验证开启：凭据暂存 `guest_upgrades`，点确认链接后才应用（避免抢占他人邮箱）。
-- 清理：启动时与每 `NOUSCANVAS_GUEST_SWEEP_MS`（默认 30 分钟）删除过期沙盒的文档、版本、上传、会话和账号；同一周期也清理过期的 `sessions` 行（正式账号的旧会话不会永久堆积）；`feedback` 保留。
+- 清理：启动时与每 `NOUSCANVAS_GUEST_SWEEP_MS`（默认 30 分钟）删除过期沙盒的文档、快照、上传、会话和账号；同一周期也清理过期的 `sessions` 行（正式账号的旧会话不会永久堆积）；`feedback` 保留。
 
 ### 6.6 安全边界
 
@@ -307,53 +307,53 @@ S→C  { type: "error", error }
 - 全站安全响应头：CSP、nosniff、X-Frame-Options、Referrer-Policy，HTTPS 时 HSTS。
 - 上传按魔数校验图片；SVG 走形状白名单，返回时加 sandbox CSP；单张 ≤ 10MB。
 - AI 返回的文档会清洗：过滤保留键（`__proto__` 等）、断链、断父子关系与环。
-- 文档/节点/版本/WS 消息均有上限（见第 10 节）。
+- 文档/节点/快照/WS 消息均有上限（见第 10 节）。
 
-## 7. 版本历史与 Diff
+## 7. 快照历史与 Diff
 
-> 定位：类似 Git 的「提交 / 历史 / 回看 / 对比 / 恢复」。可以把旧版本恢复为当前工作区（覆盖前提示）；**不提供版本导出**，不引入分支与合并。
+> 定位：类似 Git 的「提交 / 历史 / 回看 / 对比 / 恢复」。可以把旧快照恢复为当前工作区（覆盖前提示）；**不提供快照导出**，不引入分支与合并。
 
 ### 7.1 语义
 
-- 「保存版本」= 服务端抓取当前工作区（优先取内存中的 Y.Doc）生成不可变快照。
-- 提交**不修改**工作区，不影响正在编辑的人；只广播 `version` 事件刷新历史面板。
-- 「恢复」= 用某个快照**覆盖当前工作区**（未保存改动会丢失），并同步给所有在线协作者；版本列表本身不变，恢复后仍可再选其他版本。
+- 「保存快照」= 服务端抓取当前工作区（优先取内存中的 Y.Doc）生成不可变快照。
+- 提交**不修改**工作区，不影响正在编辑的人；只广播 `snapshot` 事件刷新历史面板。
+- 「恢复」= 用某个快照**覆盖当前工作区**（未保存改动会丢失），并同步给所有在线协作者；快照列表本身不变，恢复后仍可再选其他快照。
 - 历史是线性的：`seq` 在文档内自增，`parent_id` 指向同文档上一条。
-- 版本恢复只覆盖文档内容，不能恢复账号/权限/上传文件；数据库备份见 `docs/backup.md`。
+- 快照恢复只覆盖文档内容，不能恢复账号/权限/上传文件；数据库备份见 `docs/backup.md`。
 
 ### 7.2 存储与接口
 
-`versions` 表存 gzip 压缩的完整文档 JSON、规范化 JSON 的 sha256 前 12 位、相对父版本的 `stats`（nodes/posts/added/removed/changed）。
+`snapshots` 表存 gzip 压缩的完整文档 JSON、规范化 JSON 的 sha256 前 12 位、相对父快照的 `stats`（nodes/posts/added/removed/changed）。
 
 ```text
-POST /api/documents/:docId/versions       body { message }（≤200 字）
-GET  /api/documents/:docId/versions?limit=50&before=<seq>
-GET  /api/documents/:docId/versions/:id   返回元信息 + doc 快照
-POST /api/documents/:docId/versions/:id/restore   恢复该版本（见 7.5）
+POST /api/documents/:docId/snapshots       body { message }（≤200 字）
+GET  /api/documents/:docId/snapshots?limit=50&before=<seq>
+GET  /api/documents/:docId/snapshots/:id   返回元信息 + doc 快照
+POST /api/documents/:docId/snapshots/:id/restore   恢复该快照（见 7.5）
 ```
 
-每文档最多 500 个版本；提交使用 `BEGIN IMMEDIATE` 保证 `seq` 连续。恢复不新增版本。
+每文档最多 500 个快照；提交使用 `BEGIN IMMEDIATE` 保证 `seq` 连续。恢复不新增快照。
 
 ### 7.3 Diff
 
 - 结构 Diff（`MM.diffDocuments`）：按 `nodeId` 取并集，识别新增/删除/文本/帖子/移动/排序（children LCS）/引用变化；一个节点一条记录，`kinds` 可多选。`collapsed` 忽略。
 - 帖子 Diff（`MM.diffPostLines`）：行级 LCS，公共前后缀优化，超长文本退化为整块替换。
-- 前端拉取两份快照在浏览器内计算，没有服务端 diff 接口；对比页可任选「当前工作区」或任意两个版本，并可定位到画布节点。
+- 前端拉取两份快照在浏览器内计算，没有服务端 diff 接口；对比页可任选「当前工作区」或任意两个快照，并可定位到画布节点。
 
 ### 7.4 只读预览
 
-流程：拉取版本快照 → `state.doc = snapshot` 并重算布局 → 进入 `readOnly` → 横幅「只读预览 · 恢复此版本 · 返回当前」。退出时重新拉取工作区。预览期间收到普通 `doc` 广播只提示“工作区已更新”，不覆盖预览，也不触发自动保存；收到 `restored` 广播则退出预览并重新加载。
+流程：拉取快照 → `state.doc = snapshot` 并重算布局 → 进入 `readOnly` → 横幅「只读预览 · 恢复此快照 · 返回当前」。退出时重新拉取工作区。预览期间收到普通 `doc` 广播只提示“工作区已更新”，不覆盖预览，也不触发自动保存；收到 `restored` 广播则退出预览并重新加载。
 
-### 7.5 恢复旧版本
+### 7.5 恢复旧快照
 
-- 入口：版本列表的「恢复」按钮，或预览横幅的「恢复此版本」。
-- 客户端先 `confirm` 明确提示：**会用该版本覆盖当前工作区，未保存的改动会丢失，并同步给所有协作者**；建议先保存当前版本。
-- 服务端把快照写入 `documents`（`revision + 1`），并用快照重建该文档的 `Y.Doc`，然后广播 `{ type: "doc", restored: true, versionSeq }`。
+- 入口：快照列表的「恢复」按钮，或预览横幅的「恢复此快照」。
+- 客户端先 `confirm` 明确提示：**会用该快照覆盖当前工作区，未保存的改动会丢失，并同步给所有协作者**；建议先保存当前快照。
+- 服务端把快照写入 `documents`（`revision + 1`），并用快照重建该文档的 `Y.Doc`，然后广播 `{ type: "doc", restored: true, snapshotSeq }`。
 - 所有客户端收到后清空本地 Yjs 缓存（localStorage + Y.Doc/UndoManager），重新拉取内容并重新同步；发起方用响应内容立即刷新，不等待广播。
 - 恢复会提升该文档房间的“代次”：恢复前连接发来的增量更新会被丢弃，客户端重新 `yjs-sync` 后才继续接受，避免旧编辑把已覆盖的内容写回来。
-- 权限：文档成员（owner/editor）均可恢复；恢复不新增版本，也不改变现有版本。
+- 权限：文档成员（owner/editor）均可恢复；恢复不新增快照，也不改变现有快照。
 
-> 恢复是“覆盖工作区”的破坏性操作，和“保存版本”“只读预览”是三个独立动作。
+> 恢复是“覆盖工作区”的破坏性操作，和“保存快照”“只读预览”是三个独立动作。
 
 ## 8. AI
 
@@ -415,18 +415,18 @@ POST /api/documents/:docId/versions/:id/restore   恢复该版本（见 7.5）
 反馈（需登录；沙盒账号每小时 3 条）
   POST /api/feedback           message + 可选的 docId/docTitle/page（现场快照，不校验文档）
 
-版本
-  POST /api/documents/:docId/versions
-  GET  /api/documents/:docId/versions
-  GET  /api/documents/:docId/versions/:id
-  POST /api/documents/:docId/versions/:id/restore
+快照
+  POST /api/documents/:docId/snapshots
+  GET  /api/documents/:docId/snapshots
+  GET  /api/documents/:docId/snapshots/:id
+  POST /api/documents/:docId/snapshots/:id/restore
 
 AI
   POST /api/ai/summary | /report | /mindmap | /edit
 
 管理（仅 NOUSCANVAS_ADMIN_EMAILS；未登录 401、非管理员 403）
   GET /api/admin/stats?days=30
-      用户（总数/已验证/未验证/沙盒/管理员/近 7 天登录）、文档、版本、图片、反馈、
+      用户（总数/已验证/未验证/沙盒/管理员/近 7 天登录）、文档、快照、图片、反馈、
       AI 调用（总量/失败/今日/近 7 天/token/平均耗时/按功能），
       以及最近 N 天（1–365，默认 30）按本地日期聚合的增长曲线
   GET /api/admin/feedback?limit=50&before=&beforeId=
@@ -440,7 +440,7 @@ AI
 | 单文档节点数 | 10 000 |
 | 单文档 JSON | 8 MiB |
 | 每账号文档数 | 200（沙盒默认 3） |
-| 每文档版本数 | 500 |
+| 每文档快照数 | 500 |
 | 每账号会话数 | 20（`NOUSCANVAS_MAX_SESSIONS_PER_USER`） |
 | WebSocket 消息 | 1 MiB |
 | Yjs update（base64） | 1.4 MB |
@@ -454,7 +454,7 @@ AI
 ```bash
 cd server
 npm run test:config     # 配置优先级、必选缺失退出码、错误文案
-npm run test:auth       # 注册登录、成员权限、邀请、上传、版本、删除
+npm run test:auth       # 注册登录、成员权限、邀请、上传、快照、删除
 npm run test:email-off  # 关闭邮箱验证时的注册/登录/重发
 npm run test:guest      # 沙盒创建/复用、限制、额度、升级、过期清理
 npm run test:oauth      # 第三方登录、账号关联、四种角色、过期清理
@@ -462,11 +462,14 @@ npm run test:ai         # OpenAI/Anthropic 两种方言与自动推断
 npm run test:admin      # /admin 访问控制、统计聚合、ai_calls 成功/失败记录
 npm run test:landing    # 首页、/editor、/try 与登录后入口
 npm run test:uploads    # 上传/删除、启动对账、未引用文件移入 orphans
+npm run test:snapshots  # 快照提交/列表/详情/恢复、WS 事件、恢复后旧增量被丢弃
+npm run test:session    # cookie 属性、每账号会话上限、过期会话扫描
+npm run test:feedback   # 反馈提交、沙盒限流、管理员清单与游标分页
+npm run test:health     # liveness/readiness/capabilities，只读目录时 ready 503
 
-# ws/versions/crdt 需要先启动一个临时实例：
+# ws/crdt 需要先启动一个临时实例：
 PORT=8893 NOUSCANVAS_DATA_DIR=/tmp/nouscanvas-test AI_DISABLED=1 npm start
 NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:ws
-NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:versions
 NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:crdt
 ```
 
@@ -475,7 +478,7 @@ NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:crdt
 ## 12. 已知限制
 
 - 历史可查看/对比/恢复到工作区；**恢复会覆盖当前工作区**，且不能恢复账号/权限/上传文件。
-- 没有版本导出，也没有图片/PDF/Markdown 导入导出，没有主题换肤。
+- 没有快照导出，也没有图片/PDF/Markdown 导入导出，没有主题换肤。
 - 单机单进程：没有多副本/集群，备份需自行定时（见 `backup.md`）。
 - 桌面浏览器体验最佳，移动端未适配。
 - 没有找回密码、成员移除/转让、文档回收站。

@@ -107,7 +107,7 @@ export function adminStats({ days = 30, now = Date.now() } = {}) {
         .get(weekAgo).n
     },
     documents: { total: countRows('documents') },
-    versions: { total: countRows('versions') },
+    snapshots: { total: countRows('snapshots') },
     uploads: { total: countRows('uploads') },
     feedback: { total: countRows('feedback') },
     ai: {

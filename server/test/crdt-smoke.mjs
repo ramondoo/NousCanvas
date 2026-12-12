@@ -160,21 +160,21 @@ const concurrent = {
   sameNodes: Object.keys(convergedA.nodes).sort().join(',') === Object.keys(convergedB.nodes).sort().join(',')
 };
 
-const vbase = BASE + '/api/documents/' + encodeURIComponent(docId) + '/versions';
-const v = await (await fetch(vbase, {
+const sbase = BASE + '/api/documents/' + encodeURIComponent(docId) + '/snapshots';
+const v = await (await fetch(sbase, {
   method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
   body: JSON.stringify({ message: 'crdt smoke' })
 })).json();
-const detail = await (await fetch(vbase + '/' + encodeURIComponent(v.id), { headers: { Cookie: cookie } })).json();
+const detail = await (await fetch(sbase + '/' + encodeURIComponent(v.id), { headers: { Cookie: cookie } })).json();
 const out = {
   afterA,
   aSeesBText: pA.nodes.a && pA.nodes.a.text,
   aSeesC: !!(pA.nodes.a && pA.nodes.c),
   tags: res.content && res.content.nodes.a ? (res.content.nodes.a.tags || []) : null,
   serverNodes,
-  versionNodes: detail.doc ? Object.keys(detail.doc.nodes).length : -1,
-  versionText: detail.doc && detail.doc.nodes.a ? detail.doc.nodes.a.text : null,
-  versionTags: detail.doc && detail.doc.nodes.a ? (detail.doc.nodes.a.tags || []) : null,
+  snapshotNodes: detail.doc ? Object.keys(detail.doc.nodes).length : -1,
+  snapshotText: detail.doc && detail.doc.nodes.a ? detail.doc.nodes.a.text : null,
+  snapshotTags: detail.doc && detail.doc.nodes.a ? (detail.doc.nodes.a.tags || []) : null,
   concurrent
 };
 console.log(JSON.stringify(out));
@@ -183,6 +183,6 @@ const ok = afterA === 2 && out.aSeesBText === 'A from B' && out.aSeesC && server
   concurrent.serverNodes === 4 && concurrent.serverAText === 'A concurrent' &&
   concurrent.serverCText === 'C from B concurrent' && concurrent.serverD &&
   concurrent.aCText === 'C from B concurrent' && concurrent.bAText === 'A concurrent' && concurrent.sameNodes &&
-  (out.tags || []).join(',') === 'smoke,标签A' && (out.versionTags || []).join(',') === 'smoke,标签A' &&
-  out.versionNodes === 4 && out.versionText === 'A concurrent';
+  (out.tags || []).join(',') === 'smoke,标签A' && (out.snapshotTags || []).join(',') === 'smoke,标签A' &&
+  out.snapshotNodes === 4 && out.snapshotText === 'A concurrent';
 process.exit(ok ? 0 : 1);

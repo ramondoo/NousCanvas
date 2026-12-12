@@ -99,12 +99,12 @@ try {
   verifyDb.close();
 }
 
-let dbAudit = { documents: 0, versions: 0, contentNodes: 0, revision: 0, updatedAt: 0 };
+let dbAudit = { documents: 0, snapshots: 0, contentNodes: 0, revision: 0, updatedAt: 0 };
 const auditDb = new DatabaseSync(outDb, { readOnly: true });
 try {
   const tables = new Set(auditDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name));
   dbAudit.documents = tables.has('documents') ? auditDb.prepare('SELECT count(*) AS c FROM documents').get().c : 0;
-  dbAudit.versions = tables.has('versions') ? auditDb.prepare('SELECT count(*) AS c FROM versions').get().c : 0;
+  dbAudit.snapshots = tables.has('snapshots') ? auditDb.prepare('SELECT count(*) AS c FROM snapshots').get().c : 0;
   if (tables.has('documents')) {
     // Audit the same document the restore drill smoke-tests: the most recently
     // updated one.
@@ -165,7 +165,7 @@ console.log(JSON.stringify({
   dbSha256: manifest.db.sha256,
   integrity,
   documents: manifest.db.documents,
-  versions: manifest.db.versions,
+  snapshots: manifest.db.snapshots,
   contentNodes: manifest.db.contentNodes,
   uploads: manifest.uploads.count,
   uploadsBytes,

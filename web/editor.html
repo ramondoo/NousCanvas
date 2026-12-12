@@ -5,16 +5,16 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title data-i18n="Nous Canvas — 在线协作思维导图">Nous Canvas — 在线协作思维导图</title>
-<meta name="description" content="Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布思维导图、基于 CRDT 的实时协作、AI 辅助整理、版本历史与文档分享，浏览器打开即用。Nous Canvas is an online collaborative mind-mapping and knowledge workspace with an infinite canvas, real-time CRDT collaboration, AI assistance, version history and document sharing." />
+<meta name="description" content="Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布思维导图、基于 CRDT 的实时协作、AI 辅助整理、快照历史与文档分享，浏览器打开即用。Nous Canvas is an online collaborative mind-mapping and knowledge workspace with an infinite canvas, real-time CRDT collaboration, AI assistance, snapshot history and document sharing." />
 <meta name="keywords" content="思维导图,在线思维导图,协作思维导图,知识管理,团队协作,CRDT,AI,mind map,online mind map,collaboration,knowledge management,team,real-time,Nous Canvas" />
 <meta name="application-name" content="Nous Canvas" />
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Nous Canvas" />
 <meta property="og:title" content="Nous Canvas — 在线协作思维导图 / Collaborative Mind Maps" />
-<meta property="og:description" content="以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、版本历史。An online collaborative mind-mapping and knowledge workspace." />
+<meta property="og:description" content="以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、快照历史。An online collaborative mind-mapping and knowledge workspace." />
 <meta name="twitter:card" content="summary" />
 <meta name="twitter:title" content="Nous Canvas — 在线协作思维导图" />
-<meta name="twitter:description" content="以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、版本历史。" />
+<meta name="twitter:description" content="以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、快照历史。" />
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -23,7 +23,7 @@
   "applicationCategory": "BusinessApplication",
   "operatingSystem": "Web",
   "inLanguage": ["zh-CN", "en"],
-  "description": "Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布思维导图、基于 CRDT 的实时协作、AI 辅助整理、版本历史与文档分享，浏览器打开即用。",
+  "description": "Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布思维导图、基于 CRDT 的实时协作、AI 辅助整理、快照历史与文档分享，浏览器打开即用。",
   "browserRequirements": "Requires JavaScript and a modern web browser."
 }
 </script>
@@ -316,28 +316,28 @@
   #remoteBanner[hidden] { display: none; }
   #remoteBanner button { background: #fff; color: #b45309; border: none; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
 
-  .versions { position: fixed; right: 12px; top: 96px; bottom: 120px; z-index: 36; width: 330px;
+  .snapshots { position: fixed; right: 12px; top: 96px; bottom: 120px; z-index: 36; width: 330px;
     display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line);
     border-radius: 12px; box-shadow: 0 8px 24px rgba(15,23,42,.14); }
-  .versions[hidden] { display: none; }
-  .versions-head { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-bottom: 1px solid var(--line); }
-  .versions-title { flex: 1 1 auto; font-weight: 600; font-size: 13px; }
-  .versions-head button { padding: 1px 8px; font-size: 15px; line-height: 1.2; }
-  .versions-compose { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid #f1f5f9; }
-  .versions-compose input { flex: 1 1 auto; min-width: 0; }
-  .versions-compose button { flex: 0 0 auto; }
-  .versions-hint { padding: 6px 10px; color: var(--muted); font-size: 11px; border-bottom: 1px solid #f1f5f9; }
-  .versions-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px; }
-  .versions-empty { padding: 18px 10px; color: var(--muted); text-align: center; font-size: 12px; }
-  .versions-item { padding: 8px; border-radius: 8px; border-bottom: 1px solid #f1f5f9; }
-  .versions-item:last-child { border-bottom: none; }
-  .versions-item.current { background: #eff6ff; }
-  .versions-item .v-top { display: flex; align-items: baseline; gap: 6px; }
-  .versions-item .v-seq { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
-  .versions-item .v-msg { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .versions-item .v-meta { color: var(--muted); font-size: 11px; margin-top: 3px; }
-  .versions-item .v-actions { display: flex; gap: 6px; margin-top: 6px; }
-  .versions-item .v-actions button { padding: 2px 8px; font-size: 12px; }
+  .snapshots[hidden] { display: none; }
+  .snapshots-head { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+  .snapshots-title { flex: 1 1 auto; font-weight: 600; font-size: 13px; }
+  .snapshots-head button { padding: 1px 8px; font-size: 15px; line-height: 1.2; }
+  .snapshots-compose { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid #f1f5f9; }
+  .snapshots-compose input { flex: 1 1 auto; min-width: 0; }
+  .snapshots-compose button { flex: 0 0 auto; }
+  .snapshots-hint { padding: 6px 10px; color: var(--muted); font-size: 11px; border-bottom: 1px solid #f1f5f9; }
+  .snapshots-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px; }
+  .snapshots-empty { padding: 18px 10px; color: var(--muted); text-align: center; font-size: 12px; }
+  .snapshots-item { padding: 8px; border-radius: 8px; border-bottom: 1px solid #f1f5f9; }
+  .snapshots-item:last-child { border-bottom: none; }
+  .snapshots-item.current { background: #eff6ff; }
+  .snapshots-item .s- { display: flex; align-items: baseline; gap: 6px; }
+  .snapshots-item .s- { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .snapshots-item .s- { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .snapshots-item .s- { color: var(--muted); font-size: 11px; margin-top: 3px; }
+  .snapshots-item .s- { display: flex; gap: 6px; margin-top: 6px; }
+  .snapshots-item .s- button { padding: 2px 8px; font-size: 12px; }
   .ai-side { position: fixed; right: 12px; top: 96px; bottom: 120px; z-index: 36; width: 390px;
     display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line);
     border-radius: 12px; box-shadow: 0 8px 24px rgba(15,23,42,.14); }
@@ -464,7 +464,7 @@
     <button id="fileBtn" data-i18n="文件" data-i18n-title="文件：新建、我的文档、分享当前文档" title="文件：新建、我的文档、分享当前文档">文件</button>
     <button id="editBtn" data-i18n="编辑" data-i18n-title="编辑菜单：⌘F 搜索 / Tab 新增子节点 / Shift+Tab 新增引用子节点 / Enter 新增同级节点 / F2 重命名 / Delete 删除" title="编辑菜单：⌘F 搜索 / Tab 新增子节点 / Shift+Tab 新增引用子节点 / Enter 新增同级节点 / F2 重命名 / Delete 删除">编辑</button>
     <button id="aiBtn" data-i18n-title="AI：生成报告 / 修改当前文档" title="AI：生成报告 / 修改当前文档">AI</button>
-    <button id="historyBtn" data-i18n="历史" data-i18n-title="历史：保存版本 / 恢复版本 / 查看版本历史" title="历史：保存版本 / 恢复版本 / 查看版本历史">历史</button>
+    <button id="historyBtn" data-i18n="历史" data-i18n-title="历史：保存快照 / 恢复快照 / 查看快照列表" title="历史：保存快照 / 恢复快照 / 查看快照列表">历史</button>
     <button id="displayBtn" data-i18n="显示" data-i18n-title="显示：布局、层级、适配视图" title="显示：布局、层级、适配视图">显示</button>
     <button id="helpBtn" data-i18n="帮助" data-i18n-title="帮助：演示 / 样例、反馈问题" title="帮助：演示 / 样例、反馈问题">帮助</button>
     <div id="userBox">
@@ -520,27 +520,27 @@
       <pre id="aiPanelOutput" class="ai-side-output" data-i18n="生成的 Markdown 报告会显示在这里。">生成的 Markdown 报告会显示在这里。</pre>
     </div>
   </div>
-  <div id="versionsPanel" class="versions" hidden>
-    <div class="versions-head">
-      <span class="versions-title" data-i18n="版本历史">版本历史</span>
-      <button id="versionsClose" data-i18n-title="关闭" title="关闭">×</button>
+  <div id="snapshotsPanel" class="snapshots" hidden>
+    <div class="snapshots-head">
+      <span class="snapshots-title" data-i18n="快照历史">快照历史</span>
+      <button id="snapshotsClose" data-i18n-title="关闭" title="关闭">×</button>
     </div>
-    <div class="versions-compose">
-      <input id="versionMessage" class="modal-input" maxlength="200" data-i18n-placeholder="这次改了什么？" placeholder="这次改了什么？" />
-      <button id="versionCommit" data-i18n="保存版本">保存版本</button>
+    <div class="snapshots-compose">
+      <input id="snapshotMessage" class="modal-input" maxlength="200" data-i18n-placeholder="这次改了什么？" placeholder="这次改了什么？" />
+      <button id="snapshotCommit" data-i18n="保存快照">保存快照</button>
     </div>
-    <div id="versionsHint" class="versions-hint" data-i18n="可恢复历史 · 不支持导出">可恢复历史 · 不支持导出</div>
-    <div id="versionsList" class="versions-list"></div>
+    <div id="snapshotsHint" class="snapshots-hint" data-i18n="可恢复历史 · 不支持导出">可恢复历史 · 不支持导出</div>
+    <div id="snapshotsList" class="snapshots-list"></div>
   </div>
   <div id="previewBanner" hidden>
     <span id="previewText" data-i18n="只读预览">只读预览</span>
-    <button id="previewRestore" data-i18n="恢复此版本">恢复此版本</button>
+    <button id="previewRestore" data-i18n="恢复此快照">恢复此快照</button>
     <button id="previewExit" data-i18n="返回当前">返回当前</button>
   </div>
   <div id="diffPage" class="diff-page" hidden>
     <div class="diff-card">
       <div class="diff-head">
-        <div class="diff-title" data-i18n="版本对比">版本对比</div>
+        <div class="diff-title" data-i18n="快照对比">快照对比</div>
         <div class="diff-controls">
           <select id="diffBase" data-i18n-title="基准" title="基准"></select>
           <span class="diff-arrow">→</span>

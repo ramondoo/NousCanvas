@@ -57,7 +57,7 @@ export function registerGuestRoutes(app) {
   });
 
   // Converts the current sandbox into a real account in place: same user id, so
-  // every document/version/membership already created in /try is kept.
+  // every document/snapshot/membership already created in /try is kept.
   app.post('/api/guest/upgrade', async (req, reply) => {
     const user = requireUser(req, reply);
     if (!user) return;

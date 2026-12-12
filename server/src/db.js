@@ -1,7 +1,7 @@
 // SQLite data access layer: schema and the few queries that several layers
 // share. There is no migration layer: the project has not shipped yet, so a
 // fresh data directory is always expected. Everything else keeps its SQL in the
-// service that owns the domain (documents, versions, uploads, ...).
+// service that owns the domain (documents, snapshots, uploads, ...).
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { dataDir } from './config.js';
@@ -18,7 +18,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS documents (
   title TEXT
 );`);
 
-db.exec(`CREATE TABLE IF NOT EXISTS versions (
+db.exec(`CREATE TABLE IF NOT EXISTS snapshots (
   id TEXT PRIMARY KEY,
   document_id TEXT NOT NULL,
   seq INTEGER NOT NULL,
@@ -32,8 +32,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS versions (
   doc_json BLOB NOT NULL,
   stats_json TEXT
 );`);
-db.exec('CREATE UNIQUE INDEX IF NOT EXISTS uq_versions_doc_seq ON versions(document_id, seq)');
-db.exec('CREATE INDEX IF NOT EXISTS idx_versions_seq ON versions(document_id, seq DESC)');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS uq_snapshots_doc_seq ON snapshots(document_id, seq)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_snapshots_seq ON snapshots(document_id, seq DESC)');
 
 // Account roles are derived, not stored: a row is a guest (is_guest=1), an
 // admin (is_admin=1), a verified account, or an unverified email registration.

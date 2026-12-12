@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // P0 restore drill: verify a backup, restore into an isolated dir, start a
-// temporary server, and smoke-test document / versions / uploads.
+// temporary server, and smoke-test document / snapshots / uploads.
 // Usage:
 //   npm run restore:drill -- /path/to/backup
 //   node scripts/restore-drill.mjs /path/to/backup --cleanup
@@ -47,7 +47,7 @@ function counts(p) {
   try {
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name));
     const documents = tables.has('documents') ? db.prepare('SELECT count(*) AS c FROM documents').get().c : 0;
-    const versions = tables.has('versions') ? db.prepare('SELECT count(*) AS c FROM versions').get().c : 0;
+    const snapshots = tables.has('snapshots') ? db.prepare('SELECT count(*) AS c FROM snapshots').get().c : 0;
     let nodes = 0;
     if (tables.has('documents')) {
       // Mirror backup.mjs and the smoke test below: audit the most recently
@@ -57,7 +57,7 @@ function counts(p) {
       ).get();
       try { nodes = row && row.content ? Object.keys(JSON.parse(row.content).nodes || {}).length : 0; } catch {}
     }
-    return { documents, versions, nodes };
+    return { documents, snapshots, nodes };
   } finally { db.close(); }
 }
 function listFiles(root, base, out) {
@@ -143,7 +143,7 @@ const restoredIntegrity = integrity(targetDb);
 const restoredCounts = counts(targetDb);
 if (manifest.db) {
   if (Number.isFinite(manifest.db.documents) && restoredCounts.documents !== manifest.db.documents) fail('documents count mismatch');
-  if (Number.isFinite(manifest.db.versions) && restoredCounts.versions !== manifest.db.versions) fail('versions count mismatch');
+  if (Number.isFinite(manifest.db.snapshots) && restoredCounts.snapshots !== manifest.db.snapshots) fail('snapshots count mismatch');
   if (Number.isFinite(manifest.db.contentNodes) && restoredCounts.nodes !== manifest.db.contentNodes) fail('content node count mismatch');
 }
 const restoredUploads = listFiles(targetUploads, '', []);
@@ -201,15 +201,15 @@ try {
     const page = await fetch(base + '/');
     if (!page.ok) throw new Error('page http ' + page.status);
     const apiHeaders = drillCookie ? { Cookie: drillCookie } : {};
-    let docRes = null, doc = null, versionsRes = null, versionsJson = null;
+    let docRes = null, doc = null, snapshotsRes = null, snapshotsJson = null;
     if (drillDocId) {
       docRes = await fetch(base + '/api/documents/' + encodeURIComponent(drillDocId) + '/content', { headers: apiHeaders });
       doc = docRes.ok ? await docRes.json() : null;
-      versionsRes = await fetch(base + '/api/documents/' + encodeURIComponent(drillDocId) + '/versions', { headers: apiHeaders });
-      versionsJson = versionsRes.ok ? await versionsRes.json() : null;
+      snapshotsRes = await fetch(base + '/api/documents/' + encodeURIComponent(drillDocId) + '/snapshots', { headers: apiHeaders });
+      snapshotsJson = snapshotsRes.ok ? await snapshotsRes.json() : null;
     }
     const apiNodes = doc && doc.content && doc.content.nodes ? Object.keys(doc.content.nodes).length : 0;
-    const apiVersions = versionsJson && Array.isArray(versionsJson.versions) ? versionsJson.versions.length : -1;
+    const apiSnapshots = snapshotsJson && Array.isArray(snapshotsJson.snapshots) ? snapshotsJson.snapshots.length : -1;
     let uploadOk = 0, uploadChecked = 0;
     for (const f of uploadFiles.slice(0, 5)) {
       const name = path.posix.basename(f.path);
@@ -223,7 +223,7 @@ try {
       docId: drillDocId || null,
       docOk: !!(docRes && docRes.ok),
       nodes: apiNodes,
-      versions: apiVersions,
+      snapshots: apiSnapshots,
       uploadChecked,
       uploadOk
     };
@@ -231,8 +231,8 @@ try {
     // pre-P4 backup): there is nothing to compare, so only the page and upload
     // checks apply. When documents do exist they must all be verified.
     const docChecksOk = restoredCounts.documents === 0 ||
-      (!!drillDocId && !!(docRes && docRes.ok && versionsRes && versionsRes.ok) &&
-        apiNodes === restoredCounts.nodes && apiVersions === restoredCounts.versions);
+      (!!drillDocId && !!(docRes && docRes.ok && snapshotsRes && snapshotsRes.ok) &&
+        apiNodes === restoredCounts.nodes && apiSnapshots === restoredCounts.snapshots);
     const ok = docChecksOk && uploadOk === uploadChecked;
     if (!ok) throw new Error('API smoke mismatch');
   }

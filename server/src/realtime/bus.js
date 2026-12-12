@@ -1,12 +1,12 @@
 // Per-document rooms and broadcast primitives.
 //
 // Kept independent of the WebSocket server so HTTP-side services (document
-// deletion, version commits, content saves) can notify connected clients without
+// deletion, snapshot commits, content saves) can notify connected clients without
 // importing the socket layer (and without creating an import cycle).
 // docId -> Map(roomKey -> { clientId, userId, name, color, selection, sockets })
 export const rooms = new Map();
 
-// Bumped whenever the canonical document is replaced (version restore). Socket
+// Bumped whenever the canonical document is replaced (snapshot restore). Socket
 // handlers drop deltas from connections that predate the current epoch and only
 // accept them again after the client sends a full `yjs-sync`.
 const roomEpochs = new Map();

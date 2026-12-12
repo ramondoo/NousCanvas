@@ -18,7 +18,7 @@ import { registerFeedbackRoutes } from './routes/feedback.js';
 import { registerGuestRoutes } from './routes/guest.js';
 import { registerOAuthRoutes } from './routes/oauth.js';
 import { registerSystemRoutes } from './routes/system.js';
-import { registerVersionRoutes } from './routes/versions.js';
+import { registerSnapshotRoutes } from './routes/snapshots.js';
 
 export async function createApp() {
   const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024, trustProxy });
@@ -37,7 +37,7 @@ export async function createApp() {
   registerOAuthRoutes(app);
   registerGuestRoutes(app);
   registerDocumentRoutes(app);
-  registerVersionRoutes(app);
+  registerSnapshotRoutes(app);
   registerFeedbackRoutes(app);
   registerAiRoutes(app);
   registerAdminRoutes(app);

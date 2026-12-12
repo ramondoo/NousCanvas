@@ -57,7 +57,7 @@ export function stableStringify(value) {
   return JSON.stringify(value);
 }
 
-/** Hex SHA-256 of a string (version hashes, token hashes). */
+/** Hex SHA-256 of a string (snapshot hashes, token hashes). */
 export function sha256(s) {
   return crypto.createHash('sha256').update(s).digest('hex');
 }

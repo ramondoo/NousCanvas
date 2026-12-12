@@ -102,8 +102,8 @@ try {
   const imgB = await req('b', '/uploads/' + (up.body && up.body.id));
   const imgC = await req('c', '/uploads/' + (up.body && up.body.id));
   const imgNoAuth = await req('x', '/uploads/' + (up.body && up.body.id));
-  const ver = await req('b', '/api/documents/' + doc2.id + '/versions', { method: 'POST', body: JSON.stringify({ message: 'bob version' }) });
-  const verList = await req('c', '/api/documents/' + doc2.id + '/versions');
+  const snap = await req('b', '/api/documents/' + doc2.id + '/snapshots', { method: 'POST', body: JSON.stringify({ message: 'bob snapshot' }) });
+  const snapList = await req('c', '/api/documents/' + doc2.id + '/snapshots');
 
   // Only the owner can delete; deletion removes the document and its access.
   const delByMember = await req('b', '/api/documents/' + doc2.id, { method: 'DELETE' });
@@ -142,7 +142,7 @@ try {
     cAllowed: cAllowed.status,
     upload: up.status,
     imgB: imgB.status, imgC: imgC.status, imgNoAuth: imgNoAuth.status,
-    version: ver.status, versionList: verList.status,
+    snapshot: snap.status, snapshotList: snapList.status,
     deleteByMember: delByMember.status,
     deleteByOwner: delByOwner.status,
     deletedContent: deletedContent.status,
@@ -157,7 +157,7 @@ try {
     inviteB.body.status === 'invited' && rb.login.status === 200 && bDocs.body.documents.length === 2 && bContent.status === 200 &&
     cDenied.status === 403 && cInviteByB.status === 403 && inviteC.body.status === 'added' && cAllowed.status === 200 &&
     up.status === 200 && imgB.status === 200 && imgC.status === 200 && imgNoAuth.status === 401 &&
-    ver.status === 200 && verList.status === 200 &&
+    snap.status === 200 && snapList.status === 200 &&
     delByMember.status === 403 && delByOwner.status === 200 && deletedContent.status === 403 && !stillListed;
 } catch (e) {
   console.error('FAIL', e && e.message ? e.message : e);

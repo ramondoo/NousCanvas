@@ -249,7 +249,7 @@ export const port = Number(process.env.PORT || 8787);
 export const MAX_DOC_NODES = 10000;
 export const MAX_DOC_JSON_BYTES = 8 * 1024 * 1024;
 export const MAX_DOCUMENTS_PER_USER = 200;
-export const MAX_VERSIONS_PER_DOC = 500;
+export const MAX_SNAPSHOTS_PER_DOC = 500;
 /** Live sessions kept per account; older ones are dropped on the next sign-in. */
 export const MAX_SESSIONS_PER_USER = Math.floor(envNumber('MAX_SESSIONS_PER_USER', 20, 1, 100));
 export const MAX_WS_PAYLOAD = 1024 * 1024;
