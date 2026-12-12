@@ -128,7 +128,7 @@ export function validateConfig() {
   if (smtpPort && !isPortNumber(smtpPort)) {
     errors.push('NOUSCANVAS_SMTP_PORT="' + smtpPort + '" must be an integer between 1 and 65535');
   }
-  for (const name of ['AI_DISABLED', 'NOUSCANVAS_AI_DISABLED', 'NOUSCANVAS_COOKIE_SECURE', 'NOUSCANVAS_BEHIND_PROXY',
+  for (const name of ['AI_DISABLED', 'NOUSCANVAS_AI_DISABLED', 'NOUSCANVAS_BEHIND_PROXY',
     'NOUSCANVAS_GUEST', 'NOUSCANVAS_GUEST_AI']) {
     const value = String(process.env[name] || '').trim();
     if (value && value !== '0' && value !== '1') {
@@ -188,6 +188,14 @@ export function validateConfig() {
 
 // Runs before any file or database work.
 validateConfig();
+
+// Production is HTTPS-only by policy: cookies always carry Secure, so a browser
+// drops them when the site is served over plain HTTP. Warn loudly if the declared
+// public URL is http (the login would fail until HTTPS is configured).
+if (process.env.NODE_ENV === 'production' && /^http:\/\//i.test(String(env('PUBLIC_URL') || '').trim())) {
+  console.warn('[nouscanvas] NOUSCANVAS_PUBLIC_URL uses http:// in production; session cookies are Secure ' +
+    'and will be dropped by browsers. Serve the site over HTTPS.');
+}
 
 // ---- filesystem layout ---------------------------------------------------
 /** Static web root: the production front-end lives in web/. */

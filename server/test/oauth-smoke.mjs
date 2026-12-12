@@ -22,7 +22,6 @@ function startServer(port, dataDir, extraEnv) {
       // make registration slow enough for the tiny unverified TTL below to expire
       // before the first /api/auth/me.
       NOUSCANVAS_CONFIG_FILE: path.join(os.tmpdir(), 'nouscanvas-smoke-no-config.env'),
-      NOUSCANVAS_COOKIE_SECURE: '0',
       NOUSCANVAS_EMAIL_VERIFICATION: '1',
       NOUSCANVAS_OAUTH_MOCK: '1',
       NOUSCANVAS_ADMIN_EMAILS: 'admin@example.com'

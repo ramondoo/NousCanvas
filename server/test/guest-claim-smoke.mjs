@@ -24,7 +24,6 @@ const child = spawn(process.execPath, ['src/server.js'], {
     NOUSCANVAS_DATA_DIR: dataDir,
     AI_DISABLED: '1',
     NODE_ENV: 'development',
-    NOUSCANVAS_COOKIE_SECURE: '0',
     NOUSCANVAS_EMAIL_VERIFICATION: '',
     NOUSCANVAS_CONFIG_FILE: path.join(os.tmpdir(), 'nouscanvas-smoke-no-config.env')
   },

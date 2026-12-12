@@ -17,7 +17,6 @@ function startServer(port, dataDir, extraEnv) {
       NOUSCANVAS_DATA_DIR: dataDir,
       AI_DISABLED: '1',
       NODE_ENV: 'development',
-      NOUSCANVAS_COOKIE_SECURE: '0',
       NOUSCANVAS_EMAIL_VERIFICATION: ''
     }, extraEnv || {}),
     stdio: ['ignore', 'pipe', 'pipe']

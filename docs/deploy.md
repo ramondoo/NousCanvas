@@ -81,7 +81,7 @@ AI_API_KEY=...
 | `PORT` / `NOUSCANVAS_SMTP_PORT` | 可选 | `8787` / `587` |
 | `AI_API_STYLE` / `AI_BASE_URL` / `AI_MODEL` | 可选 | 按 `AI_BASE_URL` 推断 / provider 默认值 |
 | `NOUSCANVAS_DATA_DIR` | 可选 | `server/data`（容器内 `/app/data`） |
-| `NOUSCANVAS_COOKIE_SECURE` / `NOUSCANVAS_PUBLIC_URL` | 可选 / **生产必填** | 按 `NODE_ENV` / 只允许回环主机生成链接（开发） |
+| `NOUSCANVAS_PUBLIC_URL` | 可选 / **生产必填** | 只允许回环主机生成链接（开发） |
 | `NOUSCANVAS_BEHIND_PROXY` | 可选 | 不信任代理头 |
 | `AI_DISABLED` / `NOUSCANVAS_EMAIL_VERIFICATION` | 可选 | `0`（AI 开启）/ 关闭 |
 | `NOUSCANVAS_GUEST` / `_GUEST_TTL_HOURS` / `_GUEST_MAX_DOCS` | 可选 | 开启 / `2h` / `3` |
@@ -109,9 +109,9 @@ AI_API_KEY=...
 生产环境建议同时配置：
 
 ```bash
-# 对外提供服务必须走 HTTPS：公开地址（生产必填，绝对链接的唯一来源）+ Secure Cookie
+# 对外提供服务必须走 HTTPS：公开地址（生产必填，绝对链接的唯一来源）
+# 生产环境的会话 cookie 始终带 Secure，因此必须通过 HTTPS 访问
 NOUSCANVAS_PUBLIC_URL=https://nouscanvas.com
-NOUSCANVAS_COOKIE_SECURE=1
 # 反向代理终止 TLS 时打开，登录限流才能按真实客户端 IP 计数
 NOUSCANVAS_BEHIND_PROXY=1
 # WebSocket：确保 nginx 透传 Host（或设置 X-Forwarded-Host 为页面域名），
@@ -131,8 +131,8 @@ NOUSCANVAS_SMTP_PASS=...
 NOUSCANVAS_SMTP_FROM=Nous Canvas <no-reply@nouscanvas.com>
 ```
 
-> `NOUSCANVAS_COOKIE_SECURE=0` 只适用于本机 `http://127.0.0.1` 调试；配在公网部署上会让会话
-> Cookie 以明文在网络上传输。
+> 生产环境的会话 cookie 始终带 `Secure`；浏览器会丢弃 HTTP 响应里的这类 cookie，所以生产必须
+> 通过 HTTPS 访问（并把 80 端口 301 到 443）。本地 HTTP 开发请用非 production 运行方式。
 
 **不要把 `config/env` 提交到 Git（仓库只跟踪 `config/env.example`）。**
 
@@ -273,12 +273,10 @@ macOS / Docker Desktop 的绑定挂载会自动映射权限，通常无需额外
 
 ```bash
 NOUSCANVAS_PUBLIC_URL=https://nouscanvas.com
-NOUSCANVAS_COOKIE_SECURE=1
 ```
 
-显式写 `NOUSCANVAS_COOKIE_SECURE=1` 最稳妥。不写时服务端会按请求协议自动判断：
-`X-Forwarded-Proto: https` 就加 `Secure`，可信代理报告 `http` 就不加；该判断依赖
-`NOUSCANVAS_BEHIND_PROXY=1`，否则应用看不到代理转发的协议，仍按 `NODE_ENV` 兜底。
+生产环境的会话 cookie 始终带 `Secure`，因此这个实例必须通过 HTTPS 访问；反向代理应把 80 端口
+301 到 443。开发环境的 cookie 不加 `Secure`，以便本地 HTTP 调试。
 
 Caddy 示例：
 
@@ -513,8 +511,9 @@ docker run -d \
   nouscanvas:latest
 ```
 
-> 只在 `127.0.0.1` 上监听，HTTPS 由前面的反向代理负责；本机没有 HTTPS 时需要临时
-> `-e NOUSCANVAS_COOKIE_SECURE=0`，不要把它带进公网部署。
+> 只在 `127.0.0.1` 上监听，HTTPS 由前面的反向代理负责。容器以 `NODE_ENV=production`
+> 运行，会话 cookie 始终 `Secure`，所以必须通过 HTTPS 访问；本地 HTTP 开发请用源码
+> `npm start`（非 production）。
 
 ## 6. 更新
 

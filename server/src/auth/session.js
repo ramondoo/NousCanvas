@@ -1,14 +1,11 @@
 // Cookie sessions: creation, lookup, expiry sweep and the per-request user cache.
 import crypto from 'node:crypto';
-import { MAX_SESSIONS_PER_USER, behindProxy, env } from '../config.js';
+import { MAX_SESSIONS_PER_USER } from '../config.js';
 import { db } from '../db.js';
 import { hashToken, parseCookies } from '../lib/util.js';
 
 const SESSION_COOKIE = 'nouscanvas_session';
 const SESSION_TTL_MS = 30 * 86400 * 1000;
-// Warn once per process when production traffic arrives over HTTP, so an
-// HTTPS-only deployment notices a missing COOKIE_SECURE / X-Forwarded-Proto.
-let warnedHttpCookie = false;
 
 /** Clamp a caller-supplied TTL; unset/invalid means the 30-day account default. */
 function normalizeTtl(ttlMs) {
@@ -73,43 +70,13 @@ export function currentUser(req) {
 /**
  * `; Secure` suffix for the session and OAuth state cookies.
  *
- * NOUSCANVAS_COOKIE_SECURE pins the answer (1 = always, 0 = never). When it is
- * unset the request scheme decides, which keeps plain-HTTP setups working
- * without weakening HTTPS ones:
- *   - https            -> Secure
- *   - PUBLIC_URL: https -> Secure even when the request is seen as http: the
- *     operator declared HTTPS, so HTTP logins fail closed instead of downgrading
- *     (explicit NOUSCANVAS_COOKIE_SECURE=0 still wins).
- *   - http via a trusted proxy -> no Secure: the browser would otherwise drop a
- *     Secure cookie received over HTTP and bounce back to the login page.
- *     `req.protocol` resolves X-Forwarded-Proto only when NOUSCANVAS_BEHIND_PROXY
- *     is on *and* the peer is trusted, so a direct client cannot spoof it.
- *   - no request context (or no trusted proxy) -> the old NODE_ENV default, so
- *     a production deployment that never configured a proxy stays Secure.
+ * The flag follows NODE_ENV only: production always sets it (the site must be
+ * served over HTTPS — a browser drops Secure cookies received over HTTP, so an
+ * HTTP production instance cannot keep a login), every other environment omits
+ * it so plain-HTTP local development works. There is no per-request detection
+ * and no override.
  */
-export function cookieSecureSuffix(req) {
-  const forced = env('COOKIE_SECURE');
-  if (forced === '1') return '; Secure';
-  if (forced === '0') return '';
-  // The operator declared an https canonical entry (PUBLIC_URL). Never let an
-  // HTTP request downgrade the cookie in that case: browsers will then refuse to
-  // log in over http (fail-closed) instead of silently sending the session in the
-  // clear. Plain-HTTP LAN deployments leave PUBLIC_URL unset or use http://.
-  if (/^https:\/\//i.test(String(env('PUBLIC_URL') || '').trim())) return '; Secure';
-  const protocol = String((req && req.protocol) || '').split(',')[0].trim().toLowerCase();
-  if (protocol === 'https') return '; Secure';
-  if (protocol === 'http' && behindProxy) {
-    // A trusted proxy says the browser is on HTTP. Adding Secure here would make
-    // the browser discard the cookie and bounce the user back to the login page.
-    // HTTPS-only deployments should pin NOUSCANVAS_COOKIE_SECURE=1 (or fix
-    // X-Forwarded-Proto) instead of relying on the detected scheme.
-    if (process.env.NODE_ENV === 'production' && !warnedHttpCookie) {
-      warnedHttpCookie = true;
-      console.warn('[nouscanvas] session cookie sent without Secure: the trusted proxy reports http; ' +
-        'pin NOUSCANVAS_COOKIE_SECURE=1 for an HTTPS-only deployment or fix X-Forwarded-Proto');
-    }
-    return '';
-  }
+export function cookieSecureSuffix() {
   return process.env.NODE_ENV === 'production' ? '; Secure' : '';
 }
 
@@ -121,12 +88,12 @@ export function setSessionCookie(reply, token, ttlMs) {
   const ttl = normalizeTtl(ttlMs);
   reply.header('Set-Cookie', SESSION_COOKIE + '=' + encodeURIComponent(token) +
     '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + Math.round(ttl / 1000) +
-    cookieSecureSuffix(reply && reply.request));
+    cookieSecureSuffix());
 }
 
 export function clearSessionCookie(reply) {
   reply.header('Set-Cookie', SESSION_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' +
-    cookieSecureSuffix(reply && reply.request));
+    cookieSecureSuffix());
 }
 
 /**

@@ -116,9 +116,9 @@ docker build -t nouscanvas:latest .
 docker compose up -d
 ```
 
-同样打开 <http://localhost:8787>。打不开就看日志：`docker compose logs -f`。
+访问 8787。打不开就看日志：`docker compose logs -f`。容器是 production，会话 Cookie 始终带 `Secure`，因此必须通过 HTTPS 访问（`localhost` 在部分浏览器可用）；本地 HTTP 开发请用源码 `npm start`。
 
-- 容器固定以 `NODE_ENV=production` 运行，所以 `config/env` 里**必须**设置 `NOUSCANVAS_PUBLIC_URL`；本机 HTTP 访问就填 `http://localhost:8787`，并同时设 `NOUSCANVAS_COOKIE_SECURE=0`（否则浏览器不会保存会话 Cookie，登录会回到登录页）。对外 HTTPS 部署见 [docs/deploy.md](./docs/deploy.md)。
+- 容器固定以 `NODE_ENV=production` 运行，所以 `config/env` 里**必须**设置 `NOUSCANVAS_PUBLIC_URL`；会话 Cookie 始终 `Secure`，必须通过 HTTPS（或浏览器认可的 localhost）访问，局域网 HTTP 会无法登录。对外 HTTPS 部署见 [docs/deploy.md](./docs/deploy.md)。
 - 数据默认放在宿主机的 `/volume1/docker/nouscanvas/data`（示例里是群晖的路径），换成自己的目录即可。
 - 如果容器写不进数据目录，在宿主机上执行 `sudo chown -R 1000:1000 <数据目录>`。
 
@@ -135,7 +135,7 @@ docker compose up -d
 | 配置 | 说明 |
 |---|---|
 | `AI_API_KEY` | 你的 AI 服务密钥；不想用 AI 就设 `AI_DISABLED=1`。默认接 DeepSeek，换别的服务改 `AI_BASE_URL` / `AI_MODEL`（用 Claude 时再加 `AI_API_STYLE=anthropic`） |
-| `NOUSCANVAS_PUBLIC_URL` / `NOUSCANVAS_COOKIE_SECURE` | `PUBLIC_URL` 是生产必填项，也是邮件链接的唯一来源；本地源码运行可留空（仅回环）。`COOKIE_SECURE` 不设置时按请求协议自动判断 |
+| `NOUSCANVAS_PUBLIC_URL` | `PUBLIC_URL` 是生产必填项，也是邮件链接的唯一来源；本地源码运行可留空（仅回环）。会话 Cookie 的 `Secure` 由 `NODE_ENV` 决定：production 始终加，因此必须 HTTPS |
 
 配置文件里每一项都有注释，完整说明见 [docs/deploy.md](./docs/deploy.md)。
 
@@ -164,7 +164,7 @@ npm run restore:drill -- <备份目录> --cleanup
 
 ## 安全提示
 
-- 默认是本机 HTTP 访问。对外提供服务请放在 HTTPS 反向代理之后：`NOUSCANVAS_PUBLIC_URL` 在生产环境必填（绝对链接的唯一来源，否则验证链接的域名只能来自可伪造的 `Host` 头），并按需设置 `NOUSCANVAS_COOKIE_SECURE=1`（不设置时按请求协议自动判断，代理场景需同时设 `NOUSCANVAS_BEHIND_PROXY=1`）。
+- 默认是本机 HTTP 访问。对外提供服务请放在 HTTPS 反向代理之后：`NOUSCANVAS_PUBLIC_URL` 在生产环境必填（绝对链接的唯一来源，否则验证链接的域名只能来自可伪造的 `Host` 头）。生产环境的会话 Cookie 始终带 `Secure`，所以必须通过 HTTPS 访问，反向代理应把 80 端口 301 到 443。
 - 反向代理终止 TLS 时再打开 `NOUSCANVAS_BEHIND_PROXY=1`，登录限流才会按真实客户端 IP 计数。
 - 从源码直接运行时会读取 `web/` 作为静态站点，`/tests/*`、`/run-tests.sh` 等测试文件已显式返回 404。
 - Docker 示例把 8787 映射到所有网卡（`8787:8787`）；只想本机访问就改成 `127.0.0.1:8787:8787`。

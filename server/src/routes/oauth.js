@@ -18,12 +18,12 @@ const OAUTH_STATE_COOKIE = 'nouscanvas_oauth_state';
 function setOAuthStateCookie(reply, state) {
   reply.header('Set-Cookie', OAUTH_STATE_COOKIE + '=' + encodeURIComponent(state) +
     '; Path=/api/auth/oauth; HttpOnly; SameSite=Lax; Max-Age=600' +
-    cookieSecureSuffix(reply && reply.request));
+    cookieSecureSuffix());
 }
 
 function clearOAuthStateCookie(reply) {
   reply.header('Set-Cookie', OAUTH_STATE_COOKIE + '=; Path=/api/auth/oauth; HttpOnly; SameSite=Lax; Max-Age=0' +
-    cookieSecureSuffix(reply && reply.request));
+    cookieSecureSuffix());
 }
 
 /**

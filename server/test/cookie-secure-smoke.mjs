@@ -1,10 +1,8 @@
-// Smoke: the Secure flag on the session and OAuth state cookies.
+// Smoke: the Secure flag on session and OAuth state cookies.
 //
-// NOUSCANVAS_COOKIE_SECURE pins the flag (1 = always, 0 = never). When it is
-// unset the request scheme decides: behind NOUSCANVAS_BEHIND_PROXY=1 a forwarded
-// "https" must add Secure while a forwarded "http" must not (a Secure cookie
-// received over HTTP is dropped by the browser, which is what makes login bounce
-// back to the form). Without a trusted proxy the forwarded header is ignored.
+// The flag follows NODE_ENV only: production always sets it (the site must be
+// served over HTTPS, otherwise browsers drop the cookie and login fails), every
+// other environment omits it so plain-HTTP local development works.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -33,10 +31,10 @@ function startServer(label, extraEnv) {
       // Deterministic: neither the ambient shell nor the repository's config/env
       // may decide what this test checks.
       NOUSCANVAS_CONFIG_FILE: path.join(os.tmpdir(), 'nouscanvas-smoke-no-config.env'),
-      NOUSCANVAS_COOKIE_SECURE: '',
-      NOUSCANVAS_BEHIND_PROXY: '',
       NOUSCANVAS_PUBLIC_URL: '',
-      NOUSCANVAS_EMAIL_VERIFICATION: ''
+      NOUSCANVAS_BEHIND_PROXY: '',
+      NOUSCANVAS_EMAIL_VERIFICATION: '',
+      NOUSCANVAS_OAUTH_MOCK: '1'
     }, extraEnv || {}),
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -56,7 +54,6 @@ async function up(server) {
 }
 
 let seq = 0;
-/** Set-Cookie of a fresh registration, lower-cased, optionally through a proxy header. */
 async function registerCookie(server, forwardedProto) {
   seq += 1;
   const headers = { 'Content-Type': 'application/json' };
@@ -75,7 +72,6 @@ async function registerCookie(server, forwardedProto) {
   return (r.headers.get('set-cookie') || '').toLowerCase();
 }
 
-/** Set-Cookie of the OAuth state cookie (mock provider, no external calls). */
 async function oauthStateCookie(server, forwardedProto) {
   const headers = forwardedProto ? { 'X-Forwarded-Proto': forwardedProto } : {};
   const r = await fetch(server.base + '/api/auth/oauth/mock/start?email=mock@example.com&sub=smoke', {
@@ -91,56 +87,34 @@ const hasSecure = (raw) => /;\s*secure/.test(raw);
 let ok = false;
 const out = {};
 try {
-  // 1. Development without a proxy: plain HTTP stays usable, and a spoofed
-  //    X-Forwarded-Proto must not turn the cookie Secure by itself.
+  // 1. Development: never Secure, even if a forged header claims https.
   const dev = startServer('dev', {});
   await up(dev);
-  out.devHttpNoSecure = !hasSecure(await registerCookie(dev));
-  out.devSpoofedHttpsIgnored = !hasSecure(await registerCookie(dev, 'https'));
+  out.devCookieNoSecure = !hasSecure(await registerCookie(dev));
+  out.devOauthNoSecure = !hasSecure(await oauthStateCookie(dev));
 
-  // 2. Production behind a trusted proxy, with an http:// canonical URL.
-  const proxied = startServer('proxied', {
-    NODE_ENV: 'production',
-    NOUSCANVAS_PUBLIC_URL: 'http://example.test',
-    NOUSCANVAS_BEHIND_PROXY: '1',
-    NOUSCANVAS_OAUTH_MOCK: '1'
-  });
-  await up(proxied);
-  out.proxiedHttpNoSecure = !hasSecure(await registerCookie(proxied, 'http'));
-  out.proxiedHttpsSecure = hasSecure(await registerCookie(proxied, 'https'));
-  out.proxiedDirectNoSecure = !hasSecure(await registerCookie(proxied));
-  out.oauthHttpsSecure = hasSecure(await oauthStateCookie(proxied, 'https'));
-  out.oauthHttpNoSecure = !hasSecure(await oauthStateCookie(proxied, 'http'));
-
-  // 3. An https PUBLIC_URL never downgrades: even a request seen as http gets
-  //    Secure, so logging in over plain HTTP fails closed.
-  const canonicalHttps = startServer('canonical-https', {
+  // 2. Production: always Secure, whatever the request/proxy reports.
+  const prod = startServer('prod', {
     NODE_ENV: 'production',
     NOUSCANVAS_PUBLIC_URL: 'https://example.test',
     NOUSCANVAS_BEHIND_PROXY: '1'
   });
-  await up(canonicalHttps);
-  out.publicHttpsNoDowngrade = hasSecure(await registerCookie(canonicalHttps, 'http'));
-  out.publicHttpsDirectSecure = hasSecure(await registerCookie(canonicalHttps));
+  await up(prod);
+  out.prodHttpsSecure = hasSecure(await registerCookie(prod, 'https'));
+  out.prodHttpSecure = hasSecure(await registerCookie(prod, 'http'));
+  out.prodPlainSecure = hasSecure(await registerCookie(prod));
+  out.prodOauthSecure = hasSecure(await oauthStateCookie(prod, 'http'));
 
-  // 4. An explicit value always wins over the canonical URL / detected scheme.
-  const forcedOn = startServer('forced-on', { NOUSCANVAS_COOKIE_SECURE: '1' });
-  await up(forcedOn);
-  out.forcedOnSecure = hasSecure(await registerCookie(forcedOn));
-
-  const forcedOff = startServer('forced-off', {
+  // 3. Even an http:// PUBLIC_URL does not relax the flag in production.
+  const prodHttpUrl = startServer('prod-http-url', {
     NODE_ENV: 'production',
-    NOUSCANVAS_PUBLIC_URL: 'https://example.test',
-    NOUSCANVAS_COOKIE_SECURE: '0',
-    NOUSCANVAS_BEHIND_PROXY: '1'
+    NOUSCANVAS_PUBLIC_URL: 'http://example.test'
   });
-  await up(forcedOff);
-  out.forcedOffNoSecure = !hasSecure(await registerCookie(forcedOff, 'https'));
+  await up(prodHttpUrl);
+  out.prodHttpUrlSecure = hasSecure(await registerCookie(prodHttpUrl));
 
-  ok = out.devHttpNoSecure && out.devSpoofedHttpsIgnored && out.proxiedHttpNoSecure &&
-    out.proxiedHttpsSecure && out.proxiedDirectNoSecure && out.oauthHttpsSecure &&
-    out.oauthHttpNoSecure && out.publicHttpsNoDowngrade && out.publicHttpsDirectSecure &&
-    out.forcedOnSecure && out.forcedOffNoSecure;
+  ok = out.devCookieNoSecure && out.devOauthNoSecure && out.prodHttpsSecure &&
+    out.prodHttpSecure && out.prodPlainSecure && out.prodOauthSecure && out.prodHttpUrlSecure;
 } catch (e) {
   console.error('FAIL', e && e.message ? e.message : e);
   for (const child of children) {
