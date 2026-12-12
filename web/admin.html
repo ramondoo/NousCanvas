@@ -62,6 +62,18 @@
   .ad-table th { color: var(--muted); font-weight: 600; }
   .ad-table tbody tr:last-child td { border-bottom: none; }
   .ad-empty { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  .ad-fb-hint { margin: 0 0 10px; color: var(--muted); font-size: 11px; line-height: 1.6; }
+  .ad-fb-list { display: flex; flex-direction: column; gap: 10px; }
+  .ad-fb-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .ad-fb-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 6px; color: var(--muted); font-size: 11px; }
+  .ad-fb-meta b { color: var(--ink); font-weight: 700; }
+  .ad-fb-meta span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ad-fb-msg { margin: 0; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  .ad-fb-foot { display: flex; justify-content: center; margin-top: 12px; }
+  .ad-fb-foot button { min-height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 7px;
+    background: #fff; color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+  .ad-fb-foot button:hover { border-color: #cbd5e1; }
+  .ad-fb-foot button[disabled] { opacity: .55; cursor: progress; }
   .ad-notes { margin-top: 16px; color: var(--muted); font-size: 11px; line-height: 1.7; }
   .ad-notes p { margin: 0 0 2px; }
   .ad-notes p:empty { display: none; }
@@ -176,6 +188,16 @@
       <tbody id="adAiKinds"></tbody>
     </table>
     <p class="ad-empty" id="adAiEmpty" hidden data-i18n="还没有 AI 调用记录。">还没有 AI 调用记录。</p>
+  </section>
+
+  <section class="ad-table-wrap">
+    <h2 data-i18n="问题反馈">问题反馈</h2>
+    <p class="ad-fb-hint" data-i18n="按提交时间倒序。文档标题与页面地址是提交时记录的现场信息，文档删除后反馈仍保留。">按提交时间倒序。文档标题与页面地址是提交时记录的现场信息，文档删除后反馈仍保留。</p>
+    <div class="ad-fb-list" id="adFeedbackList"></div>
+    <p class="ad-empty" id="adFeedbackEmpty" hidden data-i18n="还没有收到反馈。">还没有收到反馈。</p>
+    <div class="ad-fb-foot">
+      <button type="button" id="adFeedbackMore" hidden data-i18n="加载更多">加载更多</button>
+    </div>
   </section>
 
   <section class="ad-notes">

@@ -1,4 +1,4 @@
-// Smoke: landing at "/", editor at /app (session required) and /try (guest).
+// Smoke: landing at "/", editor at /editor (session required) and /try (guest).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -57,44 +57,49 @@ try {
   await healthy(base);
   const anon = client(base);
   const home = await anon.req('/');
-  const appPage = await anon.req('/app');
+  const editorAnon = await anon.req('/editor');
   const tryPage = await anon.req('/try');
+  // The pre-rename paths are gone: an unknown path is a real 404, not the
+  // landing page with a 200.
+  const legacyApp = await anon.req('/app');
+  const legacyIndex = await anon.req('/index.html');
   // A guest sandbox also has a session, but it is still a visitor: "/" must stay
   // on the landing page instead of jumping into the editor.
   const guest = client(base);
   await guest.req('/api/guest/session', { method: 'POST' });
   const homeGuest = await guest.req('/');
   const guestTry = await guest.req('/try');
-  const guestApp = await guest.req('/app');
+  const guestEditor = await guest.req('/editor');
   const tag = Date.now();
   const reg = await anon.req('/api/auth/register', {
     method: 'POST',
     body: JSON.stringify({ email: 'lp' + tag + '@example.com', username: 'lp' + tag, password: 'password123', passwordConfirm: 'password123' })
   });
   const homeSignedIn = await anon.req('/');
-  const appSignedIn = await anon.req('/app');
+  const editorSignedIn = await anon.req('/editor');
 
   out = {
     homeStatus: home.status,
     homeIsLanding: home.body.includes('lp-hero') && home.body.includes('id="lpForm"'),
     homeHasTrial: home.body.includes('href="/try"'),
     homeHasPricing: home.body.includes('id="pricing"'),
-    appStatus: appPage.status,
-    appRedirectsHome: appPage.location === '/',
+    editorStatus: editorAnon.status,
+    editorRedirectsHome: editorAnon.location === '/',
+    legacyPaths404: legacyApp.status === 404 && legacyIndex.status === 404,
     tryStatus: tryPage.status,
     tryIsEditor: tryPage.body.includes('id="c"'),
     guestStaysOnLanding: homeGuest.body.includes('lp-hero') && !homeGuest.body.includes('id="c"'),
     guestTryStillEditor: guestTry.body.includes('id="c"'),
-    guestAppStillEditor: guestApp.body.includes('id="c"'),
+    guestEditorStillEditor: guestEditor.body.includes('id="c"'),
     registerStatus: reg.status,
     signedInGetsEditor: homeSignedIn.body.includes('id="c"') && !homeSignedIn.body.includes('lp-hero'),
-    signedInAppEditor: appSignedIn.body.includes('id="c"') && appSignedIn.body.includes('app.js')
+    signedInEditorPage: editorSignedIn.body.includes('id="c"') && editorSignedIn.body.includes('editor.js')
   };
   ok = out.homeStatus === 200 && out.homeIsLanding && out.homeHasTrial && out.homeHasPricing &&
-    out.appStatus === 302 && out.appRedirectsHome &&
+    out.editorStatus === 302 && out.editorRedirectsHome && out.legacyPaths404 &&
     out.tryStatus === 200 && out.tryIsEditor &&
-    out.guestStaysOnLanding && out.guestTryStillEditor && out.guestAppStillEditor &&
-    out.registerStatus === 200 && out.signedInGetsEditor && out.signedInAppEditor;
+    out.guestStaysOnLanding && out.guestTryStillEditor && out.guestEditorStillEditor &&
+    out.registerStatus === 200 && out.signedInGetsEditor && out.signedInEditorPage;
 } catch (e) {
   console.error('FAIL', e && e.message ? e.message : e);
   const logs = server.logs();

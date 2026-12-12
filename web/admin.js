@@ -173,6 +173,87 @@
       : T('这台服务器还没有记录过 AI 调用。'));
   }
 
+  // ---- feedback inbox ------------------------------------------------------
+  // Loaded separately from the aggregates so a long inbox never blocks the
+  // dashboard, and so "load more" can append without refetching everything.
+  var FEEDBACK_PAGE = 20;
+  var feedback = { items: [], before: 0, beforeId: '', done: false, busy: false };
+
+  function chip(label, value, title) {
+    var span = document.createElement('span');
+    var b = document.createElement('b');
+    b.textContent = label;
+    span.appendChild(b);
+    span.appendChild(document.createTextNode(value ? ' ' + value : ' –'));
+    if (title) span.title = title;
+    return span;
+  }
+
+  function renderFeedback() {
+    var host = $('adFeedbackList');
+    if (!host) return;
+    host.textContent = '';
+    feedback.items.forEach(function (row) {
+      var item = document.createElement('article');
+      item.className = 'ad-fb-item';
+      var meta = document.createElement('div');
+      meta.className = 'ad-fb-meta';
+      meta.appendChild(chip(T('时间'), fmtTime(new Date(row.createdAt).toISOString())));
+      meta.appendChild(chip(T('账号'), row.email || row.userId || T('已删除')));
+      meta.appendChild(chip(T('文档'), row.docTitle || row.docId || T('未关联文档'),
+        row.docId ? T('文档 ID') + ' ' + row.docId : ''));
+      meta.appendChild(chip(T('页面'), row.page || '–', row.page || ''));
+      meta.appendChild(chip(T('用户代理'), row.userAgent || '–', row.userAgent || ''));
+      item.appendChild(meta);
+      var msg = document.createElement('p');
+      msg.className = 'ad-fb-msg';
+      msg.textContent = row.message || '';
+      item.appendChild(msg);
+      host.appendChild(item);
+    });
+    var empty = $('adFeedbackEmpty');
+    if (empty) empty.hidden = feedback.items.length > 0;
+    var more = $('adFeedbackMore');
+    if (more) more.hidden = feedback.done || feedback.items.length === 0;
+  }
+
+  function loadFeedback(reset) {
+    if (feedback.busy) return;
+    feedback.busy = true;
+    var more = $('adFeedbackMore');
+    if (more) more.disabled = true;
+    if (reset) { feedback.items = []; feedback.before = 0; feedback.beforeId = ''; feedback.done = false; }
+    var url = '/api/admin/feedback?limit=' + FEEDBACK_PAGE
+      + (feedback.before
+        ? '&before=' + encodeURIComponent(feedback.before) + '&beforeId=' + encodeURIComponent(feedback.beforeId)
+        : '');
+    fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(function (res) {
+        if (res.status === 401 || res.status === 403) { location.replace('/'); return null; }
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (json) {
+        if (!json) return;
+        var rows = (json && json.feedback) || [];
+        feedback.items = feedback.items.concat(rows);
+        if (rows.length) {
+          feedback.before = rows[rows.length - 1].createdAt;
+          feedback.beforeId = rows[rows.length - 1].id;
+        }
+        feedback.done = rows.length < FEEDBACK_PAGE;
+        renderFeedback();
+      })
+      .catch(function (e) {
+        console.warn('[admin] feedback failed: ' + (e && e.message ? e.message : e));
+        setStatus(T('无法加载反馈'), true);
+      })
+      .then(function () {
+        feedback.busy = false;
+        if (more) more.disabled = false;
+      });
+  }
+
   // ---- data ----------------------------------------------------------------
   function load() {
     if (state.busy) return;
@@ -227,7 +308,9 @@
       });
     }
     var refresh = $('adRefresh');
-    if (refresh) refresh.addEventListener('click', load);
+    if (refresh) refresh.addEventListener('click', function () { load(); loadFeedback(true); });
+    var more = $('adFeedbackMore');
+    if (more) more.addEventListener('click', function () { loadFeedback(false); });
     var lang = $('adLang');
     if (lang) {
       lang.textContent = (window.MMI18N && window.MMI18N.lang === 'en') ? '中文' : 'English';
@@ -240,6 +323,7 @@
     setInterval(function () { if (!document.hidden) load(); }, 60000);
     loadIdentity();
     load();
+    loadFeedback(true);
   }
 
   init();

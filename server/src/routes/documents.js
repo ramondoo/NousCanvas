@@ -1,4 +1,4 @@
-// Document, membership, upload and feedback routes.
+// Document, membership and upload routes.
 import fs from 'node:fs';
 import path from 'node:path';
 import { GUEST_MAX_DOCS, MAX_DOCUMENTS_PER_USER, uploadsDir } from '../config.js';
@@ -14,8 +14,7 @@ import {
 } from '../services/documents.js';
 import { guestBlocked, guestDocCount, isGuest } from '../services/guest.js';
 import { uploadResponse } from '../services/uploads.js';
-import { rateLimited, tooMany } from '../security/rate-limit.js';
-import { newId, normalizeEmail } from '../lib/util.js';
+import { normalizeEmail } from '../lib/util.js';
 
 export function registerDocumentRoutes(app) {
   app.get('/api/documents', async (req, reply) => {
@@ -38,7 +37,7 @@ export function registerDocumentRoutes(app) {
         code: isGuest(user) ? 'guest_doc_limit' : 'doc_limit'
       });
     }
-    const title = String((req.body && req.body.title) || '').trim().slice(0, 120) || '新文档';
+    const title = String((req.body && req.body.title) || '').trim().slice(0, 120) || 'New Document';
     return { document: createDocument(user.id, title), documents: listDocuments(user.id) };
   });
 
@@ -58,28 +57,6 @@ export function registerDocumentRoutes(app) {
     if (!access) return;
     deleteDocumentData(docId);
     return { ok: true, id: docId, documents: listDocuments(access.user.id) };
-  });
-
-  app.post('/api/feedback', async (req, reply) => {
-    const user = requireUser(req, reply);
-    if (!user) return;
-    // Sandboxes are cheap to obtain, so their feedback is rate limited per account.
-    if (isGuest(user)) {
-      const limit = rateLimited('feedback:guest:' + user.id, 3, 60 * 60 * 1000);
-      if (limit.limited) return tooMany(reply, limit.retryAfter);
-    }
-    const body = req.body || {};
-    const message = String(body.message || '').trim().slice(0, 4000);
-    if (message.length < 2) return reply.code(400).send({ error: 'feedback message required' });
-    const id = newId('fb_');
-    const docId = String(body.docId || '').slice(0, 120);
-    const docTitle = String(body.docTitle || '').slice(0, 200);
-    const page = String(body.page || '').slice(0, 500);
-    const userAgent = String(req.headers['user-agent'] || '').slice(0, 400);
-    db.prepare(
-      'INSERT INTO feedback (id, user_id, email, doc_id, doc_title, page, user_agent, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, user.id, user.email, docId, docTitle, page, userAgent, message, Date.now());
-    return { ok: true, id };
   });
 
   app.get('/api/documents/:docId/content', async (req, reply) => {

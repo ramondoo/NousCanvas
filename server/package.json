@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
+    "restart": "pkill -f 'node src/server.js' || true && npm run start",
     "test:ws": "node test/ws-smoke.mjs",
     "test:versions": "node test/version-smoke.mjs",
     "test:crdt": "node test/crdt-smoke.mjs",
@@ -16,6 +17,8 @@
     "test:oauth": "node test/oauth-smoke.mjs",
     "test:landing": "node test/landing-smoke.mjs",
     "test:admin": "node test/admin-smoke.mjs",
+    "test:health": "node test/health-smoke.mjs",
+    "test:feedback": "node test/feedback-smoke.mjs",
     "backup": "node scripts/backup.mjs",
     "restore:drill": "node scripts/restore-drill.mjs"
   },

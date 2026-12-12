@@ -448,8 +448,8 @@
   <div class="boot-text" data-i18n="正在加载…">正在加载…</div>
 </div>
 <script>
-  // If app.js never boots (failed download/parse), the splash must not stay up
-  // forever. app.js sets __nousCanvasBooted when it starts the boot handshake;
+  // If editor.js never boots (failed download/parse), the splash must not stay up
+  // forever. editor.js sets __nousCanvasBooted when it starts the boot handshake;
   // that handshake removes the splash once /api/auth/me settles.
   window.addEventListener('load', function () {
     setTimeout(function () {
@@ -740,6 +740,6 @@
 <script src="./i18n.js?v=p5v30"></script>
 <script src="./core.js?v=p5v30"></script>
 <script src="./vendor/crdt.js?v=p5v30"></script>
-<script src="./app.js?v=p5v30"></script>
+<script src="./editor.js?v=p5v30"></script>
 </body>
 </html>

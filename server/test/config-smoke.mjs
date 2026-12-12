@@ -43,12 +43,13 @@ function launch(env, tag) {
   return { child, base: 'http://127.0.0.1:' + port, state, tag };
 }
 
-async function health(handle) {
+// Wait until the server answers on liveness, then read its public switches.
+async function capabilities(handle) {
   for (let i = 0; i < 80; i++) {
     if (handle.state.exited) throw new Error(handle.tag + ': exited early: ' + handle.state.logs.slice(-500));
     try {
       const r = await fetch(handle.base + '/api/health');
-      if (r.ok) return r.json();
+      if (r.ok) return (await fetch(handle.base + '/api/capabilities')).json();
     } catch {}
     await wait(100);
   }
@@ -70,12 +71,12 @@ let out = {};
 try {
   // 1. Environment absent -> the config file is used.
   const fromFile = launch({ NOUSCANVAS_CONFIG_FILE: envFile, AI_DISABLED: '1' }, 'file');
-  const h1 = await health(fromFile);
+  const h1 = await capabilities(fromFile);
   await stop(fromFile);
 
   // 2. Environment present -> it wins over the same file.
   const fromEnv = launch({ NOUSCANVAS_CONFIG_FILE: envFile, AI_DISABLED: '1', NOUSCANVAS_EMAIL_VERIFICATION: '0' }, 'env');
-  const h2 = await health(fromEnv);
+  const h2 = await capabilities(fromEnv);
   await stop(fromEnv);
 
   // 3. No file, required value missing -> exit 1 with an actionable message.
@@ -84,7 +85,7 @@ try {
 
   // 4. No file, only optional values -> code defaults, healthy startup.
   const noFile = launch({ NOUSCANVAS_CONFIG_FILE: path.join(root, 'nope.env'), AI_DISABLED: '1' }, 'no-file');
-  const h4 = await health(noFile);
+  const h4 = await capabilities(noFile);
   await stop(noFile);
 
   // 5. A config file that exists but cannot be read must fail loudly.

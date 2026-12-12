@@ -20,11 +20,14 @@ let logs = '';
 child.stdout.on('data', (d) => { logs += String(d); });
 child.stderr.on('data', (d) => { logs += String(d); });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-async function health() {
+// Wait until the server answers on liveness, then read its public switches.
+async function capabilities() {
   for (let i = 0; i < 60; i++) {
     try {
       const r = await fetch(base + '/api/health');
-      if (r.ok) return await r.json();
+      if (!r.ok) continue;
+      const caps = await fetch(base + '/api/capabilities');
+      return await caps.json();
     } catch {}
     await wait(100);
   }
@@ -45,7 +48,7 @@ async function req(p, opts = {}) {
 
 let ok = false, out = {};
 try {
-  const h = await health();
+  const h = await capabilities();
   const tag = Date.now();
   const u = { email: 'off-' + tag + '@example.com', username: 'off-' + tag, password: 'password123' };
   const reg = await req('/api/auth/register', {

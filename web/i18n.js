@@ -593,7 +593,20 @@
     '试用沙盒与未验证账号到期会自动删除，所以用户数量是当前存量；曲线按服务器本地日期汇总。':
       'Trial sandboxes and unverified accounts are deleted when they expire, so user counts are the current population; curves are grouped by the server\u2019s local date.',
     'AI 调用按功能记录次数、token 与耗时；上游未返回用量时 token 记为空。':
-      'AI calls are logged per feature with token usage and latency; tokens stay empty when the upstream reports none.'
+      'AI calls are logged per feature with token usage and latency; tokens stay empty when the upstream reports none.',
+    '问题反馈': 'Feedback inbox',
+    '按提交时间倒序。文档标题与页面地址是提交时记录的现场信息，文档删除后反馈仍保留。':
+      'Newest first. The document title and page URL are captured when the form is submitted and are kept even after the document is deleted.',
+    '还没有收到反馈。': 'No feedback yet.',
+    '加载更多': 'Load more',
+    '时间': 'Time',
+    '账号': 'Account',
+    '文档': 'Document',
+    '页面': 'Page',
+    '用户代理': 'User agent',
+    '未关联文档': 'No document',
+    '文档 ID': 'Document ID',
+    '无法加载反馈': 'Could not load feedback'
   });
   var STORAGE_KEY = 'nouscanvas.lang';
   var HTML_LANG = { zh: 'zh-CN', en: 'en' };

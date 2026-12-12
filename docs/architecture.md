@@ -15,9 +15,9 @@
 
 ```
 浏览器 (web/)
-  index.html / landing.html
+  editor.html / landing.html
   core.js   纯逻辑：模型、实例树、投影、布局、Diff
-  app.js    Canvas 渲染、交互、状态、网络、面板
+  editor.js  Canvas 渲染、交互、状态、网络、面板
   vendor/   milkdown.js (MyMilkdown) · crdt.js (MyCRDT)
         │ HTTPS JSON + Cookie 会话        │ WebSocket /ws
 ┌───────▼─────────────────────────────────▼────────────┐
@@ -46,16 +46,16 @@
 | 模块 | 职责 |
 |---|---|
 | `server.js` | 进程入口：建 app → listen → 启动过期清理定时器 |
-| `app.js` | 装配：安全头、路由注册、静态资源、WebSocket |
+| `server/src/app.js` | 装配：安全头、路由注册、静态资源、WebSocket（`createApp()`；`app` 指 Fastify 实例，与前端 `editor.js` 无关） |
 | `config.js` | 环境变量 / `config/env` / 启动校验 / 派生配置 / 限额 |
 | `db.js` | SQLite schema、共享读取查询 |
 | `lib/` | id/哈希/Cookie 解析；日志接缝；文档结构校验 |
 | `security/` | 可信 Host、`publicBase`、WS Origin；限流；安全响应头 |
 | `auth/` | 密码（scrypt）、会话、角色、验证邮件 |
-| `services/` | access / documents / versions / uploads / users / guest / oauth / ai-usage / admin-stats |
+| `services/` | access / documents / versions / uploads / users / guest / oauth / ai-usage / admin-stats / feedback / health |
 | `realtime/` | `bus`（房间与广播）、`crdt`（Y.Doc 与落库）、`ws`（协议处理） |
 | `ai/` | 供应商客户端（OpenAI/Anthropic 方言，`askAI` 返回文本 + 用量）+ 本地兜底与结果清洗 |
-| `routes/` | auth / oauth / guest / documents / versions / ai / admin / system |
+| `routes/` | auth / oauth / guest / documents / versions / feedback / ai / admin / system |
 
 依赖只能自上而下：
 
@@ -69,17 +69,17 @@ db → config
 
 - 领域服务不接收 `req/reply`；需要通知在线客户端时用 `realtime/bus.js`，不直接引用 `ws.js`。
 - 新增配置：`config.js` 读取并校验 + `config/env.example` 注释；业务模块只引用导出值。
-- 新增路由：写进对应 `routes/*.js` 的 `register*Routes(app)`，在 `app.js` 注册。
+- 新增路由：写进对应 `routes/*.js` 的 `register*Routes(app)`，在 `server/src/app.js` 注册。
 
 ### 2.3 前端文件
 
 | 文件 | 职责 |
 |---|---|
-| `index.html` | 编辑器页：工具栏、面包屑、HUD、全部弹窗/面板 DOM |
+| `editor.html` | 编辑器页：工具栏、面包屑、HUD、全部弹窗/面板 DOM |
 | `landing.html` + `landing.js` | 未登录介绍页（功能、试用、登录/注册、订阅占位） |
 | `admin.html` + `admin.js` | 管理员统计页 `/admin`：KPI 卡片、增长曲线（内联 SVG）、AI 调用明细 |
 | `core.js` | 纯逻辑内核（全局 `MM`）：模型、实例树、投影、布局、Diff、命令、History |
-| `app.js` | 渲染与交互（全局状态 `state`）、自动保存、WS/CRDT、版本、AI、账号 UI |
+| `editor.js` | 渲染与交互（全局状态 `state`）、自动保存、WS/CRDT、版本、AI、账号 UI |
 | `i18n.js` | 中英文文案，`window.T()`；缺失翻译回退中文源文案 |
 | `vendor/` | 预打包产物 + KaTeX 字体，运行时不依赖 CDN |
 
@@ -134,7 +134,7 @@ npm run build:all   # → web/vendor/milkdown.js + crdt.js
 | `oauth_accounts` | 第三方身份 → 用户（多对一，同一邮箱只保留一个账号） |
 | `oauth_states` | OAuth state（只存哈希，一次性、10 分钟过期） |
 | `email_verification_tokens` | 邮箱验证令牌（只存哈希，24 小时） |
-| `feedback` | 用户反馈（沙盒过期后仍保留） |
+| `feedback` | 用户反馈；`doc_id`/`doc_title`/`page` 是提交时的现场快照，不是外键，文档或沙盒删除后仍保留 |
 | `ai_calls` | 每次 AI 调用：用户、功能（kind）、方言/模型、成功与否、上游状态码、token、耗时、错误 |
 
 上传文件平铺在 `server/data/uploads/`，**文件名就是 `uploads.id`**；`GET /uploads/:file` 先查表拿到 `document_id`，再做成员校验，因此路径本身不承载权限。
@@ -165,10 +165,10 @@ nodes: Y.Map<nodeId, Y.Map { id, parentId, collapsed,
 ### 4.1 加载顺序
 
 ```html
-i18n.js → core.js → vendor/crdt.js → app.js
+i18n.js → core.js → vendor/crdt.js → editor.js
 ```
 
-全部是经典脚本，通过 `window.T` / `window.MM` / `window.MyCRDT` 通信；`app.js` 的 `state` 对象承载全部 UI/网络状态。
+全部是经典脚本，通过 `window.T` / `window.MM` / `window.MyCRDT` 通信；`editor.js` 的 `state` 对象承载全部 UI/网络状态。
 
 ### 4.2 渲染管线
 
@@ -179,7 +179,7 @@ doc → buildInstanceTree（DAG → 实例树）
     → Canvas 绘制（节点、连线、引用虚线、选区、他人选中描边）
 ```
 
-- `core.js` 只负责“算”，`app.js` 只负责“画”，文字编辑用绝对定位的 DOM 输入框覆盖在 Canvas 上。
+- `core.js` 只负责“算”，`editor.js` 只负责“画”，文字编辑用绝对定位的 DOM 输入框覆盖在 Canvas 上。
 - `requestAnimationFrame` + 脏标记合并重绘；HUD 显示布局耗时/FPS（`?hud=0` 可关）。
 
 ### 4.3 主要交互
@@ -372,12 +372,16 @@ POST /api/documents/:docId/versions/:id/restore   恢复该版本（见 7.5）
 
 ```text
 系统
-  GET  /api/health
+  GET  /api/health            存活探针：不碰任何依赖，只证明进程在响应
+  GET  /api/ready             就绪探针：查 DB 读写、data/uploads 可写、磁盘余量、web 资源；
+                              正常 200，异常 503 + checks（失败细节只进日志）
+  GET  /api/capabilities      公开运行时开关（邮件验证/沙盒/TTL/OAuth 厂商 id，无 secret）
   GET  /api/auth/providers
   GET  /                      未登录/访客 → landing.html；正式账号 → 编辑器
-  GET  /app                   编辑器页（未登录 302 到 /）
+  GET  /editor                编辑器页（未登录 302 到 /）
   GET  /try                   编辑器页（前端创建/复用一个沙盒会话）
   GET  /admin                 管理员统计页（非管理员 302 到 /）
+  其他未知路径 → 404            （不再兜底返回 landing，避免任意 URL 被收录）
 
 账号
   POST /api/auth/register
@@ -404,7 +408,9 @@ POST /api/documents/:docId/versions/:id/restore   恢复该版本（见 7.5）
   POST   /api/documents/:docId/invites
   POST   /api/documents/:docId/upload
   GET    /uploads/:file
-  POST   /api/feedback
+
+反馈（需登录；沙盒账号每小时 3 条）
+  POST /api/feedback           message + 可选的 docId/docTitle/page（现场快照，不校验文档）
 
 版本
   POST /api/documents/:docId/versions
@@ -420,6 +426,8 @@ AI
       用户（总数/已验证/未验证/沙盒/管理员/近 7 天登录）、文档、版本、图片、反馈、
       AI 调用（总量/失败/今日/近 7 天/token/平均耗时/按功能），
       以及最近 N 天（1–365，默认 30）按本地日期聚合的增长曲线
+  GET /api/admin/feedback?limit=50&before=&beforeId=
+      反馈清单（倒序，游标为 created_at + id；limit ≤ 200）
 ```
 
 ## 10. 资源限额与限流
@@ -448,7 +456,7 @@ npm run test:guest      # 沙盒创建/复用、限制、额度、升级、过�
 npm run test:oauth      # 第三方登录、账号关联、四种角色、过期清理
 npm run test:ai         # OpenAI/Anthropic 两种方言与自动推断
 npm run test:admin      # /admin 访问控制、统计聚合、ai_calls 成功/失败记录
-npm run test:landing    # 首页、/app、/try 与登录后入口
+npm run test:landing    # 首页、/editor、/try 与登录后入口
 npm run test:uploads    # 上传/删除、启动对账、未引用文件移入 orphans
 
 # ws/versions/crdt 需要先启动一个临时实例：

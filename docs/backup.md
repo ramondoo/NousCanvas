@@ -144,8 +144,10 @@ npm run restore:drill -- /path/to/backup \
 
 ```bash
 npm start
-curl -s http://localhost:8787/api/health
+curl -s http://localhost:8787/api/ready
 ```
+
+> 恢复后要确认真能读写，而不只是进程活着：`/api/ready` 会检查数据库读写、data/uploads 可写和磁盘余量。
 
 5. 打开页面并登录：文档列表、节点、帖子、图片、版本列表与 Diff 均应正常。
 

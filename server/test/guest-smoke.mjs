@@ -27,11 +27,14 @@ function startServer(port, dataDir, extraEnv) {
   child.stderr.on('data', (d) => { logs += String(d); });
   return { child, logs: () => logs };
 }
-async function healthy(base) {
+// Wait until the server answers on liveness, then read its public switches.
+async function capabilities(base) {
   for (let i = 0; i < 80; i++) {
     try {
       const r = await fetch(base + '/api/health');
-      if (r.ok) return await r.json();
+      if (!r.ok) continue;
+      const caps = await fetch(base + '/api/capabilities');
+      return await caps.json();
     } catch {}
     await wait(100);
   }
@@ -62,7 +65,7 @@ const server = startServer(port, dataDir);
 
 let ok = false, out = {};
 try {
-  const h = await healthy(base);
+  const h = await capabilities(base);
   const browser = client(base);
   const tryPage = await fetch(base + '/try');
   const tryHtml = await tryPage.text();
@@ -112,7 +115,7 @@ try {
   out = {
     healthGuest: h.guest === true,
     tryStatus: tryPage.status,
-    tryServesApp: /id="c"/.test(tryHtml) && /app\.js/.test(tryHtml),
+    tryServesEditor: /id="c"/.test(tryHtml) && /editor\.js/.test(tryHtml),
     sessionStatus: session.status,
     sessionCookie: !!session.setCookie,
     sessionIsGuest: !!(session.body && session.body.user && session.body.user.isGuest),
@@ -144,7 +147,7 @@ try {
     loginStatus: login.status,
     loginDocs: login.body && login.body.documents ? login.body.documents.length : -1
   };
-  ok = out.healthGuest && out.tryStatus === 200 && out.tryServesApp &&
+  ok = out.healthGuest && out.tryStatus === 200 && out.tryServesEditor &&
     out.sessionStatus === 200 && out.sessionCookie && out.sessionIsGuest && out.sessionNoRealEmail && out.sessionDocs === 1 &&
     out.meGuest && out.meHasGuestMeta && out.contentStatus === 200 && out.contentSeeded && out.editStatus === 200 &&
     out.inviteStatus === 403 && out.inviteCode === 'guest_restricted' && out.uploadStatus === 403 && out.aiStatus === 403 &&
@@ -170,7 +173,7 @@ const ttlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nouscanvas-guest-ttl-'));
 const ttlServer = startServer(ttlPort, ttlDir, { NOUSCANVAS_GUEST_TTL_HOURS: '0.001', NOUSCANVAS_GUEST_SWEEP_MS: '300' });
 let ttlOut = {};
 try {
-  await healthy(ttlBase);
+  await capabilities(ttlBase);
   const browser = client(ttlBase);
   const session = await browser.req('/api/guest/session', { method: 'POST' });
   const before = await browser.req('/api/auth/me');

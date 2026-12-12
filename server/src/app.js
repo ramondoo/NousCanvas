@@ -14,6 +14,7 @@ import { registerAiRoutes } from './routes/ai.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerDocumentRoutes } from './routes/documents.js';
+import { registerFeedbackRoutes } from './routes/feedback.js';
 import { registerGuestRoutes } from './routes/guest.js';
 import { registerOAuthRoutes } from './routes/oauth.js';
 import { registerSystemRoutes } from './routes/system.js';
@@ -37,13 +38,20 @@ export async function createApp() {
   registerGuestRoutes(app);
   registerDocumentRoutes(app);
   registerVersionRoutes(app);
+  registerFeedbackRoutes(app);
   registerAiRoutes(app);
   registerAdminRoutes(app);
 
   await app.register(fastifyStatic, { root: webDir, prefix: '/' });
   app.setNotFoundHandler((req, reply) => {
-    if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
-    return reply.sendFile('landing.html');
+    // if (req.url === '/api' || req.url.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
+    // Every page is an explicit route (/ , /editor, /try, /admin) and web/ is
+    // served by @fastify/static, so an unknown path is a real 404. Answering with
+    // the landing page and 200 would make every mistyped URL indexable, hide
+    // broken links, and return HTML for things like /favicon.ico.
+    reply.code(404).type('text/html; charset=utf-8');
+    return reply.send('<!doctype html><meta charset="utf-8"><title>404 Not Found</title>'
+      + '<p style="font:14px system-ui;padding:24px">404 Not Found · <a href="/">返回首页 / Home</a></p>');
   });
 
   attachWebSocket(app);

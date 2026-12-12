@@ -2941,7 +2941,7 @@
   // register form. Pass the current document so the visitor returns to it.
   function promptGuestUpgrade() {
     if (!state.isGuest) return false;
-    var next = '/app';
+    var next = '/editor';
     if (state.docId) next += '?doc=' + encodeURIComponent(state.docId);
     if (state.editingInput) { try { state.editingInput.blur(); } catch (e) {} }
     // Make sure the latest edits reach the server before leaving the canvas.
@@ -2978,7 +2978,7 @@
   function logout() {
     fetch('/api/auth/logout', { method: 'POST' }).catch(function () {}).then(function () { location.replace('/'); });
   }
-  // The boot splash (index.html) hides #app until we know whether the visitor
+  // The boot splash (editor.html) hides #app until we know whether the visitor
   // is signed in; otherwise the editable canvas flashes before the login page.
   function hideBootScreen() {
     var b = document.getElementById('bootScreen');
@@ -4069,7 +4069,7 @@
     loadAuthProviders();
     requestAnimationFrame(loop);
     // Only now is the boot handshake (which hides the splash) actually running.
-    // If init throws earlier, the inline failsafe in index.html reveals the app
+    // If init throws earlier, the inline failsafe in editor.html reveals the app
     // so the error banner is visible instead of a stuck splash.
     window.__nousCanvasBooted = true;
     boot();

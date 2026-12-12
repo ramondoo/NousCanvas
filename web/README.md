@@ -16,17 +16,19 @@ cd server && npm start
 
 ```bash
 python3 -m http.server 8080 --directory web
+# 打开 http://localhost:8080/editor.html
+# （web/ 里没有 index.html，所以静态服务器的 / 只是目录列表）
 ```
 
 ## 文件
 
 | 文件 | 职责 |
 |---|---|
-| `index.html` | 编辑器页与全部面板/弹窗 DOM |
+| `editor.html` | 编辑器页与全部面板/弹窗 DOM |
 | `landing.html` + `landing.js` | 未登录介绍页 |
 | `admin.html` + `admin.js` | 管理员统计页 `/admin`（仅 `NOUSCANVAS_ADMIN_EMAILS`；数据来自 `GET /api/admin/stats`） |
 | `core.js` | 纯逻辑内核（全局 `MM`）：模型、实例树、投影、布局、Diff、命令、History |
-| `app.js` | Canvas 渲染、交互、自动保存、WebSocket/CRDT、版本与 AI 面板 |
+| `editor.js` | Canvas 渲染、交互、自动保存、WebSocket/CRDT、版本与 AI 面板 |
 | `i18n.js` | 中英文文案，`window.T()`；缺失翻译回退中文源文案 |
 | `vendor/` | 运行时产物：`milkdown.js`、`crdt.js` 与 KaTeX 字体 |
 | `tests/core-tests.js` | 内核断言与性能打点 |
@@ -45,14 +47,14 @@ npm run build:all
 | 入口 | 产物 | 用途 |
 |---|---|---|
 | `milkdown-entry.js` | `vendor/milkdown.js`（`MyMilkdown`）+ CSS/字体 | 节点帖子编辑器（Milkdown Crepe） |
-| `crdt-entry.js` | `vendor/crdt.js`（`MyCRDT`） | 打包 Yjs 与 `shared/yjs-model.js`，供 `app.js` 做增量同步、离线缓存与按人撤销 |
+| `crdt-entry.js` | `vendor/crdt.js`（`MyCRDT`） | 打包 Yjs 与 `shared/yjs-model.js`，供 `editor.js` 做增量同步、离线缓存与按人撤销 |
 
 > `crdt-entry.js` 与 Milkdown 无关，它只是另一个浏览器 bundle；把两者放在同一个构建工程里，是因为它们共用 esbuild 配置且产物都落在 `web/vendor/`。
 
 ## 修改约定
 
 - `core.js` 不依赖 DOM，新增算法优先放这里并补 `tests/core-tests.js` 断言。
-- `app.js` 只做渲染、事件、网络与 UI 状态；文案一律走 `T('中文源文案')`，HTML 用 `data-i18n`。
+- `editor.js` 只做渲染、事件、网络与 UI 状态；文案一律走 `T('中文源文案')`，HTML 用 `data-i18n`。
 - 改 `vendor/` 的源后重新执行 `npm run build:all`，并提交产物。
 
 ## 调试参数

@@ -30,11 +30,14 @@ function startServer(port, dataDir, extraEnv) {
   child.stderr.on('data', (d) => { logs += String(d); });
   return { child, logs: () => logs };
 }
-async function healthy(base) {
+// Wait until the server answers on liveness, then read its public switches.
+async function capabilities(base) {
   for (let i = 0; i < 80; i++) {
     try {
       const r = await fetch(base + '/api/health');
-      if (r.ok) return await r.json();
+      if (!r.ok) continue;
+      const caps = await fetch(base + '/api/capabilities');
+      return await caps.json();
     } catch {}
     await wait(100);
   }
@@ -71,7 +74,7 @@ const base = 'http://127.0.0.1:' + port;
 const server = startServer(port, dataDir);
 
 try {
-  const h = await healthy(base);
+  const h = await capabilities(base);
   const providers = await client(base).req('/api/auth/providers');
   const tag = Date.now();
 
@@ -181,7 +184,7 @@ const ttlServer = startServer(ttlPort, ttlDir, {
 });
 let ttlOut = {};
 try {
-  const h = await healthy(ttlBase);
+  const h = await capabilities(ttlBase);
   const browser = client(ttlBase);
   const stamp = Date.now();
   const reg = await browser.req('/api/auth/register', {

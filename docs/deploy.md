@@ -154,7 +154,8 @@ docker compose up -d
 
 ```bash
 docker compose logs -f --tail=100
-curl http://127.0.0.1:8787/api/health
+curl http://127.0.0.1:8787/api/health   # 存活：进程是否在响应
+curl http://127.0.0.1:8787/api/ready    # 就绪：DB/磁盘/静态资源，异常返回 503 + checks
 ```
 
 > `docker-compose.yml` 示例映射是 `8787:8787`（监听所有网卡）。放到 nginx / Caddy 反向代理
@@ -376,6 +377,7 @@ docker compose up -d
 
 ```bash
 curl -s http://127.0.0.1:8787/api/health
+curl -s http://127.0.0.1:8787/api/ready    # 503 时看 checks，失败原因在容器日志
 docker compose logs -f --tail=100
 ```
 
