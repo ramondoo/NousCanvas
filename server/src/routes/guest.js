@@ -98,7 +98,7 @@ export function registerGuestRoutes(app) {
         link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
       } catch (e) {
         if (e && e.code === 'UNTRUSTED_HOST') {
-          req.log.warn('refusing to build a verification link for an untrusted host; set NOUSCANVAS_PUBLIC_URL or NOUSCANVAS_ALLOWED_HOSTS');
+          req.log.warn('refusing to build a verification link for an untrusted host; set NOUSCANVAS_PUBLIC_URL (required in production)');
           return reply.code(500).send({ error: 'server public URL is not configured' });
         }
         throw e;

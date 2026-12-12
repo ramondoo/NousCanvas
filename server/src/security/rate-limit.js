@@ -32,8 +32,8 @@ export function tooMany(reply, retryAfter) {
 }
 
 /**
- * Client address for rate-limit buckets. req.ip honours Fastify's trustProxy
- * option, so enable NOUSCANVAS_TRUST_PROXY=1 behind a reverse proxy.
+ * Client address for rate-limit buckets. req.ip already resolves
+ * X-Forwarded-For when NOUSCANVAS_BEHIND_PROXY=1.
  */
 export function clientIp(req) {
   return String((req && req.ip) || 'unknown');

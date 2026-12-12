@@ -5,7 +5,8 @@ Nous Canvas 是一个自托管的实时协作思维导图：每个节点可以�
 ## 文档索引
 
 - [architecture.md](./architecture.md) — 架构与实现：代码结构、数据模型、实时协作、账号权限、快照/Diff、AI、API、限额、测试、已知限制
-- [deploy.md](./deploy.md) — 部署与配置：环境变量、AI/SMTP/第三方登录、Docker、HTTPS 反代、数据目录
+- [config.md](./config.md) — 配置参考：全部配置项、取值关系、本地离线 vs 线上部署、启动校验与常见坑
+- [deploy.md](./deploy.md) — 部署与配置：Docker、HTTPS 反代、AI/SMTP/第三方登录的接入步骤（逐项配置说明见 [config.md](./config.md)）
 - [backup.md](./backup.md) — 备份与恢复演练：一致性快照、manifest 校验、灾难恢复、RPO/RTO
 - [roadmap.md](./roadmap.md) — 长期决策、已完成范围与下一步
 
@@ -42,5 +43,6 @@ cd server && npm ci && npm start
 ## 维护约定
 
 - 行为变化时同步更新 `architecture.md` 对应章节（API、协议、表结构、限额）。
+- 配置项增删改时同步 `config/env.example`、`config.md` 和 `server/src/config.js` 的启动校验。
 - 运维步骤只写在 `deploy.md` / `backup.md`，其他文档引用而不复制。
 - 规划与取舍写在 `roadmap.md`；已完成的里程碑从路线图中删除，不保留过程流水账。

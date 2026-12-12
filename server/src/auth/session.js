@@ -1,6 +1,6 @@
 // Cookie sessions: creation, lookup, expiry sweep and the per-request user cache.
 import crypto from 'node:crypto';
-import { MAX_SESSIONS_PER_USER, env } from '../config.js';
+import { MAX_SESSIONS_PER_USER, behindProxy, env } from '../config.js';
 import { db } from '../db.js';
 import { hashToken, parseCookies } from '../lib/util.js';
 
@@ -67,10 +67,27 @@ export function currentUser(req) {
   return req._nouscanvasUser;
 }
 
-/** `; Secure` suffix driven by NOUSCANVAS_COOKIE_SECURE / NODE_ENV. */
-export function cookieSecureSuffix() {
-  if (env('COOKIE_SECURE') === '1') return '; Secure';
-  if (env('COOKIE_SECURE') === '0') return '';
+/**
+ * `; Secure` suffix for the session and OAuth state cookies.
+ *
+ * NOUSCANVAS_COOKIE_SECURE pins the answer (1 = always, 0 = never). When it is
+ * unset the request scheme decides, which keeps plain-HTTP setups working
+ * without weakening HTTPS ones:
+ *   - https            -> Secure
+ *   - http via a trusted proxy -> no Secure: the browser would otherwise drop a
+ *     Secure cookie received over HTTP and bounce back to the login page.
+ *     `req.protocol` resolves X-Forwarded-Proto only when NOUSCANVAS_BEHIND_PROXY
+ *     is on *and* the peer is trusted, so a direct client cannot spoof it.
+ *   - no request context (or no trusted proxy) -> the old NODE_ENV default, so
+ *     a production deployment that never configured a proxy stays Secure.
+ */
+export function cookieSecureSuffix(req) {
+  const forced = env('COOKIE_SECURE');
+  if (forced === '1') return '; Secure';
+  if (forced === '0') return '';
+  const protocol = String((req && req.protocol) || '').split(',')[0].trim().toLowerCase();
+  if (protocol === 'https') return '; Secure';
+  if (protocol === 'http' && behindProxy) return '';
   return process.env.NODE_ENV === 'production' ? '; Secure' : '';
 }
 
@@ -81,11 +98,13 @@ export function cookieSecureSuffix() {
 export function setSessionCookie(reply, token, ttlMs) {
   const ttl = normalizeTtl(ttlMs);
   reply.header('Set-Cookie', SESSION_COOKIE + '=' + encodeURIComponent(token) +
-    '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + Math.round(ttl / 1000) + cookieSecureSuffix());
+    '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + Math.round(ttl / 1000) +
+    cookieSecureSuffix(reply && reply.request));
 }
 
 export function clearSessionCookie(reply) {
-  reply.header('Set-Cookie', SESSION_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + cookieSecureSuffix());
+  reply.header('Set-Cookie', SESSION_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' +
+    cookieSecureSuffix(reply && reply.request));
 }
 
 /**

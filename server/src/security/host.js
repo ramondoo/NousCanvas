@@ -1,11 +1,12 @@
 // Host trust.
 //
-// Verification emails and redirects must never embed a host that the caller
-// controls: with an unset NOUSCANVAS_PUBLIC_URL, `Host` / `X-Forwarded-Host`
-// would otherwise let anyone point the link at their own server and steal the
-// token. These helpers decide which host names are trusted and build absolute
-// URLs from them.
-import { HOST_PATTERN, allowedHosts, publicUrl } from '../config.js';
+// Verification emails and OAuth redirects must never embed a host that the
+// caller controls: `Host` / `X-Forwarded-Host` would otherwise let anyone point
+// the link at their own server and steal the token. Absolute links therefore
+// come from NOUSCANVAS_PUBLIC_URL (required in production); only loopback is
+// accepted without it (local development). WebSocket Origins must be same-origin
+// with the request Host (or loopback), which blocks cross-site hijacking.
+import { HOST_PATTERN, publicUrl } from '../config.js';
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
@@ -29,17 +30,6 @@ export function requestHost(req) {
   return HOST_PATTERN.test(raw) ? raw : '';
 }
 
-/**
- * An explicit allowlist always wins; without one only loopback is trusted, so
- * a source checkout keeps working while any other host must be opted in via
- * NOUSCANVAS_ALLOWED_HOSTS (or NOUSCANVAS_PUBLIC_URL).
- */
-export function hostIsTrusted(host) {
-  if (!host) return false;
-  if (allowedHosts.size) return allowedHosts.has(host);
-  return hostIsLocal(host);
-}
-
 /** Error thrown when a link cannot be built for an untrusted host. */
 export function untrustedHostError() {
   const err = new Error('public URL is not configured for this host');
@@ -47,11 +37,17 @@ export function untrustedHostError() {
   return err;
 }
 
-/** Absolute origin for generated links: configured URL, else the request host. */
+/**
+ * Absolute origin for generated links: the configured public URL, else the
+ * request origin for loopback requests (local development only).
+ */
 export function publicBase(req) {
   if (publicUrl) return publicUrl;
   const host = requestHost(req);
-  if (!hostIsTrusted(host)) throw untrustedHostError();
+  // The Host header is caller-controlled. Without PUBLIC_URL only loopback is
+  // accepted (development); production rejects a missing PUBLIC_URL at startup,
+  // so a link can never be pointed at an attacker's server.
+  if (!hostIsLocal(host)) throw untrustedHostError();
   const protoHeader = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
     .split(',')[0].trim().toLowerCase();
   return (protoHeader === 'https' ? 'https' : 'http') + '://' + host;
@@ -61,13 +57,21 @@ export function publicBase(req) {
  * Browsers always send Origin for WebSockets, so requiring it to match the site
  * defeats cross-site WebSocket hijacking even if the cookie policy changes.
  * Non-browser clients (smoke tests, sync tools) send no Origin.
+ *
+ * Allowed: same origin as the request Host (`Host` / `X-Forwarded-Host`), or a
+ * loopback origin so local development works without any configuration. A proxy
+ * that rewrites Host must therefore keep `X-Forwarded-Host` pointing at the
+ * public name, otherwise the handshake is rejected with 4403.
  */
 export function wsOriginAllowed(origin, req) {
   let parsed;
   try { parsed = new URL(String(origin)); } catch { return false; }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  // Browsers send a bare origin (scheme://host[:port]). Anything with
+  // credentials, a path, query or fragment is not a browser Origin header and is
+  // rejected so a hand-crafted value cannot alias another host.
+  if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) return false;
   const host = parsed.host.toLowerCase();
-  if (allowedHosts.size) return allowedHosts.has(host);
   if (hostIsLocal(host)) return true;
   const reqHost = requestHost(req);
   return !!reqHost && reqHost === host;

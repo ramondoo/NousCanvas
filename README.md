@@ -117,6 +117,7 @@ docker compose up -d
 
 同样打开 <http://localhost:8787>。打不开就看日志：`docker compose logs -f`。
 
+- 容器固定以 `NODE_ENV=production` 运行，所以 `config/env` 里**必须**设置 `NOUSCANVAS_PUBLIC_URL`；本机 HTTP 访问就填 `http://localhost:8787`，并同时设 `NOUSCANVAS_COOKIE_SECURE=0`（否则浏览器不会保存会话 Cookie，登录会回到登录页）。对外 HTTPS 部署见 [docs/deploy.md](./docs/deploy.md)。
 - 数据默认放在宿主机的 `/volume1/docker/nouscanvas/data`（示例里是群晖的路径），换成自己的目录即可。
 - 如果容器写不进数据目录，在宿主机上执行 `sudo chown -R 1000:1000 <数据目录>`。
 
@@ -133,7 +134,7 @@ docker compose up -d
 | 配置 | 说明 |
 |---|---|
 | `AI_API_KEY` | 你的 AI 服务密钥；不想用 AI 就设 `AI_DISABLED=1`。默认接 DeepSeek，换别的服务改 `AI_BASE_URL` / `AI_MODEL`（用 Claude 时再加 `AI_API_STYLE=anthropic`） |
-| `NOUSCANVAS_COOKIE_SECURE` / `NOUSCANVAS_PUBLIC_URL` | 用 HTTPS 域名对外提供服务时设置；只在本地用就不用管 |
+| `NOUSCANVAS_PUBLIC_URL` / `NOUSCANVAS_COOKIE_SECURE` | `PUBLIC_URL` 是生产必填项，也是邮件链接的唯一来源；本地源码运行可留空（仅回环）。`COOKIE_SECURE` 不设置时按请求协议自动判断 |
 
 配置文件里每一项都有注释，完整说明见 [docs/deploy.md](./docs/deploy.md)。
 
@@ -162,8 +163,8 @@ npm run restore:drill -- <备份目录> --cleanup
 
 ## 安全提示
 
-- 默认是本机 HTTP 访问。对外提供服务请放在 HTTPS 反向代理之后，并设置 `NOUSCANVAS_COOKIE_SECURE=1` 和 `NOUSCANVAS_PUBLIC_URL`；开启邮箱验证时 `NOUSCANVAS_PUBLIC_URL` 是必须的（否则验证链接的域名来自请求的 `Host` 头，可被伪造）。
-- 反向代理终止 TLS 时再打开 `NOUSCANVAS_TRUST_PROXY=1`，登录限流才会按真实客户端 IP 计数。
+- 默认是本机 HTTP 访问。对外提供服务请放在 HTTPS 反向代理之后：`NOUSCANVAS_PUBLIC_URL` 在生产环境必填（绝对链接的唯一来源，否则验证链接的域名只能来自可伪造的 `Host` 头），并按需设置 `NOUSCANVAS_COOKIE_SECURE=1`（不设置时按请求协议自动判断，代理场景需同时设 `NOUSCANVAS_BEHIND_PROXY=1`）。
+- 反向代理终止 TLS 时再打开 `NOUSCANVAS_BEHIND_PROXY=1`，登录限流才会按真实客户端 IP 计数。
 - 从源码直接运行时会读取 `web/` 作为静态站点，`/tests/*`、`/run-tests.sh` 等测试文件已显式返回 404。
 - Docker 示例把 8787 映射到所有网卡（`8787:8787`）；只想本机访问就改成 `127.0.0.1:8787:8787`。
 - AI 密钥只放在 `config/env`（权限 600、不进版本库）或部署平台的环境变量里。万一泄露：先到服务商后台轮换密钥，再更新配置并重启容器（`docker compose up -d --force-recreate`）。
@@ -171,6 +172,7 @@ npm run restore:drill -- <备份目录> --cleanup
 ## 更多文档
 
 - [架构与实现](./docs/architecture.md)
+- [配置参考](./docs/config.md)
 - [部署与配置](./docs/deploy.md)
 - [备份与恢复演练](./docs/backup.md)
 - [路线图](./docs/roadmap.md)

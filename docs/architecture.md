@@ -302,7 +302,7 @@ S→C  { type: "error", error }
 
 ### 6.6 安全边界
 
-- 验证链接与 OAuth 跳转只使用 `NOUSCANVAS_PUBLIC_URL` / `NOUSCANVAS_ALLOWED_HOSTS` 中的主机，不信任请求 `Host`。
+- 验证链接与 OAuth 跳转只使用 `NOUSCANVAS_PUBLIC_URL`（生产必填）；未配置时只有回环主机（开发）能生成链接，不信任请求 `Host`。
 - 登录/注册/重发验证/AI/试用按账号或 IP 限流（进程内固定窗口）。
 - 全站安全响应头：CSP、nosniff、X-Frame-Options、Referrer-Policy，HTTPS 时 HSTS。
 - 上传按魔数校验图片；SVG 走形状白名单，返回时加 sandbox CSP；单张 ≤ 10MB。

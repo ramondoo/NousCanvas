@@ -17,7 +17,7 @@ fs.writeFileSync(envFile, 'NOUSCANVAS_EMAIL_VERIFICATION=1\nNOUSCANVAS_SMTP_PORT
 const baseEnv = { ...process.env };
 for (const key of ['NOUSCANVAS_CONFIG_FILE', 'NOUSCANVAS_DATA_DIR', 'NOUSCANVAS_EMAIL_VERIFICATION',
   'NOUSCANVAS_SMTP_HOST', 'NOUSCANVAS_SMTP_PORT', 'NOUSCANVAS_SMTP_USER', 'NOUSCANVAS_SMTP_FROM',
-  'NOUSCANVAS_PUBLIC_URL', 'NOUSCANVAS_ALLOWED_HOSTS',
+  'NOUSCANVAS_PUBLIC_URL',
   'AI_DISABLED', 'NOUSCANVAS_AI_DISABLED', 'AI_API_KEY']) {
   delete baseEnv[key];
 }
@@ -92,6 +92,24 @@ try {
   const broken = launch({ NOUSCANVAS_CONFIG_FILE: root, AI_DISABLED: '1' }, 'broken');
   const r5 = await expectExit(broken);
 
+  // 6. PUBLIC_URL must be one bare origin: a comma list would otherwise parse as
+  //    a hostname and silently break every generated link.
+  const multiUrl = launch({
+    NOUSCANVAS_CONFIG_FILE: path.join(root, 'nope.env'),
+    AI_DISABLED: '1',
+    NOUSCANVAS_PUBLIC_URL: 'https://a.example,https://b.example'
+  }, 'multi-url');
+  const r6 = await expectExit(multiUrl);
+
+  // 7. Production without PUBLIC_URL must refuse to start: a link built from the
+  //    request Host could be pointed at an attacker-controlled server.
+  const prodNoUrl = launch({
+    NOUSCANVAS_CONFIG_FILE: path.join(root, 'nope.env'),
+    AI_DISABLED: '1',
+    NODE_ENV: 'production'
+  }, 'prod-no-url');
+  const r7 = await expectExit(prodNoUrl);
+
   out = {
     fileUsed: h1.emailVerification === true,
     envWins: h2.emailVerification === false,
@@ -99,10 +117,16 @@ try {
     missingRequiredMentions: /AI_API_KEY is required/.test(r3.logs),
     defaultsOk: h4.emailVerification === false,
     brokenFileExit: r5.code,
-    brokenFileMentions: /cannot load config file/.test(r5.logs)
+    brokenFileMentions: /cannot load config file/.test(r5.logs),
+    multiUrlExit: r6.code,
+    multiUrlMentions: /single bare origin/.test(r6.logs),
+    prodNoUrlExit: r7.code,
+    prodNoUrlMentions: /NOUSCANVAS_PUBLIC_URL is required in production/.test(r7.logs)
   };
   ok = out.fileUsed && out.envWins && out.missingRequiredExit === 1 && out.missingRequiredMentions &&
-    out.defaultsOk && out.brokenFileExit === 1 && out.brokenFileMentions;
+    out.defaultsOk && out.brokenFileExit === 1 && out.brokenFileMentions &&
+    out.multiUrlExit === 1 && out.multiUrlMentions &&
+    out.prodNoUrlExit === 1 && out.prodNoUrlMentions;
   if (!ok) {
     console.error('FAIL details', JSON.stringify(out, null, 2));
     console.error('missing logs:', r3.logs.slice(-800));

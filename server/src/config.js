@@ -128,7 +128,7 @@ export function validateConfig() {
   if (smtpPort && !isPortNumber(smtpPort)) {
     errors.push('NOUSCANVAS_SMTP_PORT="' + smtpPort + '" must be an integer between 1 and 65535');
   }
-  for (const name of ['AI_DISABLED', 'NOUSCANVAS_AI_DISABLED', 'NOUSCANVAS_COOKIE_SECURE', 'NOUSCANVAS_TRUST_PROXY',
+  for (const name of ['AI_DISABLED', 'NOUSCANVAS_AI_DISABLED', 'NOUSCANVAS_COOKIE_SECURE', 'NOUSCANVAS_BEHIND_PROXY',
     'NOUSCANVAS_GUEST', 'NOUSCANVAS_GUEST_AI']) {
     const value = String(process.env[name] || '').trim();
     if (value && value !== '0' && value !== '1') {
@@ -155,30 +155,27 @@ export function validateConfig() {
     }
   }
 
-  // NOUSCANVAS_PUBLIC_URL is what verification mails and redirects are built
-  // from. It must be absolute, and in production it (or NOUSCANVAS_ALLOWED_HOSTS)
-  // has to be set explicitly once email verification is on: otherwise the link
-  // host would come from the caller's Host header.
+  // NOUSCANVAS_PUBLIC_URL is the only source for absolute links (verification
+  // mail, OAuth redirects). In production it is mandatory: a link built from the
+  // caller's Host header could be pointed at an attacker-controlled server (and
+  // leak the token).
   const publicUrlRaw = String(env('PUBLIC_URL') || '').trim();
   if (publicUrlRaw) {
     let parsed = null;
     try { parsed = new URL(publicUrlRaw); } catch {}
     if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
       errors.push('NOUSCANVAS_PUBLIC_URL="' + publicUrlRaw + '" must be an absolute http:// or https:// URL');
+    } else if (/[,\s]/.test(publicUrlRaw) || parsed.username || parsed.password ||
+      parsed.pathname !== '/' || parsed.search || parsed.hash) {
+      // Commas would otherwise parse as a hostname ("a.example,https") and
+      // silently produce broken links.
+      errors.push('NOUSCANVAS_PUBLIC_URL="' + publicUrlRaw + '" must be a single bare origin like ' +
+        'https://example.com (no path, query, credentials or commas)');
     }
   }
-  const allowedHostsRaw = String(env('ALLOWED_HOSTS') || '').trim();
-  if (allowedHostsRaw) {
-    for (const entry of allowedHostsRaw.split(',')) {
-      const host = entry.trim().toLowerCase();
-      if (host && !HOST_PATTERN.test(host)) {
-        errors.push('NOUSCANVAS_ALLOWED_HOSTS entry "' + entry.trim() + '" is not a valid host[:port]');
-      }
-    }
-  }
-  if (emailVerificationEnabled() && process.env.NODE_ENV === 'production' && !publicUrlRaw && !allowedHostsRaw) {
-    errors.push('NOUSCANVAS_PUBLIC_URL (or NOUSCANVAS_ALLOWED_HOSTS) is required while email verification is on ' +
-      'in production, so verification links cannot be pointed at an attacker-controlled host');
+  if (process.env.NODE_ENV === 'production' && !publicUrlRaw) {
+    errors.push('NOUSCANVAS_PUBLIC_URL is required in production: it is the only source for absolute links ' +
+      '(verification mail, OAuth redirects)');
   }
 
   if (!errors.length) return;
@@ -220,17 +217,6 @@ export const publicUrl = (() => {
   const raw = String(env('PUBLIC_URL') || '').trim();
   return raw ? raw.replace(/\/+$/, '') : '';
 })();
-/** Hosts allowed to appear in generated links and WebSocket origins. */
-export const allowedHosts = (() => {
-  const set = new Set();
-  const add = (value) => {
-    const host = String(value || '').trim().toLowerCase();
-    if (host) set.add(host);
-  };
-  try { if (publicUrl) add(new URL(publicUrl).host); } catch {}
-  for (const item of String(env('ALLOWED_HOSTS') || '').split(',')) add(item);
-  return set;
-})();
 /** Addresses promoted to the admin role on sign-in/registration. */
 export const adminEmails = (() => {
   const set = new Set();
@@ -240,7 +226,13 @@ export const adminEmails = (() => {
   }
   return set;
 })();
-export const trustProxy = env('TRUST_PROXY') === '1';
+/**
+ * True when the instance runs behind a reverse proxy (nginx, Caddy, ...) that
+ * terminates TLS and forwards X-Forwarded-For / -Proto / -Host. Fastify then
+ * derives request.ip, request.protocol and request.host from those headers, so
+ * per-IP rate limits see the real client and Secure-cookie detection sees https.
+ */
+export const behindProxy = envFlag('BEHIND_PROXY', false);
 export const port = Number(process.env.PORT || 8787);
 
 // ---- resource limits -----------------------------------------------------

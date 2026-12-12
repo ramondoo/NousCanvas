@@ -5,7 +5,7 @@
 // surface can be created without listening on a port, e.g. for tests.
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
-import { trustProxy, webDir } from './config.js';
+import { behindProxy, webDir } from './config.js';
 import { useLogger } from './lib/logger.js';
 import { registerSecurityHeaders } from './security/headers.js';
 import { reconcileUploads } from './services/uploads.js';
@@ -21,7 +21,7 @@ import { registerSystemRoutes } from './routes/system.js';
 import { registerSnapshotRoutes } from './routes/snapshots.js';
 
 export async function createApp() {
-  const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024, trustProxy });
+  const app = Fastify({ logger: true, bodyLimit: 20 * 1024 * 1024, trustProxy: behindProxy });
   // Background services (CRDT persistence, sockets) log through this sink.
   useLogger(app.log);
 

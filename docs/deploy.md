@@ -72,7 +72,7 @@ AI_API_KEY=...
 配置文件位置可以用 `NOUSCANVAS_CONFIG_FILE=/abs/path` 覆盖 —— 它只能用环境变量指定（不能写在文件里）。
 文件存在但读不了/解析失败会直接报错，避免被误判成"必选缺失"。
 
-必选缺失一律启动失败，可选缺失一律走默认值：
+必选缺失一律启动失败，可选缺失一律走默认值（完整清单、取值关系与本地/线上差异见 [config.md](./config.md)）：
 
 | 配置 | 类型 | 未填写时 |
 |---|---|---|
@@ -81,8 +81,8 @@ AI_API_KEY=...
 | `PORT` / `NOUSCANVAS_SMTP_PORT` | 可选 | `8787` / `587` |
 | `AI_API_STYLE` / `AI_BASE_URL` / `AI_MODEL` | 可选 | 按 `AI_BASE_URL` 推断 / provider 默认值 |
 | `NOUSCANVAS_DATA_DIR` | 可选 | `server/data`（容器内 `/app/data`） |
-| `NOUSCANVAS_COOKIE_SECURE` / `NOUSCANVAS_PUBLIC_URL` | 可选 | 按 `NODE_ENV` / 仅信任回环主机 |
-| `NOUSCANVAS_ALLOWED_HOSTS` / `NOUSCANVAS_TRUST_PROXY` | 可选 | 仅 `localhost`/`127.0.0.1` / 不信任代理头 |
+| `NOUSCANVAS_COOKIE_SECURE` / `NOUSCANVAS_PUBLIC_URL` | 可选 / **生产必填** | 按 `NODE_ENV` / 只允许回环主机生成链接（开发） |
+| `NOUSCANVAS_BEHIND_PROXY` | 可选 | 不信任代理头 |
 | `AI_DISABLED` / `NOUSCANVAS_EMAIL_VERIFICATION` | 可选 | `0`（AI 开启）/ 关闭 |
 | `NOUSCANVAS_GUEST` / `_GUEST_TTL_HOURS` / `_GUEST_MAX_DOCS` | 可选 | 开启 / `2h` / `3` |
 | `NOUSCANVAS_UNVERIFIED_TTL_HOURS` | 可选 | `48`（未验证账号到期删除） |
@@ -91,8 +91,11 @@ AI_API_KEY=...
 | `NOUSCANVAS_OAUTH_<PROVIDER>_CLIENT_ID` / `_CLIENT_SECRET` | 可选 | 未配置则隐藏该第三方登录 |
 | 其余 `NOUSCANVAS_SMTP_*` | 可选 | 仅开启邮箱验证时才需要 |
 
-> `NOUSCANVAS_PUBLIC_URL` 是必选条件项：生产环境开启邮箱验证时必须提供它（或 `NOUSCANVAS_ALLOWED_HOSTS`），
-> 否则验证链接的主机名会来自请求的 `Host` 头，可被伪造。
+> `NOUSCANVAS_PUBLIC_URL` 在**生产环境必填**：它是验证邮件、OAuth 回调等绝对链接的唯一来源，
+> 不配就只能从请求的 `Host` 头推导，而那是调用方可伪造的（Host 头注入）。
+> 它只能填**一个**纯 origin（`https://nouscanvas.com`，不带路径/查询/逗号）。
+> WebSocket 只看同源：`/ws` 只接受 Origin host 等于请求 `Host` / `X-Forwarded-Host` 的页面
+> （或回环）。反代如果改写了 `Host`，必须让 `X-Forwarded-Host` 指向页面域名，否则握手 4403。
 
 报错会一次列出全部问题，并且在创建数据目录、打开数据库之前就退出：
 
@@ -106,19 +109,18 @@ AI_API_KEY=...
 生产环境建议同时配置：
 
 ```bash
-# 对外提供服务必须走 HTTPS：Secure Cookie + 公开地址 + 真实客户端 IP
+# 对外提供服务必须走 HTTPS：公开地址（生产必填，绝对链接的唯一来源）+ Secure Cookie
 NOUSCANVAS_PUBLIC_URL=https://nouscanvas.com
 NOUSCANVAS_COOKIE_SECURE=1
 # 反向代理终止 TLS 时打开，登录限流才能按真实客户端 IP 计数
-NOUSCANVAS_TRUST_PROXY=1
-# 如果还有别的入口域名（例如内网地址），显式列出来；不列就只信任
-# NOUSCANVAS_PUBLIC_URL 里的主机与回环地址
-# NOUSCANVAS_ALLOWED_HOSTS=mind.lan,192.168.1.20:8787
+NOUSCANVAS_BEHIND_PROXY=1
+# WebSocket：确保 nginx 透传 Host（或设置 X-Forwarded-Host 为页面域名），
+# 否则 /ws 会因 Origin 与 Host 不一致而 4403（显示未连接）
 
 # 邮箱验证（默认关闭：注册后直接登录、不发邮件）
 NOUSCANVAS_EMAIL_VERIFICATION=0
-# 设为 1 时注册需点击邮件确认链接，生产环境必须同时配置下面的 SMTP，
-# 并且必须提供 NOUSCANVAS_PUBLIC_URL（否则验证链接的域名来自请求 Host 头）
+# 设为 1 时注册需点击邮件确认链接，生产环境还必须配置下面的 SMTP
+# （NOUSCANVAS_PUBLIC_URL 在生产环境本来就必填，验证链接由它拼接）
 
 # 邮件发送（仅在 NOUSCANVAS_EMAIL_VERIFICATION=1 时需要；不配置则开发环境只写 outbox）
 NOUSCANVAS_SMTP_HOST=smtp.example.com
@@ -274,6 +276,10 @@ NOUSCANVAS_PUBLIC_URL=https://nouscanvas.com
 NOUSCANVAS_COOKIE_SECURE=1
 ```
 
+显式写 `NOUSCANVAS_COOKIE_SECURE=1` 最稳妥。不写时服务端会按请求协议自动判断：
+`X-Forwarded-Proto: https` 就加 `Secure`，可信代理报告 `http` 就不加；该判断依赖
+`NOUSCANVAS_BEHIND_PROXY=1`，否则应用看不到代理转发的协议，仍按 `NODE_ENV` 兜底。
+
 Caddy 示例：
 
 ```caddyfile
@@ -282,23 +288,180 @@ nouscanvas.com {
 }
 ```
 
-Nginx 需要转发：
+Nginx 完整示例（规范域名 `https://nouscanvas.com`，`www` 301 过来；若想用 www 作为规范域名，把两处域名对调并同步 `NOUSCANVAS_PUBLIC_URL`）：
 
 ```nginx
-location / {
-    proxy_pass http://127.0.0.1:8787;
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Forwarded-Host $host;
-    # Needed for NOUSCANVAS_TRUST_PROXY=1 (login rate limiting per real client IP).
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
+# /etc/nginx/conf.d/nouscanvas.conf
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+# 兜底：解析到本机、但 Host 不属于本站的请求直接断开（证书需覆盖自己的域名）
+server {
+    listen 443 ssl default_server;
+    server_name _;
+
+    ssl_certificate     /etc/letsencrypt/live/nouscanvas.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/nouscanvas.com/privkey.pem;
+    # 不依赖 certbot 生成的 options-ssl-nginx.conf，方便 certonly/webroot 部署
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    return 444;
+}
+
+# www -> 裸域（同一张证书需包含 www）
+server {
+    listen 443 ssl;
+    server_name www.nouscanvas.com;
+
+    ssl_certificate     /etc/letsencrypt/live/nouscanvas.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/nouscanvas.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    return 301 https://nouscanvas.com$request_uri;
+}
+
+# 主站
+server {
+    listen 443 ssl;            # nginx >= 1.25.1
+    # listen 443 ssl http2;    # nginx < 1.25.1 时改用这一行（新版会提示 deprecated）
+    # http2 on;                # nginx >= 1.25.1 想显式开启 HTTP/2 时加这一行
+    server_name nouscanvas.com;
+
+    ssl_certificate     /etc/letsencrypt/live/nouscanvas.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/nouscanvas.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    # 服务端 bodyLimit 是 20MB（图片/文档上传），这里要 ≥ 20m
+    client_max_body_size 25m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+
+        # Host / X-Forwarded-Host 必须让应用看到页面使用的域名，否则 /ws 的
+        # 同源检查会失败（4403、界面显示未连接）。$http_host 在非 443 端口时保留端口。
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $http_host;
+
+        # 实时协作 WebSocket，必须转发 Upgrade/Connection
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        proxy_connect_timeout 10s;
+        # 长连接不要被默认的 60s 掐断（应用每 30s 发一次 ping）
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+
+# 80：ACME challenge + 跳转（certbot certonly --webroot -w /var/www/certbot）
+server {
+    listen 80;
+    server_name nouscanvas.com www.nouscanvas.com;
+
+    # certbot webroot 会把验证文件写到这里
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+
+    # 除 ACME 外的请求统一跳规范域名。放在 location 里，避免 server 级 return
+    # 抢在 location 匹配之前执行、把 ACME 请求也跳走。
+    location / {
+        return 301 https://nouscanvas.com$request_uri;
+    }
+}
+
+# 80 兜底
+server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
 }
 ```
 
+要点：
+
+- 应用侧的 `/ws` 只接受"同源"（Origin host == 请求 `Host` / `X-Forwarded-Host`）或回环，所以上面两条 `Host` / `X-Forwarded-Host` 不能省；如果代理改写了 `Host`，务必让 `X-Forwarded-Host` 指向页面实际域名。
+- 会话 cookie 是 host-only：`www` 和裸域是两套登录，建议像示例一样把 `www` 301 到规范域名。
+- 应用在 `X-Forwarded-Proto: https` 时会自己发送 HSTS，无需在 nginx 重复 `add_header`。
+- `certbot` 续期前确认证书覆盖 `www`：`openssl x509 -in /etc/letsencrypt/live/nouscanvas.com/fullchain.pem -noout -text | grep -A1 'Subject Alternative Name'`。
+- 续期改用 webroot，**不再使用 `certbot --nginx`**（避免它反复改写本文件）：
+
+  ```bash
+  sudo mkdir -p /var/www/certbot
+  sudo certbot certonly --webroot -w /var/www/certbot --cert-name nouscanvas.com \
+    -d nouscanvas.com -d www.nouscanvas.com \
+    --deploy-hook "systemctl reload nginx"
+  sudo certbot renew --dry-run
+  ```
+
+  已有证书时 `certonly --cert-name` 会复用同一个 lineage 并切换认证方式；不要反复 `--force-renewal`（Let's Encrypt 有每周重复签发上限）。
+
 WebSocket 用于实时协作，必须保留 `Upgrade` / `Connection` 头。
+
+### 3.1 首次申请证书（先只跑 HTTP，让 Certbot 接管）
+
+`certbot --nginx` 会自己往配置里写 `listen 443 ssl`、证书路径和 80→443 跳转，所以首次可以先部署一个**不含任何证书内容**的 HTTP 配置：
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    server_name nouscanvas.com www.nouscanvas.com;
+
+    client_max_body_size 25m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host  $http_host;
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+```
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+sudo apt install -y certbot python3-certbot-nginx     # 首次部署
+# 如果要从零重来（可选；注意 Let's Encrypt 每周重复签发上限）：
+# sudo certbot delete --cert-name nouscanvas.com
+sudo certbot --nginx -d nouscanvas.com -d www.nouscanvas.com \
+  --redirect -m you@example.com --agree-tos --no-eff-email
+sudo certbot renew --dry-run
+```
+
+Certbot 完成后配置文件里会出现它管理的 443 与跳转块；之后续期用系统定时器里的 `certbot renew` 即可。若之后想把 `www` 301 到裸域，再单独加一个 443 的 `www` server 块（参考上一节）。
 
 ## 4. 数据持久化
 

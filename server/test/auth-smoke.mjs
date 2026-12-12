@@ -13,7 +13,16 @@ const base = 'http://127.0.0.1:' + port;
 const child = spawn(process.execPath, ['src/server.js'], {
   cwd: serverDir,
   // This suite covers the opt-in email verification flow explicitly.
-  env: { ...process.env, PORT: String(port), NOUSCANVAS_DATA_DIR: dataDir, AI_DISABLED: '1', NOUSCANVAS_EMAIL_VERIFICATION: '1' },
+  env: {
+    ...process.env,
+    PORT: String(port),
+    NOUSCANVAS_DATA_DIR: dataDir,
+    AI_DISABLED: '1',
+    NOUSCANVAS_EMAIL_VERIFICATION: '1',
+    // Ignore the developer's config/env: a real SMTP server there would send
+    // actual mail and hide the devVerificationUrl this suite relies on.
+    NOUSCANVAS_CONFIG_FILE: path.join(os.tmpdir(), 'nouscanvas-smoke-no-config.env')
+  },
   stdio: ['ignore', 'pipe', 'pipe']
 });
 let logs = '';

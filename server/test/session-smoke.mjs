@@ -22,6 +22,9 @@ const child = spawn(process.execPath, ['src/server.js'], {
     NOUSCANVAS_DATA_DIR: dataDir,
     NODE_ENV: 'development',
     NOUSCANVAS_EMAIL_VERIFICATION: '',
+    // Ignore the developer's config/env so the cookie attributes below do not
+    // depend on the machine (e.g. a NOUSCANVAS_COOKIE_SECURE=1 deployment file).
+    NOUSCANVAS_CONFIG_FILE: path.join(os.tmpdir(), 'nouscanvas-smoke-no-config.env'),
     NOUSCANVAS_GUEST_TTL_HOURS: String(GUEST_TTL_HOURS),
     NOUSCANVAS_GUEST_SWEEP_MS: '200',
     NOUSCANVAS_MAX_SESSIONS_PER_USER: String(MAX_SESSIONS),

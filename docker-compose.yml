@@ -13,6 +13,8 @@ services:
       # still checked by the server, which exits with a clear message).
       - config/env
     environment:
+      # Pinned production mode: config/env must set NOUSCANVAS_PUBLIC_URL
+      # (the only source for absolute links) or the container exits at startup.
       NODE_ENV: production
       PORT: 8787
       NOUSCANVAS_DATA_DIR: /app/data
