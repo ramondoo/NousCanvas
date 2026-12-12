@@ -41,6 +41,7 @@ config/env 文件（只填充环境里没设置的键）
 - 是绝对链接的**唯一来源**：邮件验证链接、OAuth 回调地址都由它拼接，不会使用请求的 `Host`。
 - 必须是单个纯 origin：不带路径、查询串、`user:pass`、逗号；多域名/多 IP 不属于它。
 - **生产环境（`NODE_ENV=production`）必填**，否则启动失败——攻击链与后果详见下面「生产环境不设置 `PUBLIC_URL` 会怎样」。
+- 生产环境应填 `https://`：填 `http://` 不会拒绝启动，但会打印告警，而且 production 的会话 cookie 始终 Secure，HTTP 下无法保持登录。
 - 本地源码运行可以不填：此时只有回环主机（`localhost` / `127.0.0.1` / `[::1]`）能生成链接。
 - 它**不影响** WebSocket Origin 判定（那是同源规则，见下方「WebSocket Origin」）。
 
@@ -166,7 +167,7 @@ Docker/Compose 固定了 `NODE_ENV=production`，所以容器会启动即退出�
 | `NOUSCANVAS_GUEST_SESSIONS_PER_DAY` | **整实例**每天可创建数量（不分 IP） | `500` |
 | `NOUSCANVAS_GUEST_SWEEP_MS` | 清理周期（过期沙盒、会话、未验证账号共用） | `1800000`（30 分钟） |
 
-沙盒限制（代码固定）：不能邀请成员、不能上传附件、受文档数上限约束；升级为正式账号后内容保留。
+沙盒限制（代码固定）：不能邀请成员、不能上传附件、受文档数上限约束；升级为正式账号后内容保留。示例文档与访客显示名按界面语言生成（请求体 `lang` > `Accept-Language` > 默认英文）。已登录用户如果先用沙盒编辑再登录已有账号，当前沙盒拥有的文档会自动迁移到该账号。
 
 ### 2.6 AI
 
@@ -186,7 +187,7 @@ Docker/Compose 固定了 `NODE_ENV=production`，所以容器会启动即退出�
 ## 3. 配置之间的关系
 
 ```text
-NODE_ENV ─┬─▶ production 时：Cookie 默认 Secure、邮件验证必须配 SMTP、AI 自签证书必须显式允许
+NODE_ENV ─┬─▶ production：Cookie 始终 Secure（因此必须 HTTPS）、邮件验证必须配 SMTP、AI 自签证书必须显式允许
           └─▶ 开发时：邮件写 outbox 并返回 devVerificationUrl、AI 默认容忍自签证书
 
 AI_DISABLED=1 ──▶ AI_API_KEY 不再必填，AI 端点退回本地规则
@@ -264,7 +265,6 @@ NOUSCANVAS_SMTP_FROM=Nous Canvas <noreply@example.com>
 AI_API_KEY=...
 ```
 
-
 配套要求：
 
 - nginx 转发 `Host`、`X-Forwarded-Proto`、`X-Forwarded-Host`、`X-Forwarded-For` 和 WebSocket 升级头（模板见 [deploy.md](./deploy.md) 的"使用 HTTPS 反向代理"一节）；
@@ -290,6 +290,8 @@ AI_API_KEY=...
 | `NODE_ENV=production` | 必须配置 `NOUSCANVAS_PUBLIC_URL`（绝对链接的唯一来源） |
 | `NOUSCANVAS_EMAIL_VERIFICATION=1` + `NODE_ENV=production` | 必须配置 SMTP |
 | AI 开启（`AI_DISABLED!=1`） | 必须有 `AI_API_KEY` |
+
+> 生产环境把 `PUBLIC_URL` 写成 `http://` 不会被拒绝，但会打印启动告警；由于 cookie 始终 Secure，浏览器会丢弃它，HTTP 下无法登录。
 
 ## 6. 代码里固定、不能通过配置修改的值
 
@@ -320,6 +322,7 @@ AI_API_KEY=...
 6. **数据目录权限**：Linux 绑定挂载需 `chown -R 1000:1000`，否则启动报 `data directory is not writable`。
 7. **本机 `config/env` 影响冒烟测试**：配置了真实 SMTP 时，`test:auth` / `test:oauth` 会真的发信并打乱时序；相关测试已用 `NOUSCANVAS_CONFIG_FILE` 指向不存在的临时文件做隔离。
 8. **`NODE_ENV=production` 却忘了 `PUBLIC_URL`**：容器会直接退出并提示 `NOUSCANVAS_PUBLIC_URL is required in production`；Docker 方式部署尤其容易漏，因为 compose 固定了 production。
+9. **从旧版本升级**：`NOUSCANVAS_COOKIE_SECURE` 已移除，配置里的该键会被忽略。`Secure` 现在只由 `NODE_ENV` 决定：production 必须通过 HTTPS 访问（局域网 HTTP + Docker 会登录失败，改用 HTTPS 或用源码 `npm start` 做本地开发）。
 
 ## 8. 相关文档
 
