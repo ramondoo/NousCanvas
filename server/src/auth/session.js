@@ -6,6 +6,9 @@ import { hashToken, parseCookies } from '../lib/util.js';
 
 const SESSION_COOKIE = 'nouscanvas_session';
 const SESSION_TTL_MS = 30 * 86400 * 1000;
+// Warn once per process when production traffic arrives over HTTP, so an
+// HTTPS-only deployment notices a missing COOKIE_SECURE / X-Forwarded-Proto.
+let warnedHttpCookie = false;
 
 /** Clamp a caller-supplied TTL; unset/invalid means the 30-day account default. */
 function normalizeTtl(ttlMs) {
@@ -87,7 +90,18 @@ export function cookieSecureSuffix(req) {
   if (forced === '0') return '';
   const protocol = String((req && req.protocol) || '').split(',')[0].trim().toLowerCase();
   if (protocol === 'https') return '; Secure';
-  if (protocol === 'http' && behindProxy) return '';
+  if (protocol === 'http' && behindProxy) {
+    // A trusted proxy says the browser is on HTTP. Adding Secure here would make
+    // the browser discard the cookie and bounce the user back to the login page.
+    // HTTPS-only deployments should pin NOUSCANVAS_COOKIE_SECURE=1 (or fix
+    // X-Forwarded-Proto) instead of relying on the detected scheme.
+    if (process.env.NODE_ENV === 'production' && !warnedHttpCookie) {
+      warnedHttpCookie = true;
+      console.warn('[nouscanvas] session cookie sent without Secure: the trusted proxy reports http; ' +
+        'pin NOUSCANVAS_COOKIE_SECURE=1 for an HTTPS-only deployment or fix X-Forwarded-Proto');
+    }
+    return '';
+  }
   return process.env.NODE_ENV === 'production' ? '; Secure' : '';
 }
 
