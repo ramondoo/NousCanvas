@@ -9,10 +9,9 @@ import { db } from '../db.js';
 import { makePassword, checkPassword } from '../auth/passwords.js';
 import {
   clearSessionCookie,
-  createSession,
   requireUser,
   sessionToken,
-  setSessionCookie
+  startSession
 } from '../auth/session.js';
 import { applyAdminFlag, publicUser } from '../auth/roles.js';
 import { createVerificationToken, sendVerificationEmail } from '../auth/mail.js';
@@ -66,7 +65,7 @@ export function registerAuthRoutes(app) {
       // starter document) and start the session right away.
       activateUser({ id, email, username });
       const user = { id, email, username, emailVerified: true, isAdmin: adminEmails.has(email) };
-      setSessionCookie(reply, createSession(id));
+      startSession(reply, id);
       return { ok: true, verification_required: false, email, user: publicUser(user), documents: listDocuments(id), guest: null };
     }
     const token = createVerificationToken(id);
@@ -95,7 +94,7 @@ export function registerAuthRoutes(app) {
       unverifiedExpiresAt: now + unverifiedTtlMs()
     };
     if (!listDocuments(id).length) createDocument(id, 'My Nous');
-    setSessionCookie(reply, createSession(id));
+    startSession(reply, id);
     const out = {
       ok: true, verification_required: true, email, message: 'verification email sent',
       user: publicUser(unverifiedUser), documents: listDocuments(id), guest: null
@@ -148,8 +147,7 @@ export function registerAuthRoutes(app) {
     };
     applyAdminFlag(user);
     acceptPendingInvites(user);
-    const token = createSession(user.id);
-    setSessionCookie(reply, token);
+    startSession(reply, user.id);
     return { user: publicUser(user), documents: listDocuments(user.id), guest: null };
   });
 
@@ -210,7 +208,7 @@ export function registerAuthRoutes(app) {
       if (!listDocuments(upgraded.id).length) createDocument(upgraded.id, 'My Nous');
       // The browser may still hold the short-lived sandbox session; give it a
       // normal account session now that the upgrade has been applied.
-      setSessionCookie(reply, createSession(upgraded.id));
+      startSession(reply, upgraded.id);
       return reply.redirect(base + '/?verified=1&email=' + encodeURIComponent(pending.email) + '&upgraded=1');
     }
     if (!row.email_verified) activateUser({ id: row.id, email: row.email, username: row.username });

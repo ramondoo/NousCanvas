@@ -1,7 +1,7 @@
 // Third-party sign-in routes (authorization-code flow).
 import crypto from 'node:crypto';
 import { db } from '../db.js';
-import { cookieSecureSuffix, createSession, currentUser, setSessionCookie } from '../auth/session.js';
+import { cookieSecureSuffix, currentUser, startSession } from '../auth/session.js';
 import { hashToken, normalizeEmail, parseCookies, safeRedirectPath } from '../lib/util.js';
 import { clientIp, rateLimited, tooMany } from '../security/rate-limit.js';
 import { publicBase } from '../security/host.js';
@@ -123,7 +123,7 @@ export function registerOAuthRoutes(app) {
       db.prepare('DELETE FROM sessions WHERE user_id = ?').run(prior.id);
       db.prepare('DELETE FROM users WHERE id = ?').run(prior.id);
     }
-    setSessionCookie(reply, createSession(user.id));
+    startSession(reply, user.id);
     return reply.redirect(consumed.next || '/', 302);
   });
 }

@@ -126,7 +126,7 @@ npm run build:all   # → web/vendor/milkdown.js + crdt.js
 | `documents` | 文档 JSON、`revision`、`owner_id`、`title`、`updated_at` |
 | `versions` | 版本快照（gzip JSON）、`seq`/`parent_id`/`hash`/作者/stats |
 | `users` | 账号；角色由 `is_guest` / `is_admin` / `email_verified` 派生 |
-| `sessions` | 会话令牌（只存 sha256） |
+| `sessions` | 会话令牌（只存 sha256）；`expires_at` 有索引，启动与定时清理过期行 |
 | `document_members` | 文档成员与角色（`owner` / `editor`） |
 | `document_invites` | 按邮箱的待接受邀请 |
 | `uploads` | 图片 → 文档归属（用于鉴权与删除清理） |
@@ -264,7 +264,10 @@ S→C  { type: "error", error }
 ### 6.2 会话与邮箱验证
 
 - 注册：`POST /api/auth/register`，邮箱小写归一、用户名/邮箱唯一、密码 8–200 位，`scrypt` + 随机盐。
-- 会话：HttpOnly `nouscanvas_session` Cookie，`SameSite=Lax`，30 天；服务端只存令牌 sha256。
+- 会话：HttpOnly `nouscanvas_session` Cookie，`SameSite=Lax`，服务端只存令牌 sha256。
+  - Cookie 的 `Max-Age` 与会话行 TTL 一致：正式账号 30 天，沙盒用沙盒 TTL（`min(TTL, 30 天)`）。
+  - 每账号最多保留 `NOUSCANVAS_MAX_SESSIONS_PER_USER`（默认 20）个会话，超出时丢弃最旧的。
+  - 过期行在启动时、以及每 `NOUSCANVAS_GUEST_SWEEP_MS`（默认 30 分钟）清理；带着过期令牌访问会顺手删掉该行。
 - 邮箱验证默认**关闭**（注册即登录、不发邮件）；`NOUSCANVAS_EMAIL_VERIFICATION=1` 时：
   - 注册后以 `unverified` 角色进入，右上角倒计时；
   - 24 小时一次性令牌，点击 `/api/auth/verify-email` 后转为已验证；
@@ -295,7 +298,7 @@ S→C  { type: "error", error }
 - 原地升级：顶部「注册保存」及所有限制提示会跳到首页登录卡（`/?upgrade=1&next=...`），注册时调用 `POST /api/guest/upgrade`，把同一 `user_id` 改成正式账号，文档/版本/成员关系全部保留，并换成正式账号的 30 天会话。
   - 邮箱验证关闭：立即升级。
   - 邮箱验证开启：凭据暂存 `guest_upgrades`，点确认链接后才应用（避免抢占他人邮箱）。
-- 清理：启动时与每 `NOUSCANVAS_GUEST_SWEEP_MS`（默认 30 分钟）删除过期沙盒的文档、版本、上传、会话和账号；`feedback` 保留。
+- 清理：启动时与每 `NOUSCANVAS_GUEST_SWEEP_MS`（默认 30 分钟）删除过期沙盒的文档、版本、上传、会话和账号；同一周期也清理过期的 `sessions` 行（正式账号的旧会话不会永久堆积）；`feedback` 保留。
 
 ### 6.6 安全边界
 
@@ -438,6 +441,7 @@ AI
 | 单文档 JSON | 8 MiB |
 | 每账号文档数 | 200（沙盒默认 3） |
 | 每文档版本数 | 500 |
+| 每账号会话数 | 20（`NOUSCANVAS_MAX_SESSIONS_PER_USER`） |
 | WebSocket 消息 | 1 MiB |
 | Yjs update（base64） | 1.4 MB |
 | 上传图片 | 10 MB |

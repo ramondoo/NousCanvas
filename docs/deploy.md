@@ -86,6 +86,7 @@ AI_API_KEY=...
 | `AI_DISABLED` / `NOUSCANVAS_EMAIL_VERIFICATION` | 可选 | `0`（AI 开启）/ 关闭 |
 | `NOUSCANVAS_GUEST` / `_GUEST_TTL_HOURS` / `_GUEST_MAX_DOCS` | 可选 | 开启 / `2h` / `3` |
 | `NOUSCANVAS_UNVERIFIED_TTL_HOURS` | 可选 | `48`（未验证账号到期删除） |
+| `NOUSCANVAS_MAX_SESSIONS_PER_USER` | 可选 | `20`（超出时丢弃最旧的会话） |
 | `NOUSCANVAS_ADMIN_EMAILS` | 可选 | 空（无人是管理员；填入后该账号可打开 `/admin` 统计页） |
 | `NOUSCANVAS_OAUTH_<PROVIDER>_CLIENT_ID` / `_CLIENT_SECRET` | 可选 | 未配置则隐藏该第三方登录 |
 | 其余 `NOUSCANVAS_SMTP_*` | 可选 | 仅开启邮箱验证时才需要 |

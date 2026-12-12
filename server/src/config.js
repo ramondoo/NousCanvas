@@ -135,17 +135,18 @@ export function validateConfig() {
       errors.push(name + '="' + value + '" must be 0 or 1');
     }
   }
-  // Guest sandbox numbers are parsed silently at runtime, so a typo here is
-  // rejected at startup instead of quietly falling back to the default.
-  const guestNumbers = [
+  // Numbers below are parsed silently at runtime (envNumber clamps), so a typo
+  // here is rejected at startup instead of quietly falling back to the default.
+  const numericSettings = [
     ['NOUSCANVAS_GUEST_TTL_HOURS', 1 / 3600, 24 * 30],
     ['NOUSCANVAS_GUEST_MAX_DOCS', 1, 20],
     ['NOUSCANVAS_GUEST_SESSIONS_PER_IP', 1, 1000],
     ['NOUSCANVAS_GUEST_SESSIONS_PER_DAY', 10, 100000],
     ['NOUSCANVAS_GUEST_SWEEP_MS', 200, 24 * 60 * 60 * 1000],
-    ['NOUSCANVAS_UNVERIFIED_TTL_HOURS', 1 / 3600, 24 * 365]
+    ['NOUSCANVAS_UNVERIFIED_TTL_HOURS', 1 / 3600, 24 * 365],
+    ['NOUSCANVAS_MAX_SESSIONS_PER_USER', 1, 100]
   ];
-  for (const [name, min, max] of guestNumbers) {
+  for (const [name, min, max] of numericSettings) {
     const raw = String(process.env[name] || '').trim();
     if (!raw) continue;
     const num = Number(raw);
@@ -249,6 +250,8 @@ export const MAX_DOC_NODES = 10000;
 export const MAX_DOC_JSON_BYTES = 8 * 1024 * 1024;
 export const MAX_DOCUMENTS_PER_USER = 200;
 export const MAX_VERSIONS_PER_DOC = 500;
+/** Live sessions kept per account; older ones are dropped on the next sign-in. */
+export const MAX_SESSIONS_PER_USER = Math.floor(envNumber('MAX_SESSIONS_PER_USER', 20, 1, 100));
 export const MAX_WS_PAYLOAD = 1024 * 1024;
 export const MAX_YJS_UPDATE_B64 = 1400000;
 

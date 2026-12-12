@@ -100,6 +100,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS sessions (
   created_at INTEGER NOT NULL
 );`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)');
+// Expired sessions are swept periodically; without this index every sweep would
+// scan the whole table.
+db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)');
 db.exec(`CREATE TABLE IF NOT EXISTS document_members (
   document_id TEXT NOT NULL,
   user_id TEXT NOT NULL,

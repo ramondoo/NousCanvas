@@ -19,6 +19,7 @@
     "test:admin": "node test/admin-smoke.mjs",
     "test:health": "node test/health-smoke.mjs",
     "test:feedback": "node test/feedback-smoke.mjs",
+    "test:session": "node test/session-smoke.mjs",
     "backup": "node scripts/backup.mjs",
     "restore:drill": "node scripts/restore-drill.mjs"
   },

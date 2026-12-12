@@ -1,11 +1,18 @@
-// Cookie sessions: creation, lookup and the per-request user cache.
+// Cookie sessions: creation, lookup, expiry sweep and the per-request user cache.
 import crypto from 'node:crypto';
-import { env } from '../config.js';
+import { MAX_SESSIONS_PER_USER, env } from '../config.js';
 import { db } from '../db.js';
 import { hashToken, parseCookies } from '../lib/util.js';
 
 const SESSION_COOKIE = 'nouscanvas_session';
 const SESSION_TTL_MS = 30 * 86400 * 1000;
+
+/** Clamp a caller-supplied TTL; unset/invalid means the 30-day account default. */
+function normalizeTtl(ttlMs) {
+  const ttl = Number(ttlMs);
+  if (!Number.isFinite(ttl) || ttl <= 0) return SESSION_TTL_MS;
+  return Math.min(ttl, SESSION_TTL_MS);
+}
 
 /**
  * Resolve a session token to its user, dropping expired sessions and expired
@@ -67,23 +74,64 @@ export function cookieSecureSuffix() {
   return process.env.NODE_ENV === 'production' ? '; Secure' : '';
 }
 
-export function setSessionCookie(reply, token) {
+/**
+ * Set the session cookie. `ttlMs` must match the session row created for `token`;
+ * prefer startSession(), which creates both from a single TTL.
+ */
+export function setSessionCookie(reply, token, ttlMs) {
+  const ttl = normalizeTtl(ttlMs);
   reply.header('Set-Cookie', SESSION_COOKIE + '=' + encodeURIComponent(token) +
-    '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + (SESSION_TTL_MS / 1000) + cookieSecureSuffix());
+    '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + Math.round(ttl / 1000) + cookieSecureSuffix());
 }
 
 export function clearSessionCookie(reply) {
   reply.header('Set-Cookie', SESSION_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + cookieSecureSuffix());
 }
 
-/** Create a persisted session row and return the raw token for the cookie. */
+/**
+ * Create a persisted session row and return the raw token for the cookie.
+ * Prefer startSession() unless the caller needs the token without a Set-Cookie.
+ */
 export function createSession(userId, ttlMs) {
   const token = crypto.randomBytes(32).toString('hex');
   const now = Date.now();
-  const ttl = Number(ttlMs) > 0 ? Number(ttlMs) : SESSION_TTL_MS;
+  const ttl = normalizeTtl(ttlMs);
+  const tokenHash = hashToken(token);
   db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
-    .run(hashToken(token), userId, now + ttl, now);
+    .run(tokenHash, userId, now + ttl, now);
+  // Keep only the newest MAX_SESSIONS_PER_USER sessions for this account. The new
+  // row is excluded from the subquery so it cannot evict itself when several
+  // sessions share the same millisecond.
+  db.prepare(
+    `DELETE FROM sessions
+      WHERE user_id = ? AND token_hash <> ?
+        AND token_hash NOT IN (
+          SELECT token_hash FROM sessions WHERE user_id = ? AND token_hash <> ?
+          ORDER BY created_at DESC, token_hash DESC LIMIT ?
+        )`
+  ).run(userId, tokenHash, userId, tokenHash, Math.max(0, MAX_SESSIONS_PER_USER - 1));
   return token;
+}
+
+/**
+ * Create a session and hand the browser a cookie that lives exactly as long as the
+ * session row — a 2-hour sandbox must not leave a 30-day cookie behind.
+ */
+export function startSession(reply, userId, ttlMs) {
+  const ttl = normalizeTtl(ttlMs);
+  const token = createSession(userId, ttl);
+  setSessionCookie(reply, token, ttl);
+  return token;
+}
+
+/**
+ * Delete every session whose absolute expiry has passed. Called at startup and on
+ * the background cleanup interval; expired rows are also dropped lazily when their
+ * token shows up again (see userFromCookie).
+ */
+export function sweepSessions() {
+  const info = db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+  return Number(info && info.changes) || 0;
 }
 
 /**

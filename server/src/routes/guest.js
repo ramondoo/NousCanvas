@@ -9,7 +9,7 @@ import {
 } from '../config.js';
 import { db } from '../db.js';
 import { makePassword } from '../auth/passwords.js';
-import { createSession, currentUser, requireUser, setSessionCookie } from '../auth/session.js';
+import { currentUser, requireUser, startSession } from '../auth/session.js';
 import { applyAdminFlag, publicUser } from '../auth/roles.js';
 import { createVerificationToken, sendVerificationEmail } from '../auth/mail.js';
 import { clientIp, rateLimited, tooMany } from '../security/rate-limit.js';
@@ -46,7 +46,7 @@ export function registerGuestRoutes(app) {
     if (byIp.limited || daily.limited) return tooMany(reply, Math.max(byIp.retryAfter, daily.retryAfter));
     const user = createGuestUser();
     const doc = insertDocument(user.id, 'Try Nous Canvas', guestStarterContent());
-    setSessionCookie(reply, createSession(user.id, Math.min(guestTtlMs(), 30 * 86400 * 1000)));
+    startSession(reply, user.id, guestTtlMs());
     return {
       user: publicUser(user),
       documents: listDocuments(user.id),
@@ -119,7 +119,7 @@ export function registerGuestRoutes(app) {
     acceptPendingInvites(upgraded);
     // The sandbox session was created with the short guest TTL; replace it with
     // a normal account session so the visitor stays signed in after upgrading.
-    setSessionCookie(reply, createSession(upgraded.id));
+    startSession(reply, upgraded.id);
     return {
       ok: true,
       verification_required: false,

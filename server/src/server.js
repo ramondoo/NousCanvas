@@ -11,6 +11,7 @@ import {
   port
 } from './config.js';
 import { oauthProviderList } from './services/oauth.js';
+import { sweepSessions } from './auth/session.js';
 import { sweepGuests } from './services/guest.js';
 import { sweepUnverifiedAccounts } from './services/users.js';
 import { sweepAiCalls } from './services/ai-usage.js';
@@ -51,12 +52,30 @@ try {
 } catch (e) {
   console.error('[auth] startup unverified sweep failed: ' + (e && e.message ? e.message : e));
 }
+// Expired sessions are dropped at boot too: a restart is the one moment where the
+// table is guaranteed to be cleaned even if the process never stayed up long
+// enough for the interval below.
+try {
+  const removed = sweepSessions();
+  if (removed) console.log('[auth] removed ' + removed + ' expired session(s) at startup');
+} catch (e) {
+  console.error('[auth] startup session sweep failed: ' + (e && e.message ? e.message : e));
+}
 const unverifiedSweepTimer = setInterval(() => {
   try {
     const removed = sweepUnverifiedAccounts();
     if (removed) console.log('[auth] removed ' + removed + ' expired unverified account(s)');
   } catch (e) {
     console.error('[auth] unverified sweep failed: ' + (e && e.message ? e.message : e));
+  }
+  // Sessions expire on their own schedule (30 days for accounts, the sandbox TTL
+  // for guests), so they need their own pass: a verified account that never comes
+  // back would otherwise leave rows behind forever.
+  try {
+    const removed = sweepSessions();
+    if (removed) console.log('[auth] removed ' + removed + ' expired session(s)');
+  } catch (e) {
+    console.error('[auth] session sweep failed: ' + (e && e.message ? e.message : e));
   }
 }, GUEST_SWEEP_MS);
 unverifiedSweepTimer.unref();
