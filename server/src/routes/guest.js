@@ -76,7 +76,11 @@ export function registerGuestRoutes(app) {
     if (password.length < 8 || password.length > 200) return reply.code(400).send({ error: 'password must be 8-200 chars' });
     if (password !== passwordConfirm) return reply.code(400).send({ error: 'passwords do not match' });
     const taken = db.prepare('SELECT id FROM users WHERE (email = ? OR username = ?) AND id <> ?').get(email, username, user.id);
-    if (taken) return reply.code(409).send({ error: 'email or username already registered' });
+    if (taken) {
+      // The address/name already belongs to an account: the visitor should sign
+      // in instead, and email login will move this sandbox's documents over.
+      return reply.code(409).send({ error: 'email or username already registered', code: 'account_exists' });
+    }
     if (emailVerificationEnabled()) {
       if (!mailConfigured() && process.env.NODE_ENV === 'production') {
         return reply.code(503).send({ error: 'email service is not configured' });

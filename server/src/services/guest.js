@@ -103,6 +103,48 @@ export function createGuestUser() {
   throw new Error('could not create guest account');
 }
 
+/**
+ * Move a sandbox's documents onto a real account after sign-in, then remove the
+ * sandbox. Without this, a visitor who edits in /try and then logs into an
+ * existing account would lose those drafts when the sandbox expires.
+ *
+ * The guest id comes from the request's own session cookie, so a login can only
+ * claim documents this browser created; the account id is the identity that just
+ * authenticated. Snapshots keep their stored author_name, so history stays
+ * readable after the sandbox row is gone.
+ */
+export function claimGuestDocuments(guestId, accountId) {
+  if (!guestId || !accountId || guestId === accountId) return 0;
+  const guest = db.prepare('SELECT id FROM users WHERE id = ? AND is_guest = 1').get(guestId);
+  if (!guest) return 0;
+  const docs = db.prepare('SELECT id FROM documents WHERE owner_id = ?').all(guestId);
+  const now = Date.now();
+  db.exec('BEGIN');
+  try {
+    for (const doc of docs) {
+      db.prepare('UPDATE documents SET owner_id = ? WHERE id = ?').run(accountId, doc.id);
+      // Upsert: if the account was somehow already a member, it must become owner.
+      db.prepare(
+        `INSERT INTO document_members (document_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(document_id, user_id) DO UPDATE SET role = 'owner'`
+      ).run(doc.id, accountId, 'owner', now);
+    }
+    // Drop every remaining trace of the sandbox identity (owner memberships of
+    // the moved documents, other memberships, pending upgrade, sessions, ...).
+    db.prepare('DELETE FROM document_members WHERE user_id = ?').run(guestId);
+    db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(guestId);
+    db.prepare('DELETE FROM email_verification_tokens WHERE user_id = ?').run(guestId);
+    db.prepare('DELETE FROM oauth_accounts WHERE user_id = ?').run(guestId);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(guestId);
+    db.prepare('DELETE FROM users WHERE id = ?').run(guestId);
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw e;
+  }
+  return docs.length;
+}
+
 /** Delete every expired sandbox and everything it owns. */
 export function sweepGuests(now) {
   const at = Number(now) || Date.now();

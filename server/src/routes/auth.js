@@ -9,6 +9,7 @@ import { db } from '../db.js';
 import { makePassword, checkPassword } from '../auth/passwords.js';
 import {
   clearSessionCookie,
+  currentUser,
   requireUser,
   sessionToken,
   startSession
@@ -19,7 +20,7 @@ import { clientIp, loginRateLimited, rateLimited, tooMany } from '../security/ra
 import { publicBase } from '../security/host.js';
 import { hashToken, newId, normalizeEmail, normalizeUsername } from '../lib/util.js';
 import { createDocument, listDocuments } from '../services/documents.js';
-import { guestMeta } from '../services/guest.js';
+import { claimGuestDocuments, guestMeta } from '../services/guest.js';
 import { oauthProvidersForUser } from '../services/oauth.js';
 import { acceptPendingInvites, activateUser, sweepUnverifiedAccounts } from '../services/users.js';
 
@@ -147,6 +148,13 @@ export function registerAuthRoutes(app) {
     };
     applyAdminFlag(user);
     acceptPendingInvites(user);
+    // A sandbox opened in this browser belongs to whoever just signed in: move
+    // its documents onto the account before the response lists them, so a guest
+    // who edited in /try and then logged in keeps every draft.
+    const sandbox = currentUser(req);
+    if (sandbox && sandbox.isGuest && sandbox.id !== user.id) {
+      claimGuestDocuments(sandbox.id, user.id);
+    }
     startSession(reply, user.id);
     return { user: publicUser(user), documents: listDocuments(user.id), guest: null };
   });

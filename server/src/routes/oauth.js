@@ -5,6 +5,7 @@ import { cookieSecureSuffix, currentUser, startSession } from '../auth/session.j
 import { hashToken, normalizeEmail, parseCookies, safeRedirectPath } from '../lib/util.js';
 import { clientIp, rateLimited, tooMany } from '../security/rate-limit.js';
 import { publicBase } from '../security/host.js';
+import { claimGuestDocuments } from '../services/guest.js';
 import {
   oauthAuthorizeUrl,
   oauthExchangeCode,
@@ -115,15 +116,7 @@ export function registerOAuthRoutes(app) {
     // instead of orphaning them when the sandbox is cleaned up.
     const prior = currentUser(req);
     if (prior && prior.isGuest && prior.id !== user.id) {
-      const owned = db.prepare('SELECT id FROM documents WHERE owner_id = ?').all(prior.id);
-      for (const doc of owned) {
-        db.prepare('UPDATE documents SET owner_id = ? WHERE id = ?').run(user.id, doc.id);
-        db.prepare('INSERT OR IGNORE INTO document_members (document_id, user_id, role, created_at) VALUES (?, ?, ?, ?)')
-          .run(doc.id, user.id, 'owner', Date.now());
-        db.prepare('DELETE FROM document_members WHERE document_id = ? AND user_id = ?').run(doc.id, prior.id);
-      }
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(prior.id);
-      db.prepare('DELETE FROM users WHERE id = ?').run(prior.id);
+      claimGuestDocuments(prior.id, user.id);
     }
     startSession(reply, user.id);
     return reply.redirect(consumed.next || '/', 302);

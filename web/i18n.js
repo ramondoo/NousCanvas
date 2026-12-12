@@ -90,6 +90,8 @@
       'This email was registered with a third-party account. Sign in with {providers}.',
     '该邮箱使用第三方账号注册，请使用上方按钮登录。':
       'This email was registered with a third-party account. Use the buttons above to sign in.',
+    '该邮箱已注册，请直接登录。登录后，试用期间编辑的内容会自动保存到你的账号。':
+      'This email already has an account. Sign in instead; your trial edits will be saved to that account automatically.',
     '新的确认邮件已发送，请查收。': 'A new confirmation email was sent; please check your inbox.',
     '正在发送…': 'Sending…',
     '已取消第三方登录。': 'Third-party sign-in was cancelled.',

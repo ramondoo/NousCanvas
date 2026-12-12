@@ -119,6 +119,13 @@
           setError(T('邮箱还未验证，请点击邮件中的确认链接。'));
           return;
         }
+        if (res.j && res.j.code === 'account_exists') {
+          // Registering a sandbox with an address that already has an account:
+          // sign in instead; the login endpoint moves the sandbox documents over.
+          setMode('login');
+          setNotice(T('该邮箱已注册，请直接登录。登录后，试用期间编辑的内容会自动保存到你的账号。'));
+          return;
+        }
         if (res.j && res.j.code === 'use_third_party') {
           // Route an email login to the provider it was created with.
           var ids = (res.j.providers || []).map(function (p) { return p.id; });
