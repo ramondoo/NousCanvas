@@ -13,8 +13,6 @@ config/env 文件（只填充环境里没设置的键）
 ```
 
 - `config/env` 由 `cp config/env.example config/env` 生成，已被 git 忽略，不要提交。
-- **`NOUSCANVAS_CONFIG_FILE` 不是运行时配置项**，而是"配置文件路径"的引导变量（类似 Docker 的 `--env-file`）：它只从真实环境变量读取，不能写进配置文件；默认 `config/env`。只有需要换路径（或测试隔离）时才设置，平时不需要。
-- 与它不同，`NODE_ENV` / `PORT` / `NOUSCANVAS_DATA_DIR` 是普通运行配置，可以写在配置文件里；而 `CONFIG_FILE` 决定"去读哪个文件"。
 - 同一个键出现多次时，后出现的值生效。
 - 启动前会一次性校验全部配置，把所有问题列出来后 `exit 1`（在打开数据库之前）。
 - Docker 部署时 `NODE_ENV` / `PORT` / `NOUSCANVAS_DATA_DIR` 由 `docker-compose.yml` 固定，写在配置文件里不会生效。
@@ -320,7 +318,7 @@ AI_API_KEY=...
 4. **上线后邮件链接指向 localhost**：`PUBLIC_URL` 还停留在本地调试值。
 5. **`BEHIND_PROXY=1` 但 8787 对公网开放**：客户端可伪造 `X-Forwarded-For/-Proto`，必须只允许代理访问。
 6. **数据目录权限**：Linux 绑定挂载需 `chown -R 1000:1000`，否则启动报 `data directory is not writable`。
-7. **本机 `config/env` 影响冒烟测试**：配置了真实 SMTP 时，`test:auth` / `test:oauth` 会真的发信并打乱时序；相关测试已用 `NOUSCANVAS_CONFIG_FILE` 指向不存在的临时文件做隔离。
+7. **本机 `config/env` 影响冒烟测试**：配置了真实 SMTP 时，`test:auth` / `test:oauth` 会真的发信并打乱时序；相关测试已做配置隔离，不读本机文件。
 8. **`NODE_ENV=production` 却忘了 `PUBLIC_URL`**：容器会直接退出并提示 `NOUSCANVAS_PUBLIC_URL is required in production`；Docker 方式部署尤其容易漏，因为 compose 固定了 production。
 9. **从旧版本升级**：`NOUSCANVAS_COOKIE_SECURE` 已移除，配置里的该键会被忽略。`Secure` 现在只由 `NODE_ENV` 决定：production 必须通过 HTTPS 访问（局域网 HTTP + Docker 会登录失败，改用 HTTPS 或用源码 `npm start` 做本地开发）。
 
