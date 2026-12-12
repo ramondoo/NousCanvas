@@ -1,23 +1,18 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="i18n-pending">
 <head>
 <meta charset="utf-8" />
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <!-- The markup is authored in Chinese; hide it until i18n.js has applied the
-     visitor's language, otherwise an English browser briefly sees Chinese.
-     The load-time fallback (and <noscript>) reveals the page if i18n.js never runs. -->
-<style>html.i18n-pending { background: #f8fafc; } html.i18n-pending body { visibility: hidden; }</style>
-<noscript><style>html.i18n-pending body { visibility: visible; }</style></noscript>
-<script>
-  (function () {
-    var root = document.documentElement;
-    root.classList.add('i18n-pending');
-    window.addEventListener('load', function () {
-      setTimeout(function () { root.classList.remove('i18n-pending'); }, 3000);
-    });
-  })();
-</script>
+     visitor's language. Inline scripts are blocked by CSP, so the class is
+     static markup and a CSS animation reveals the page if i18n.js never runs. -->
+<style>
+  html.i18n-pending { background: #f8fafc; }
+  html.i18n-pending body { visibility: hidden; animation: i18n-reveal 0s 5s forwards; }
+  @keyframes i18n-reveal { to { visibility: visible; } }
+</style>
+<noscript><style>html.i18n-pending body { visibility: visible; animation: none; }</style></noscript>
 <title data-i18n="Nous Canvas — 在线协作思维导图">Nous Canvas</title>
 <meta name="description" content="Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布思维导图、基于 CRDT 的实时协作、AI 辅助整理、快照历史与文档分享，浏览器打开即用。Nous Canvas is an online collaborative mind-mapping and knowledge workspace with an infinite canvas, real-time CRDT collaboration, AI assistance, snapshot history and document sharing." />
 <meta name="keywords" content="思维导图,在线思维导图,协作思维导图,知识管理,团队协作,CRDT,AI,mind map,online mind map,collaboration,knowledge management,team,real-time,Nous Canvas" />
