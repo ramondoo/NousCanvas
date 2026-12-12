@@ -15,6 +15,7 @@ import { createVerificationToken, sendVerificationEmail } from '../auth/mail.js'
 import { clientIp, rateLimited, tooMany } from '../security/rate-limit.js';
 import { publicBase } from '../security/host.js';
 import { normalizeEmail, normalizeUsername } from '../lib/util.js';
+import { normalizeLang, requestLang } from '../lib/lang.js';
 import { insertDocument, listDocuments } from '../services/documents.js';
 import {
   applyGuestUpgrade,
@@ -24,7 +25,7 @@ import {
   guestStarterContent,
   isGuest
 } from '../services/guest.js';
-import { acceptPendingInvites } from '../services/users.js';
+import { acceptPendingInvites, setUserLang } from '../services/users.js';
 
 export function registerGuestRoutes(app) {
   app.post('/api/guest/session', async (req, reply) => {
@@ -78,6 +79,10 @@ export function registerGuestRoutes(app) {
     if (username.length < 2 || username.length > 32) return reply.code(400).send({ error: 'username must be 2-32 chars' });
     if (password.length < 8 || password.length > 200) return reply.code(400).send({ error: 'password must be 8-200 chars' });
     if (password !== passwordConfirm) return reply.code(400).send({ error: 'passwords do not match' });
+    // Upgrading keeps the language chosen in the sandbox unless the form sends a
+    // newer one; the confirmation mail must match it.
+    const lang = normalizeLang(body.lang) || normalizeLang(user.lang) || requestLang(req);
+    setUserLang(user.id, lang);
     const taken = db.prepare('SELECT id FROM users WHERE (email = ? OR username = ?) AND id <> ?').get(email, username, user.id);
     if (taken) {
       // The address/name already belongs to an account: the visitor should sign
@@ -112,7 +117,7 @@ export function registerGuestRoutes(app) {
       }
       let delivery;
       try {
-        delivery = await sendVerificationEmail(email, username, link);
+        delivery = await sendVerificationEmail(email, username, link, lang);
       } catch (e) {
         req.log.error(e);
         return reply.code(500).send({ error: 'failed to send verification email' });
@@ -121,7 +126,7 @@ export function registerGuestRoutes(app) {
       if (delivery.devUrl) out.devVerificationUrl = delivery.devUrl;
       return out;
     }
-    const upgraded = applyGuestUpgrade(user.id, email, username, password, true);
+    const upgraded = applyGuestUpgrade(user.id, email, username, password, true, lang);
     applyAdminFlag(upgraded);
     acceptPendingInvites(upgraded);
     // The sandbox session was created with the short guest TTL; replace it with

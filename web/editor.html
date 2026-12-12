@@ -4,7 +4,21 @@
 <meta charset="utf-8" />
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title data-i18n="Nous Canvas — 在线协作思维导图">Nous Canvas — 在线协作思维导图</title>
+<!-- The markup is authored in Chinese; hide it until i18n.js has applied the
+     visitor's language, otherwise an English browser briefly sees Chinese.
+     The load-time fallback (and <noscript>) reveals the page if i18n.js never runs. -->
+<style>html.i18n-pending { background: #f8fafc; } html.i18n-pending body { visibility: hidden; }</style>
+<noscript><style>html.i18n-pending body { visibility: visible; }</style></noscript>
+<script>
+  (function () {
+    var root = document.documentElement;
+    root.classList.add('i18n-pending');
+    window.addEventListener('load', function () {
+      setTimeout(function () { root.classList.remove('i18n-pending'); }, 3000);
+    });
+  })();
+</script>
+<title data-i18n="Nous Canvas — 在线协作思维导图">Nous Canvas</title>
 <meta name="description" content="Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布思维导图、基于 CRDT 的实时协作、AI 辅助整理、快照历史与文档分享，浏览器打开即用。Nous Canvas is an online collaborative mind-mapping and knowledge workspace with an infinite canvas, real-time CRDT collaboration, AI assistance, snapshot history and document sharing." />
 <meta name="keywords" content="思维导图,在线思维导图,协作思维导图,知识管理,团队协作,CRDT,AI,mind map,online mind map,collaboration,knowledge management,team,real-time,Nous Canvas" />
 <meta name="application-name" content="Nous Canvas" />
@@ -117,6 +131,9 @@
   .member-row .m-email { color: var(--muted); font-size: 11px; }
   .member-row .m-role { color: var(--muted); font-size: 11px; }
   .member-row.pending { color: var(--muted); font-style: italic; }
+  .member-row .m-copy { flex: 0 0 auto; padding: 1px 8px; border: 1px solid var(--line);
+    border-radius: 6px; background: #fff; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
+  .member-row .m-copy:hover { border-color: #bfdbfe; background: var(--soft); }
   #inviteBox { display: flex; gap: 6px; }
   #inviteBox[hidden] { display: none; }
   #inviteBox input { flex: 1 1 auto; min-width: 0; }
@@ -445,7 +462,7 @@
 <div id="bootScreen" class="boot-screen" role="status" aria-live="polite">
   <div class="boot-mark">Nous Canvas</div>
   <div class="boot-spinner" aria-hidden="true"></div>
-  <div class="boot-text" data-i18n="正在加载…">正在加载…</div>
+  <div class="boot-text" data-i18n="正在加载…"></div>
 </div>
 <script>
   // If editor.js never boots (failed download/parse), the splash must not stay up
@@ -737,9 +754,9 @@
   </div>
   <div id="editLayer" class="edit-layer"></div>
 <link rel="stylesheet" href="./vendor/milkdown.css" />
-<script src="./i18n.js?v=p5v32"></script>
-<script src="./core.js?v=p5v32"></script>
-<script src="./vendor/crdt.js?v=p5v32"></script>
-<script src="./editor.js?v=p5v32"></script>
+<script src="./i18n.js?v=p5v33"></script>
+<script src="./core.js?v=p5v33"></script>
+<script src="./vendor/crdt.js?v=p5v33"></script>
+<script src="./editor.js?v=p5v33"></script>
 </body>
 </html>

@@ -8,6 +8,18 @@ import { dataDir } from './config.js';
 
 export const db = new DatabaseSync(path.join(dataDir, 'nouscanvas.db'));
 
+/**
+ * Additive column for databases created before the column existed. There is no
+ * general migration layer (see the header), but new optional columns can be
+ * added in place without losing rows.
+ */
+function ensureColumn(table, name, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === name)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+  }
+}
+
 db.exec(`CREATE TABLE IF NOT EXISTS documents (
   id TEXT PRIMARY KEY,
   schema_version INTEGER NOT NULL,
@@ -51,8 +63,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS users (
   unverified_expires_at INTEGER,
   password_set INTEGER NOT NULL DEFAULT 1,
   is_guest INTEGER NOT NULL DEFAULT 0,
-  guest_expires_at INTEGER
+  guest_expires_at INTEGER,
+  lang TEXT
 );`);
+ensureColumn('users', 'lang', 'TEXT');
 db.exec('CREATE INDEX IF NOT EXISTS idx_users_guest ON users(is_guest, guest_expires_at)');
 // A guest upgrading while email verification is ON cannot take the address yet
 // (unverified accounts must not squat someone else's email), so the credentials
@@ -118,8 +132,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS document_invites (
   invited_by TEXT,
   created_at INTEGER NOT NULL,
   accepted_at INTEGER,
+  token TEXT,
   PRIMARY KEY (document_id, email)
 );`);
+ensureColumn('document_invites', 'token', 'TEXT');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS uq_invite_token ON document_invites(token)');
 db.exec(`CREATE TABLE IF NOT EXISTS uploads (
   id TEXT PRIMARY KEY,
   document_id TEXT NOT NULL,
@@ -171,9 +188,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS visits (
   created_at INTEGER NOT NULL
 );`);
 // Databases created by an earlier build have no visitor_hash column.
-if (!db.prepare('PRAGMA table_info(visits)').all().some((c) => c.name === 'visitor_hash')) {
-  db.exec('ALTER TABLE visits ADD COLUMN visitor_hash TEXT');
-}
+ensureColumn('visits', 'visitor_hash', 'TEXT');
 db.exec('CREATE INDEX IF NOT EXISTS idx_visits_created ON visits(created_at)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_visits_visitor ON visits(visitor_hash, created_at)');
 

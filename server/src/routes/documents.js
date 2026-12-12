@@ -1,9 +1,13 @@
 // Document, membership and upload routes.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { GUEST_MAX_DOCS, MAX_DOCUMENTS_PER_USER, uploadsDir } from '../config.js';
+import { GUEST_MAX_DOCS, MAX_DOCUMENTS_PER_USER, mailConfigured, uploadsDir } from '../config.js';
 import { db } from '../db.js';
 import { requireUser } from '../auth/session.js';
+import { sendInvitationEmail } from '../auth/mail.js';
+import { publicBase } from '../security/host.js';
+import { normalizeLang, requestLang } from '../lib/lang.js';
 import { docAccessFor, requireDoc } from '../services/access.js';
 import {
   createDocument,
@@ -15,6 +19,13 @@ import {
 import { guestBlocked, guestDocCount, isGuest } from '../services/guest.js';
 import { uploadResponse } from '../services/uploads.js';
 import { normalizeEmail } from '../lib/util.js';
+
+const INVITE_TOKEN = /^[a-f0-9]{32,64}$/;
+
+/** Opaque, unguessable id for the shareable invitation link. */
+function newInviteToken() {
+  return crypto.randomBytes(24).toString('hex');
+}
 
 export function registerDocumentRoutes(app) {
   app.get('/api/documents', async (req, reply) => {
@@ -82,9 +93,18 @@ export function registerDocumentRoutes(app) {
        FROM document_members m JOIN users u ON u.id = m.user_id
        WHERE m.document_id = ? ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, u.username`
     ).all(docId);
-    const invites = db.prepare(
-      'SELECT email, role, created_at AS createdAt FROM document_invites WHERE document_id = ? AND accepted_at IS NULL ORDER BY created_at DESC'
+    // Pending invites are owner-only. Older rows may predate shareable links, so
+    // fill in a token on first read instead of hiding the copy button.
+    const pending = db.prepare(
+      'SELECT email, role, token, created_at AS createdAt FROM document_invites WHERE document_id = ? AND accepted_at IS NULL ORDER BY created_at DESC'
     ).all(docId);
+    for (const invite of pending) {
+      if (!invite.token) {
+        invite.token = newInviteToken();
+        db.prepare('UPDATE document_invites SET token = ? WHERE document_id = ? AND email = ?')
+          .run(invite.token, docId, invite.email);
+      }
+    }
     // Only the owner may see member addresses; editors see names and roles.
     // A sandbox owner sees its own placeholder address only as a masked value,
     // because @guest.invalid is not a real mailbox.
@@ -92,7 +112,7 @@ export function registerDocumentRoutes(app) {
     const visibleEmail = (email) => (isOwner && email && !/@guest\.invalid$/i.test(email) ? email : null);
     return {
       members: members.map((m) => ({ ...m, email: visibleEmail(m.email) })),
-      invites: isOwner ? invites : [],
+      invites: isOwner ? pending : [],
       role: access.role
     };
   });
@@ -113,12 +133,70 @@ export function registerDocumentRoutes(app) {
       db.prepare("INSERT INTO document_members (document_id, user_id, role, created_at) VALUES (?, ?, 'editor', ?)").run(docId, user.id, Date.now());
       return { ok: true, status: 'added', member: { id: user.id, email: user.email, username: user.username, role: 'editor' } };
     }
+    const token = newInviteToken();
     db.prepare(
-      `INSERT INTO document_invites (document_id, email, role, invited_by, created_at, accepted_at)
-       VALUES (?, ?, 'editor', ?, ?, NULL)
-       ON CONFLICT(document_id, email) DO UPDATE SET role = 'editor', invited_by = excluded.invited_by, created_at = excluded.created_at, accepted_at = NULL`
-    ).run(docId, email, access.user.id, Date.now());
-    return { ok: true, status: 'invited', email };
+      `INSERT INTO document_invites (document_id, email, role, invited_by, created_at, accepted_at, token)
+       VALUES (?, ?, 'editor', ?, ?, NULL, ?)
+       ON CONFLICT(document_id, email) DO UPDATE SET role = 'editor', invited_by = excluded.invited_by,
+         created_at = excluded.created_at, accepted_at = NULL, token = COALESCE(token, excluded.token)`
+    ).run(docId, email, access.user.id, Date.now(), token);
+    // Re-inviting the same address keeps its existing link alive; the stored
+    // token is the one the invitee may already hold.
+    const stored = db.prepare('SELECT token FROM document_invites WHERE document_id = ? AND email = ?')
+      .get(docId, email);
+    const invitePath = '/?invite=' + (stored && stored.token ? stored.token : token);
+
+    // The invitee has no account yet: mail them a link in the inviter's language.
+    // The invite row is already stored, so a mail failure must not fail the invite.
+    let emailSent = false;
+    let devInviteUrl;
+    const mailReady = mailConfigured() || process.env.NODE_ENV !== 'production';
+    if (mailReady) {
+      try {
+        const doc = db.prepare('SELECT title FROM documents WHERE id = ?').get(docId);
+        const inviter = access.user.username || access.user.email;
+        // The inviter's current UI language (sent by the sharing panel) wins;
+        // the stored account language is the fallback for API callers.
+        const lang = normalizeLang(req.body && req.body.lang) ||
+          normalizeLang(access.user.lang) || requestLang(req);
+        const delivery = await sendInvitationEmail(
+          email, inviter, (doc && doc.title) || 'Nous Canvas',
+          publicBase(req) + invitePath, lang
+        );
+        emailSent = !!(delivery.sent || delivery.devUrl);
+        if (delivery.devUrl) devInviteUrl = delivery.devUrl;
+      } catch (e) {
+        req.log.error(e);
+      }
+    }
+    const out = { ok: true, status: 'invited', email, invitePath, emailSent };
+    if (devInviteUrl) out.devInviteUrl = devInviteUrl;
+    return out;
+  });
+
+  // Public (token-gated) lookup used by the landing page to prefill the invited
+  // address. The token itself is the capability; no account is required.
+  app.get('/api/invites/:token', async (req, reply) => {
+    const token = String(req.params.token || '');
+    if (!INVITE_TOKEN.test(token)) return reply.code(404).send({ error: 'not found' });
+    const row = db.prepare(
+      `SELECT i.email, i.role, i.document_id AS docId, i.accepted_at AS acceptedAt,
+              d.title AS docTitle, u.username AS inviter
+       FROM document_invites i
+       LEFT JOIN documents d ON d.id = i.document_id
+       LEFT JOIN users u ON u.id = i.invited_by
+       WHERE i.token = ?`
+    ).get(token);
+    if (!row || row.acceptedAt) return reply.code(404).send({ error: 'not found' });
+    const hasAccount = !!db.prepare('SELECT 1 FROM users WHERE email = ?').get(row.email);
+    return {
+      email: row.email,
+      role: row.role,
+      docId: row.docId,
+      docTitle: row.docTitle || '',
+      inviter: row.inviter || '',
+      hasAccount
+    };
   });
 
   app.post('/api/documents/:docId/upload', async (req, reply) => {

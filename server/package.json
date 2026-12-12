@@ -19,6 +19,7 @@
     "test:landing": "node test/landing-smoke.mjs",
     "test:admin": "node test/admin-smoke.mjs",
     "test:admin-users": "node test/admin-users-smoke.mjs",
+    "test:invite": "node test/invite-smoke.mjs",
     "test:health": "node test/health-smoke.mjs",
     "test:feedback": "node test/feedback-smoke.mjs",
     "test:session": "node test/session-smoke.mjs",

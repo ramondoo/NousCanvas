@@ -11,6 +11,7 @@ import { requireAdmin } from '../auth/roles.js';
 import { createVerificationToken, sendVerificationEmail } from '../auth/mail.js';
 import { publicBase } from '../security/host.js';
 import { rateLimited, tooMany } from '../security/rate-limit.js';
+import { normalizeLang, requestLang } from '../lib/lang.js';
 import { db } from '../db.js';
 import { adminStats } from '../services/admin-stats.js';
 import { systemStats } from '../services/system-stats.js';
@@ -54,7 +55,7 @@ export function registerAdminRoutes(app) {
   app.post('/api/admin/users/:id/send-verification', async (req, reply) => {
     const admin = requireAdmin(req, reply);
     if (!admin) return;
-    const row = db.prepare('SELECT id, email, username, email_verified, is_guest FROM users WHERE id = ?')
+    const row = db.prepare('SELECT id, email, username, email_verified, is_guest, lang FROM users WHERE id = ?')
       .get(String((req.params && req.params.id) || ''));
     if (!row) return reply.code(404).send({ error: 'user not found' });
     if (row.is_guest) return reply.code(409).send({ error: 'guest accounts cannot verify an email address' });
@@ -78,7 +79,10 @@ export function registerAdminRoutes(app) {
       throw e;
     }
     try {
-      const delivery = await sendVerificationEmail(row.email, row.username, link);
+      // The target's own language wins; the admin's request is only a fallback
+      // for accounts created before the preference was stored.
+      const lang = normalizeLang(row.lang) || requestLang(req);
+      const delivery = await sendVerificationEmail(row.email, row.username, link, lang);
       const out = { ok: true, email: row.email, sent: !!delivery.sent };
       // Development without SMTP: the link is in the outbox and shown inline.
       if (delivery.devUrl) out.devVerificationUrl = delivery.devUrl;

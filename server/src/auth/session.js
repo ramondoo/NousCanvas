@@ -24,7 +24,7 @@ export function userFromCookie(token) {
   const tokenHash = hashToken(token);
   const row = db.prepare(
     `SELECT u.id, u.email, u.username, u.is_guest, u.guest_expires_at, u.email_verified,
-            u.is_admin, u.unverified_expires_at, u.password_set, s.expires_at
+            u.is_admin, u.unverified_expires_at, u.password_set, u.lang, s.expires_at
      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`
   ).get(tokenHash);
   if (!row || row.expires_at <= Date.now()) {
@@ -51,7 +51,8 @@ export function userFromCookie(token) {
     emailVerified: !!row.email_verified,
     isAdmin: !!row.is_admin,
     unverifiedExpiresAt: row.unverified_expires_at || null,
-    passwordSet: !!row.password_set
+    passwordSet: !!row.password_set,
+    lang: row.lang || null
   };
 }
 

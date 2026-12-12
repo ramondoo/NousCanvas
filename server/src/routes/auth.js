@@ -19,10 +19,11 @@ import { createVerificationToken, sendVerificationEmail } from '../auth/mail.js'
 import { clientIp, loginRateLimited, rateLimited, tooMany } from '../security/rate-limit.js';
 import { publicBase } from '../security/host.js';
 import { hashToken, newId, normalizeEmail, normalizeUsername } from '../lib/util.js';
+import { normalizeLang, requestLang } from '../lib/lang.js';
 import { createDocument, listDocuments } from '../services/documents.js';
 import { claimGuestDocuments, guestMeta } from '../services/guest.js';
 import { oauthProvidersForUser } from '../services/oauth.js';
-import { acceptPendingInvites, activateUser, sweepUnverifiedAccounts } from '../services/users.js';
+import { acceptPendingInvites, activateUser, setUserLang, sweepUnverifiedAccounts } from '../services/users.js';
 
 export function registerAuthRoutes(app) {
   app.post('/api/auth/register', async (req, reply) => {
@@ -32,6 +33,9 @@ export function registerAuthRoutes(app) {
     const password = String(body.password || '');
     const passwordConfirm = String(body.passwordConfirm || '');
     const verify = emailVerificationEnabled();
+    // The web client sends its chosen UI language; it decides the verification
+    // mail language and is remembered for later resends.
+    const lang = requestLang(req, body.lang);
     const registerLimit = rateLimited('register:ip:' + clientIp(req), 20, 60 * 60 * 1000);
     if (registerLimit.limited) return tooMany(reply, registerLimit.retryAfter);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: 'invalid email' });
@@ -53,10 +57,10 @@ export function registerAuthRoutes(app) {
     const now = Date.now();
     try {
       db.prepare(`INSERT INTO users (id, email, username, password_hash, password_salt, created_at,
-                                     email_verified, email_verified_at, unverified_expires_at, password_set)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`)
+                                     email_verified, email_verified_at, unverified_expires_at, password_set, lang)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`)
         .run(id, email, username, pw.hash, pw.salt, now, verify ? 0 : 1, verify ? null : now,
-          verify ? now + unverifiedTtlMs() : null);
+          verify ? now + unverifiedTtlMs() : null, lang);
     } catch (e) {
       if (verify) return { ok: true, verification_required: true, email, message: 'verification email sent' };
       return reply.code(409).send({ error: 'email or username already registered' });
@@ -82,7 +86,7 @@ export function registerAuthRoutes(app) {
     }
     let delivery;
     try {
-      delivery = await sendVerificationEmail(email, username, link);
+      delivery = await sendVerificationEmail(email, username, link, lang);
     } catch (e) {
       req.log.error(e);
       return reply.code(500).send({ error: 'failed to send verification email' });
@@ -108,6 +112,9 @@ export function registerAuthRoutes(app) {
     const body = req.body || {};
     const email = normalizeEmail(body.email);
     const password = String(body.password || '');
+    // Refresh the stored language on every sign-in: the resend button and future
+    // invitations follow the account's most recent choice.
+    const lang = requestLang(req, body.lang);
     if (loginRateLimited(req, reply, email)) return;
     const row = db.prepare(
       `SELECT id, email, username, password_hash, password_salt, email_verified, is_admin,
@@ -128,6 +135,7 @@ export function registerAuthRoutes(app) {
     if (!checkPassword(password, row.password_salt, row.password_hash)) {
       return reply.code(401).send({ error: 'invalid email or password' });
     }
+    setUserLang(row.id, lang);
     if (!row.email_verified) {
       if (row.unverified_expires_at && row.unverified_expires_at <= Date.now()) {
         sweepUnverifiedAccounts(Date.now());
@@ -235,9 +243,14 @@ export function registerAuthRoutes(app) {
     if (!mailConfigured() && process.env.NODE_ENV === 'production') {
       return reply.code(503).send({ error: 'email service is not configured' });
     }
-    const row = db.prepare('SELECT id, email, username, email_verified FROM users WHERE email = ?').get(email);
+    const row = db.prepare('SELECT id, email, username, email_verified, lang FROM users WHERE email = ?').get(email);
+    // An explicit request language wins and is remembered; otherwise use the
+    // language stored at registration/sign-in, then the request headers.
+    const asked = normalizeLang(req.body && req.body.lang);
+    const lang = asked || normalizeLang(row && row.lang) || requestLang(req);
     let devUrl;
     if (row && !row.email_verified) {
+      if (asked) setUserLang(row.id, asked);
       const token = createVerificationToken(row.id);
       let link;
       try {
@@ -250,7 +263,7 @@ export function registerAuthRoutes(app) {
         throw e;
       }
       try {
-        const delivery = await sendVerificationEmail(row.email, row.username, link);
+        const delivery = await sendVerificationEmail(row.email, row.username, link, lang);
         if (delivery.devUrl) devUrl = delivery.devUrl;
       } catch (e) {
         req.log.error(e);

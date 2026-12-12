@@ -125,10 +125,10 @@ npm run build:all   # → web/vendor/milkdown.js + crdt.js
 |---|---|
 | `documents` | 文档 JSON、`revision`、`owner_id`、`title`、`updated_at` |
 | `snapshots` | 快照（gzip JSON）、`seq`/`parent_id`/`hash`/作者/stats |
-| `users` | 账号；角色由 `is_guest` / `is_admin` / `email_verified` 派生 |
+| `users` | 账号；角色由 `is_guest` / `is_admin` / `email_verified` 派生；`lang` 记住界面/邮件语言 |
 | `sessions` | 会话令牌（只存 sha256）；`expires_at` 有索引，启动与定时清理过期行 |
 | `document_members` | 文档成员与角色（`owner` / `editor`） |
-| `document_invites` | 按邮箱的待接受邀请 |
+| `document_invites` | 按邮箱的待接受邀请；`token` 是公开邀请链接的能力凭证（接受后失效） |
 | `uploads` | 图片 → 文档归属（用于鉴权与删除清理） |
 | `guest_upgrades` | 邮箱验证开启时，沙盒升级的待应用凭据 |
 | `oauth_accounts` | 第三方身份 → 用户（多对一，同一邮箱只保留一个账号） |
@@ -276,6 +276,7 @@ S→C  { type: "error", error }
   - 24 小时一次性令牌，点击 `/api/auth/verify-email` 后转为已验证；
   - 未点击则 `NOUSCANVAS_UNVERIFIED_TTL_HOURS`（默认 48h）后账号与文档一起被清理。
 - 生产环境开启验证时必须配置 SMTP 与 `NOUSCANVAS_PUBLIC_URL`；开发环境没有 SMTP 时链接写入 `server/data/outbox/` 并打印到日志。
+- 邮件语言跟随用户选择：注册/登录/访客升级的请求体 `{ "lang": "zh" | "en" }` 会写入 `users.lang`；验证邮件按它渲染，补发时优先用请求语言、否则用已存语言。SMTP 与开发 outbox 均写 `to=` / `subject=` / `link=`。
 - 仅第三方注册的账号没有可用密码：邮箱登录返回 `409 { code: "use_third_party", providers }`。
 
 ### 6.3 第三方登录
@@ -289,7 +290,9 @@ S→C  { type: "error", error }
 ### 6.4 文档、成员与邀请
 
 - 权限：`owner`（读/写/邀请/改名/删除文档）、`editor`（读/写）；非成员一律 403。
-- 邀请按邮箱：对方已有账号则直接成为 `editor`；否则写入 `document_invites`，注册（并完成验证）后自动接受。
+- 邀请按邮箱：对方已有账号则直接成为 `editor`；否则写入 `document_invites`，按邀请者的 `users.lang` 发送邀请邮件，并生成可复制的 `/?invite=<token>` 链接。
+- 邀请链接由 `GET /api/invites/:token` 解析（无需登录），落地页自动填入被邀请邮箱并切到注册/登录；对方注册并完成验证后自动接受邀请，链接随即失效。
+- 拥有者在分享面板可以复制每条待接受邀请的链接（通过 IM 发给对方），不必依赖邮件送达。
 - 新账号没有文档时自动创建默认文档 `My Nous`；不存在跨账号的共享/旧文档。
 - 所有内容、快照、CRDT、上传都按 `:docId` 做成员校验。
 
@@ -413,6 +416,9 @@ POST /api/documents/:docId/snapshots/:id/restore   恢复该快照（见 7.5）
   PUT    /api/documents/:docId/content
   GET    /api/documents/:docId/members
   POST   /api/documents/:docId/invites
+      已有账号直接加入；未注册则记录邀请 + 发邀请邮件，返回 invitePath / emailSent
+  GET  /api/invites/:token
+      公开解析邀请 token（邮箱、文档标题、邀请人、hasAccount），已接受/无效 404
   POST   /api/documents/:docId/upload
   GET    /uploads/:file
 
@@ -473,6 +479,7 @@ npm run test:oauth      # 第三方登录、账号关联、四种角色、过期
 npm run test:ai         # OpenAI/Anthropic 两种方言与自动推断
 npm run test:admin      # /admin 访问控制、统计聚合、访问计数、ai_calls 成功/失败记录
 npm run test:admin-users # 管理后台用户分页、补发验证邮件、访客/已验证/未知账号处理
+npm run test:invite     # 验证/邀请邮件语言、邀请链接解析、注册后自动接受邀请
 npm run test:landing    # 首页、/editor、/try 与登录后入口
 npm run test:uploads    # 上传/删除、启动对账、未引用文件移入 orphans
 npm run test:snapshots  # 快照提交/列表/详情/恢复、WS 事件、恢复后旧增量被丢弃

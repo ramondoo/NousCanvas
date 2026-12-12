@@ -121,9 +121,10 @@
       setError(T('两次输入的密码不一致'));
       return;
     }
+    var lang = window.MMI18N ? window.MMI18N.lang : '';
     var body = state.mode === 'register'
-      ? { email: email, username: username, password: password, passwordConfirm: confirm }
-      : { email: email, password: password };
+      ? { email: email, username: username, password: password, passwordConfirm: confirm, lang: lang }
+      : { email: email, password: password, lang: lang };
     state.busy = true;
     if (submitBtn) submitBtn.disabled = true;
     // A guest registering from the landing page upgrades the sandbox in place,
@@ -198,6 +199,8 @@
     var p = null;
     try { p = new URLSearchParams(location.search); } catch (e) {}
     if (!p) return;
+    var invite = p.get('invite');
+    if (invite) loadInvite(invite);
     var email = p.get('email') || '';
     if (email) $('lpEmail').value = email;
     if (p.get('verified') === '1') {
@@ -220,6 +223,27 @@
       };
       setNotice(messages[oauth] || T('第三方登录失败，请重试。'));
     }
+  }
+  // Shareable invite link: prefill the invited address and point the visitor at
+  // sign-up (or sign-in when the address already has an account).
+  function loadInvite(token) {
+    apiJson('/api/invites/' + encodeURIComponent(token)).then(function (res) {
+      if (!res.ok || !res.j || !res.j.email) {
+        setError(T('邀请链接无效或已被使用。'));
+        return;
+      }
+      var info = res.j;
+      var emailInput = $('lpEmail');
+      if (emailInput) emailInput.value = info.email;
+      setMode(info.hasAccount ? 'login' : 'register');
+      setNotice(T('{inviter} 邀请你协作编辑「{doc}」，请使用 {email} 登录或注册。', {
+        inviter: info.inviter || T('有人'),
+        doc: info.docTitle || T('共享文档'),
+        email: info.email
+      }));
+    }).catch(function () {
+      setError(T('邀请链接无效或已被使用。'));
+    });
   }
   function init() {
     // The landing page needs its own language switch; the editor exposes one in

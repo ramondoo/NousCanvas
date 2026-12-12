@@ -1,7 +1,7 @@
 /* Nous Canvas: Canvas renderer + interactions + perf HUD (supports reference nodes). */
 (function () {
   'use strict';
-  var APP_VERSION = 'p5v32';
+  var APP_VERSION = 'p5v33';
   // UI language: i18n.js resolves Chinese/English from the browser or the
   // saved preference and exposes T(source, vars). Missing strings fall back to
   // the Chinese source text.
@@ -2993,7 +2993,8 @@
     if (resend) resend.disabled = true;
     showVerifyMenuStatus(T('正在发送…'), null);
     apiJson('/api/auth/resend-verification', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, lang: window.MMI18N ? window.MMI18N.lang : '' })
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || T('发送失败'));
       var text = res.j.devVerificationUrl ? T('开发模式确认链接：') : T('新的确认邮件已发送，请查收。');
@@ -3354,15 +3355,50 @@
       box.appendChild(row);
     }
     for (var j = 0; j < state.invites.length; j++) {
-      var inv = state.invites[j];
-      var r2 = diffEl('div', 'member-row pending');
-      r2.appendChild(diffEl('span', 'm-name', inv.email));
-      r2.appendChild(diffEl('span', 'm-role', T('待注册/登录后加入')));
-      box.appendChild(r2);
+      (function (inv) {
+        var r2 = diffEl('div', 'member-row pending');
+        r2.appendChild(diffEl('span', 'm-name', inv.email));
+        r2.appendChild(diffEl('span', 'm-role', T('待注册/登录后加入')));
+        if (inv.token) {
+          var copyBtn = diffEl('button', 'm-copy', T('复制邀请链接'));
+          copyBtn.type = 'button';
+          copyBtn.addEventListener('click', function () { copyInviteLink(inv, copyBtn); });
+          r2.appendChild(copyBtn);
+        }
+        box.appendChild(r2);
+      })(state.invites[j]);
     }
     if (!state.members.length && !state.invites.length) box.appendChild(diffEl('div', 'docs-empty', T('暂无成员信息')));
     if (inviteBox) inviteBox.hidden = state.role !== 'owner';
-    if (status) status.textContent = state.role === 'owner' ? T('邀请需对方先注册或登录后自动加入。') : T('只有文档拥有者可以邀请成员。');
+    if (status) status.textContent = state.role === 'owner' ? T('邀请后对方会收到邮件；也可复制邀请链接通过 IM 发送。') : T('只有文档拥有者可以邀请成员。');
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+    return new Promise(function (resolve, reject) {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy') ? resolve() : reject(new Error('copy failed')); }
+      catch (e) { reject(e); }
+      finally { document.body.removeChild(ta); }
+    });
+  }
+  function copyInviteLink(inv, btn) {
+    if (!inv || !inv.token) return;
+    var url = location.origin + '/?invite=' + encodeURIComponent(inv.token);
+    var status = document.getElementById('inviteStatus');
+    copyText(url).then(function () {
+      if (status) status.textContent = T('邀请链接已复制：{url}', { url: url });
+      if (btn) {
+        btn.textContent = T('已复制');
+        setTimeout(function () { btn.textContent = T('复制邀请链接'); }, 1500);
+      }
+    }).catch(function () {
+      if (status) status.textContent = T('复制失败，请手动复制：{url}', { url: url });
+    });
   }
   function inviteMember() {
     if (!state.docId || state.role !== 'owner') return;
@@ -3372,11 +3408,18 @@
     if (!email) return;
     if (status) status.textContent = T('邀请中…');
     apiJson(docApi() + '/invites', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, lang: window.MMI18N ? window.MMI18N.lang : '' })
     }).then(function (res) {
       if (!res.ok) throw new Error((res.j && res.j.error) || T('邀请失败'));
       if (input) input.value = '';
-      if (status) status.textContent = res.j.status === 'added' ? T('已加入文档') : T('已记录邀请，对方注册/登录后自动加入');
+      if (status) {
+        status.textContent = res.j.status === 'added'
+          ? T('已加入文档')
+          : (res.j.emailSent
+            ? T('邀请邮件已发送，也可复制链接通过 IM 发送。')
+            : T('已记录邀请；对方未注册，可复制邀请链接发给对方。'));
+      }
       return loadMembers();
     }).catch(function (e) {
       if (status) status.textContent = T('邀请失败：{msg}', { msg: errorText(e) });

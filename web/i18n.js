@@ -484,6 +484,17 @@
     '已加入文档': 'Added to the document',
     '已记录邀请，对方注册/登录后自动加入': 'Invite recorded; they join after signing up/in',
     '邀请需对方先注册或登录后自动加入。': 'Invitees join automatically after they sign up or sign in.',
+    '邀请后对方会收到邮件；也可复制邀请链接通过 IM 发送。': 'They will receive an email; you can also copy the invite link and send it in a chat.',
+    '复制邀请链接': 'Copy invite link',
+    '已复制': 'Copied',
+    '邀请链接已复制：{url}': 'Invite link copied: {url}',
+    '复制失败，请手动复制：{url}': 'Copy failed; please copy manually: {url}',
+    '邀请邮件已发送，也可复制链接通过 IM 发送。': 'Invitation email sent; you can also copy the link and send it in a chat.',
+    '已记录邀请；对方未注册，可复制邀请链接发给对方。': 'Invite saved. Copy the link and send it to them.',
+    '邀请链接无效或已被使用。': 'This invite link is invalid or has already been used.',
+    '{inviter} 邀请你协作编辑「{doc}」，请使用 {email} 登录或注册。': '{inviter} invited you to edit "{doc}". Continue with {email} by signing in or up.',
+    '有人': 'Someone',
+    '共享文档': 'a shared document',
     '只有文档拥有者可以邀请成员。': 'Only the document owner can invite members.',
     '正在加载成员…': 'Loading members…',
 
@@ -792,6 +803,14 @@
     }
   }
 
+  // The document head hides the body while the Chinese source markup is on
+  // screen; once translations are applied the page can be revealed. A timeout
+  // in the head and a <noscript> style cover a missing/broken script.
+  function reveal() {
+    var root = document.documentElement;
+    if (root.classList) root.classList.remove('i18n-pending');
+  }
+
   document.documentElement.lang = HTML_LANG[lang] || lang;
   window.MMI18N = {
     lang: lang,
@@ -803,8 +822,9 @@
   window.T = T;
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () { apply(document); });
+    document.addEventListener('DOMContentLoaded', function () { apply(document); reveal(); });
   } else {
     apply(document);
+    reveal();
   }
 })();

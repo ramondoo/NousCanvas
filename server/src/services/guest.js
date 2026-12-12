@@ -15,6 +15,7 @@ import {
 } from '../config.js';
 import { db } from '../db.js';
 import { makePassword } from '../auth/passwords.js';
+import { normalizeLang } from '../lib/lang.js';
 import { newId } from '../lib/util.js';
 import { deleteDocumentData } from './documents.js';
 
@@ -131,10 +132,10 @@ export function createGuestUser(lang) {
     try {
       db.prepare(
         `INSERT INTO users (id, email, username, password_hash, password_salt, created_at,
-                            email_verified, email_verified_at, is_guest, guest_expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, ?)`
-      ).run(id, email, username, pw.hash, pw.salt, now, now, expiresAt);
-      return { id, email, username, isGuest: true, guestExpiresAt: expiresAt };
+                            email_verified, email_verified_at, is_guest, guest_expires_at, lang)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?)`
+      ).run(id, email, username, pw.hash, pw.salt, now, now, expiresAt, lang);
+      return { id, email, username, isGuest: true, guestExpiresAt: expiresAt, lang };
     } catch (e) {
       // Username/email collision is astronomically unlikely; retry rather than fail.
       if (attempt === 4) throw e;
@@ -211,16 +212,17 @@ export function sweepGuests(now) {
  * Turn a sandbox into a real account in place, so every document, snapshot and
  * membership it already has stays attached to the same user id.
  */
-export function applyGuestUpgrade(userId, email, username, password, verified) {
+export function applyGuestUpgrade(userId, email, username, password, verified, lang) {
   const pw = makePassword(password);
   const now = Date.now();
   db.prepare(
     `UPDATE users SET email = ?, username = ?, password_hash = ?, password_salt = ?,
                       password_set = 1, is_guest = 0, guest_expires_at = NULL,
-                      email_verified = ?, email_verified_at = ?, unverified_expires_at = ?
+                      email_verified = ?, email_verified_at = ?, unverified_expires_at = ?,
+                      lang = COALESCE(?, lang)
      WHERE id = ?`
   ).run(email, username, pw.hash, pw.salt, verified ? 1 : 0, verified ? now : null,
-    verified ? null : now + unverifiedTtlMs(), userId);
+    verified ? null : now + unverifiedTtlMs(), normalizeLang(lang), userId);
   db.prepare('DELETE FROM guest_upgrades WHERE user_id = ?').run(userId);
   return {
     id: userId, email, username, isGuest: false,

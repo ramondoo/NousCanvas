@@ -3,7 +3,21 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title data-i18n="管理后台 · Nous Canvas">管理后台 · Nous Canvas</title>
+<!-- The markup is authored in Chinese; hide it until i18n.js has applied the
+     visitor's language, otherwise an English browser briefly sees Chinese.
+     The load-time fallback (and <noscript>) reveals the page if i18n.js never runs. -->
+<style>html.i18n-pending { background: #f8fafc; } html.i18n-pending body { visibility: hidden; }</style>
+<noscript><style>html.i18n-pending body { visibility: visible; }</style></noscript>
+<script>
+  (function () {
+    var root = document.documentElement;
+    root.classList.add('i18n-pending');
+    window.addEventListener('load', function () {
+      setTimeout(function () { root.classList.remove('i18n-pending'); }, 3000);
+    });
+  })();
+</script>
+<title data-i18n="管理后台 · Nous Canvas">Nous Canvas</title>
 <meta name="robots" content="noindex, nofollow" />
 <style>
   :root { --bg:#f8fafc; --panel:#fff; --line:#e2e8f0; --ink:#0f172a; --muted:#64748b;
@@ -113,7 +127,7 @@
   <div class="ad-head">
     <div>
       <h1 data-i18n="管理后台">管理后台</h1>
-      <p class="ad-sub" id="adUpdated">正在加载…</p>
+      <p class="ad-sub" id="adUpdated">–</p>
     </div>
     <div class="ad-tools">
       <label class="ad-range"><span data-i18n="时间范围">时间范围</span>
@@ -295,7 +309,7 @@
     <p data-i18n="磁盘、内存与 CPU 是服务器当前值；磁盘统计数据目录所在分区，CPU 为短窗口采样。">磁盘、内存与 CPU 是服务器当前值；磁盘统计数据目录所在分区，CPU 为短窗口采样。</p>
   </section>
 </main>
-<script src="/i18n.js"></script>
+<script src="/i18n.js?v=p5v33"></script>
 <script src="/admin.js"></script>
 </body>
 </html>

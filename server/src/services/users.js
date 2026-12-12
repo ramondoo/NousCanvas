@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { applyAdminFlag } from '../auth/roles.js';
+import { normalizeLang } from '../lib/lang.js';
 import { createDocument, deleteDocumentData, listDocuments } from './documents.js';
 
 /**
@@ -85,6 +86,14 @@ export function listUsersPage({ limit = 20, offset = 0 } = {}) {
     unverifiedExpiresAt: row.unverified_expires_at || null,
     lastLoginAt: row.last_login_at || null
   }));
+}
+
+/** Remember the account's UI language so later emails match the user's choice. */
+export function setUserLang(userId, lang) {
+  const value = normalizeLang(lang);
+  if (!value) return null;
+  db.prepare('UPDATE users SET lang = ? WHERE id = ? AND (lang IS NULL OR lang <> ?)').run(value, userId, value);
+  return value;
 }
 
 /**
