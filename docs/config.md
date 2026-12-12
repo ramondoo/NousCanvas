@@ -35,7 +35,7 @@ config/env 文件（只填充环境里没设置的键）
 |---|----------------------------------------------------------------------------------------------------------------------|---|
 | `NOUSCANVAS_PUBLIC_URL` | 实例对外的**唯一**规范地址（如 `https://nouscanvas.com`）：邮件里的验证链接、OAuth 回调地址都由它拼接                                                 | 空；**生产环境必填** |
 | `NOUSCANVAS_BEHIND_PROXY` | 是否运行在反向代理后面（采信 `X-Forwarded-For / -Proto / -Host`）                                                                   | `0` |
-| `NOUSCANVAS_COOKIE_SECURE` | 会话与 OAuth state cookie 的 `Secure`：`1` 强制、`0` 强制关、不设置则按请求协议自动判断。打开之后，仅https请求发送cookie，http请求不发送cookie，TODO: 需要精确化修改描述 | 不设置 |
+| `NOUSCANVAS_COOKIE_SECURE` | 登录会话与 OAuth state cookie 的 `Secure` 标记：`1` = 只允许 HTTPS 传输；`0` = HTTP 也发送；不设置则按请求协议自动判断（见下方） | 不设置 |
 
 **PUBLIC_URL**
 
@@ -88,7 +88,6 @@ Docker/Compose 固定了 `NODE_ENV=production`，所以容器会启动即退出�
 
 - 邮件链接指向 `localhost`、内网 IP 或错误端口 → 外部用户点不开；
 - 与 OAuth 平台登记的 `redirect_uri` 不一致 → 第三方登录回调失败；
-- 它与 WebSocket 互不影响：填错只会坏链接/回调，不会影响实时协作的连通性。
 
 **WebSocket Origin**
 
@@ -121,13 +120,27 @@ Docker/Compose 固定了 `NODE_ENV=production`，所以容器会启动即退出�
 
 **COOKIE_SECURE**（`server/src/auth/session.js`）
 
-| 请求看到的协议 | `Secure` |
-|---|---|
-| https（直接 TLS，或可信代理转发 `X-Forwarded-Proto: https`） | 有 |
-| http 且 `BEHIND_PROXY=1`（可信代理明确说是 http） | 无（浏览器会保留 cookie；否则会丢弃并导致"登录成功却回到登录页"） |
-| 没有请求上下文，或没有可信代理 | `NODE_ENV=production` 时有，否则无（历史默认） |
+**用户视角**
 
-显式 `1` / `0` 永远优先于上面的判断。对外 HTTPS 部署建议显式写 `1`。
+- 它决定“登录状态在什么网络协议下可以被浏览器带回来”：
+  - **站点是 HTTPS**：保持 `1`（或不设置）。浏览器只会把会话 cookie 发到 HTTPS 请求上；即使页面混入 `http://` 资源、或用户误访问了 http 地址，登录凭证也不会跟着明文发出去。
+  - **本地 / 内网用 HTTP 调试**：设 `0`。否则浏览器会丢弃带 `Secure` 的 cookie，表现为“登录成功却马上回到登录页”。
+  - **同一站点既能 HTTP 又能 HTTPS 访问**：设 `1` 并强制跳转 HTTPS；设 `0` 会让会话在 HTTP 上明文传输。
+- 它**不负责**密码如何保存，也不加密 cookie 内容；它只控制浏览器“什么时候允许发送这个 cookie”。
+
+**原理**
+
+- `Secure` 是 cookie 的标准属性：带该属性的 cookie 只在 `https://` 请求中回传；浏览器从 `http://` 收到的 `Set-Cookie: ...; Secure` 会直接丢弃（部分浏览器对 localhost 有“可信来源”例外）。
+- 服务端在登录/注册/登出时给会话 cookie（以及 OAuth state cookie）加不加这个属性，规则如下：
+
+| 请求看到的协议 | 结果 |
+|---|---|
+| https（直接 TLS，或可信代理转发 `X-Forwarded-Proto: https`） | 加 `Secure` |
+| http 且 `NOUSCANVAS_BEHIND_PROXY=1`（可信代理明确说是 http） | 不加（否则浏览器会丢弃 cookie，登录跳回登录页） |
+| 没有请求上下文，或没有可信代理 | `NODE_ENV=production` 时加，否则不加（历史默认） |
+
+- 显式 `1` / `0` 永远优先于自动判断；`req.protocol` 只有在 `NOUSCANVAS_BEHIND_PROXY=1` 且直连对端可信时才采信 `X-Forwarded-Proto`，直连客户端无法伪造。
+- `HttpOnly` 与 `SameSite=Lax` 始终启用，与本开关无关。
 
 ### 2.3 账号、会话与邮件
 
