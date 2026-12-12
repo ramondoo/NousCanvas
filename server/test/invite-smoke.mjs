@@ -84,6 +84,11 @@ try {
   const zhMail = outbox('verify', 'zhuser@example.com');
   const en = await register('enuser@example.com', 'enuser', 'en');
   const enMail = outbox('verify', 'enuser@example.com');
+  // Retrying registration for the same unverified address must re-send (the
+  // original token is replaced); otherwise a lost first mail strands the account.
+  const dupe = await register('enuser@example.com', 'enuser', 'en');
+  const dupeMail = outbox('verify', 'enuser@example.com');
+  const oldLink = await fetch(enMail.link, { redirect: 'manual' });
   await wait(20);
   const resend = await req('', '/api/auth/resend-verification', {
     method: 'POST', body: JSON.stringify({ email: 'enuser@example.com' })
@@ -93,6 +98,8 @@ try {
   // --- owner (zh) invites an unregistered address --------------------------
   const owner = await register('owner@example.com', 'owneruser', 'zh');
   const ownerVerify = await fetch(owner.body.devVerificationUrl, { redirect: 'manual' });
+  // A *verified* address must not receive another link on a duplicate attempt.
+  const ownerDupe = await register('owner@example.com', 'owneruser', 'zh');
   const docs = await req(owner.cookie, '/api/documents');
   const docId = docs.body.documents && docs.body.documents[0] && docs.body.documents[0].id;
   const invite1 = await req(owner.cookie, '/api/documents/' + encodeURIComponent(docId) + '/invites', {
@@ -149,6 +156,16 @@ try {
       resendStatus: resend.status,
       resendSubject: enResend && enResend.subject
     },
+    duplicateRegister: {
+      status: dupe.status,
+      requiresVerification: dupe.body.verification_required === true,
+      newLink: typeof dupe.body.devVerificationUrl === 'string',
+      replacedOld: dupe.body.devVerificationUrl !== enMail.link,
+      latestMailIsNew: !!(dupeMail && dupeMail.link === dupe.body.devVerificationUrl),
+      oldLinkStatus: oldLink.status,
+      oldLinkInvalid: /verify=invalid/.test(String(oldLink.headers.get('location') || '')),
+      verifiedNoMail: !ownerDupe.body.devVerificationUrl
+    },
     ownerVerify: ownerVerify.status,
     docId: !!docId,
     invite1: {
@@ -193,6 +210,11 @@ try {
     out.verifyMail.zhSubject === 'Nous Canvas 邮箱确认' &&
     out.verifyMail.enSubject === 'Confirm your Nous Canvas email' &&
     out.verifyMail.resendStatus === 200 && out.verifyMail.resendSubject === out.verifyMail.enSubject &&
+    out.duplicateRegister.status === 200 && out.duplicateRegister.requiresVerification &&
+    out.duplicateRegister.newLink && out.duplicateRegister.replacedOld &&
+    out.duplicateRegister.latestMailIsNew &&
+    out.duplicateRegister.oldLinkStatus === 302 && out.duplicateRegister.oldLinkInvalid &&
+    out.duplicateRegister.verifiedNoMail &&
     out.ownerVerify === 302 && out.docId &&
     out.invite1.status === 200 && out.invite1.state === 'invited' && out.invite1.emailSent &&
     out.invite1.hasPath && out.invite1.tokenLength === 48 &&

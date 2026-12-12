@@ -45,11 +45,37 @@ export function registerAuthRoutes(app) {
     if (verify && !mailConfigured() && process.env.NODE_ENV === 'production') {
       return reply.code(503).send({ error: 'email service is not configured' });
     }
+    // An expired unverified registration must not block a fresh attempt for the
+    // same address: clear it first so the flow below starts cleanly.
+    try { sweepUnverifiedAccounts(Date.now()); } catch {}
     const existing = db.prepare('SELECT id FROM users WHERE email = ? OR username = ?').get(email, username);
     if (existing) {
       // With verification on, answer exactly like a fresh registration so the
-      // endpoint cannot be used to probe which addresses are already registered.
-      if (verify) return { ok: true, verification_required: true, email, message: 'verification email sent' };
+      // endpoint cannot probe which addresses are already registered. An
+      // existing *unverified* email registration still gets a fresh link
+      // (rate limited): retrying the form is the natural reaction to a lost or
+      // rejected first mail, and silently doing nothing would leave the account
+      // stuck until the user finds the resend button.
+      if (verify) {
+        const row = db.prepare('SELECT id, email, username, email_verified, is_guest FROM users WHERE email = ?').get(email);
+        if (row && !row.email_verified && !row.is_guest) {
+          setUserLang(row.id, lang);
+          const limit = rateLimited('resend:acct:' + email.slice(0, 200), 3, 15 * 60 * 1000);
+          if (!limit.limited) {
+            try {
+              const token = createVerificationToken(row.id);
+              const link = publicBase(req) + '/api/auth/verify-email?token=' + encodeURIComponent(token);
+              const delivery = await sendVerificationEmail(row.email, row.username, link, lang);
+              if (delivery.devUrl) {
+                return { ok: true, verification_required: true, email, message: 'verification email sent', devVerificationUrl: delivery.devUrl };
+              }
+            } catch (e) {
+              req.log.error(e);
+            }
+          }
+        }
+        return { ok: true, verification_required: true, email, message: 'verification email sent' };
+      }
       return reply.code(409).send({ error: 'email or username already registered' });
     }
     const id = newId('u_');
