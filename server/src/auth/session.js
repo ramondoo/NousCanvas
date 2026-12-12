@@ -77,6 +77,9 @@ export function currentUser(req) {
  * unset the request scheme decides, which keeps plain-HTTP setups working
  * without weakening HTTPS ones:
  *   - https            -> Secure
+ *   - PUBLIC_URL: https -> Secure even when the request is seen as http: the
+ *     operator declared HTTPS, so HTTP logins fail closed instead of downgrading
+ *     (explicit NOUSCANVAS_COOKIE_SECURE=0 still wins).
  *   - http via a trusted proxy -> no Secure: the browser would otherwise drop a
  *     Secure cookie received over HTTP and bounce back to the login page.
  *     `req.protocol` resolves X-Forwarded-Proto only when NOUSCANVAS_BEHIND_PROXY
@@ -88,6 +91,11 @@ export function cookieSecureSuffix(req) {
   const forced = env('COOKIE_SECURE');
   if (forced === '1') return '; Secure';
   if (forced === '0') return '';
+  // The operator declared an https canonical entry (PUBLIC_URL). Never let an
+  // HTTP request downgrade the cookie in that case: browsers will then refuse to
+  // log in over http (fail-closed) instead of silently sending the session in the
+  // clear. Plain-HTTP LAN deployments leave PUBLIC_URL unset or use http://.
+  if (/^https:\/\//i.test(String(env('PUBLIC_URL') || '').trim())) return '; Secure';
   const protocol = String((req && req.protocol) || '').split(',')[0].trim().toLowerCase();
   if (protocol === 'https') return '; Secure';
   if (protocol === 'http' && behindProxy) {

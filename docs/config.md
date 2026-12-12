@@ -35,7 +35,7 @@ config/env 文件（只填充环境里没设置的键）
 |---|----------------------------------------------------------------------------------------------------------------------|---|
 | `NOUSCANVAS_PUBLIC_URL` | 实例对外的**唯一**规范地址（如 `https://nouscanvas.com`）：邮件里的验证链接、OAuth 回调地址都由它拼接                                                 | 空；**生产环境必填** |
 | `NOUSCANVAS_BEHIND_PROXY` | 是否运行在反向代理后面（采信 `X-Forwarded-For / -Proto / -Host`）                                                                   | `0` |
-| `NOUSCANVAS_COOKIE_SECURE` | 登录会话与 OAuth state cookie 的 `Secure` 标记：`1` = 只允许 HTTPS 传输；`0` = HTTP 也发送；不设置则按请求协议自动判断（见下方） | 不设置 |
+| `NOUSCANVAS_COOKIE_SECURE` | 登录会话与 OAuth state cookie 的 `Secure` 标记：`1` = 只允许 HTTPS 传输；`0` = HTTP 也发送；不设置则按 `PUBLIC_URL` / 请求协议自动判断（见下方） | 不设置 |
 
 **PUBLIC_URL**
 
@@ -44,6 +44,7 @@ config/env 文件（只填充环境里没设置的键）
 - **生产环境（`NODE_ENV=production`）必填**，否则启动失败——攻击链与后果详见下面「生产环境不设置 `PUBLIC_URL` 会怎样」。
 - 本地源码运行可以不填：此时只有回环主机（`localhost` / `127.0.0.1` / `[::1]`）能生成链接。
 - 它**不影响** WebSocket Origin 判定（那是同源规则，见下方「WebSocket Origin」）。
+- 它的 scheme 也参与 `COOKIE_SECURE` 的自动判断：`https://` 时始终给 cookie 加 `Secure`（HTTP 登录直接失败，而不是降级）；显式 `COOKIE_SECURE=0` 仍然可以覆盖。
 
 #### 生产环境不设置 `PUBLIC_URL` 会怎样
 
@@ -124,6 +125,7 @@ Docker/Compose 固定了 `NODE_ENV=production`，所以容器会启动即退出�
 
 - 它决定“登录状态在什么网络协议下可以被浏览器带回来”：
   - **站点是 HTTPS**：保持 `1`（或不设置）。浏览器只会把会话 cookie 发到 HTTPS 请求上；即使页面混入 `http://` 资源、或用户误访问了 http 地址，登录凭证也不会跟着明文发出去。
+  - 如果 `PUBLIC_URL` 明确是 `https://`，即使某次请求被识别成 http，也会强制加 `Secure`——用 HTTP 登录会直接失败（fail-closed），不会静默降级。
   - **本地 / 内网用 HTTP 调试**：设 `0`。否则浏览器会丢弃带 `Secure` 的 cookie，表现为“登录成功却马上回到登录页”。
   - **同一站点既能 HTTP 又能 HTTPS 访问**：设 `1` 并强制跳转 HTTPS；设 `0` 会让会话在 HTTP 上明文传输。
 - 它**不负责**密码如何保存，也不加密 cookie 内容；它只控制浏览器“什么时候允许发送这个 cookie”。
@@ -135,6 +137,7 @@ Docker/Compose 固定了 `NODE_ENV=production`，所以容器会启动即退出�
 
 | 请求看到的协议 | 结果 |
 |---|---|
+| `PUBLIC_URL` 是 `https://` | 始终加 `Secure`（即使请求被识别成 http；显式 `0` 仍然优先） |
 | https（直接 TLS，或可信代理转发 `X-Forwarded-Proto: https`） | 加 `Secure` |
 | http 且 `NOUSCANVAS_BEHIND_PROXY=1`（可信代理明确说是 http） | 不加（否则浏览器会丢弃 cookie，登录跳回登录页） |
 | 没有请求上下文，或没有可信代理 | `NODE_ENV=production` 时加，否则不加（历史默认） |

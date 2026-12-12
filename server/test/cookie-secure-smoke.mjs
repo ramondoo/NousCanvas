@@ -98,10 +98,10 @@ try {
   out.devHttpNoSecure = !hasSecure(await registerCookie(dev));
   out.devSpoofedHttpsIgnored = !hasSecure(await registerCookie(dev, 'https'));
 
-  // 2. Production behind a trusted TLS-terminating proxy.
+  // 2. Production behind a trusted proxy, with an http:// canonical URL.
   const proxied = startServer('proxied', {
     NODE_ENV: 'production',
-    NOUSCANVAS_PUBLIC_URL: 'https://example.test',
+    NOUSCANVAS_PUBLIC_URL: 'http://example.test',
     NOUSCANVAS_BEHIND_PROXY: '1',
     NOUSCANVAS_OAUTH_MOCK: '1'
   });
@@ -112,7 +112,18 @@ try {
   out.oauthHttpsSecure = hasSecure(await oauthStateCookie(proxied, 'https'));
   out.oauthHttpNoSecure = !hasSecure(await oauthStateCookie(proxied, 'http'));
 
-  // 3. An explicit value always wins over the detected scheme.
+  // 3. An https PUBLIC_URL never downgrades: even a request seen as http gets
+  //    Secure, so logging in over plain HTTP fails closed.
+  const canonicalHttps = startServer('canonical-https', {
+    NODE_ENV: 'production',
+    NOUSCANVAS_PUBLIC_URL: 'https://example.test',
+    NOUSCANVAS_BEHIND_PROXY: '1'
+  });
+  await up(canonicalHttps);
+  out.publicHttpsNoDowngrade = hasSecure(await registerCookie(canonicalHttps, 'http'));
+  out.publicHttpsDirectSecure = hasSecure(await registerCookie(canonicalHttps));
+
+  // 4. An explicit value always wins over the canonical URL / detected scheme.
   const forcedOn = startServer('forced-on', { NOUSCANVAS_COOKIE_SECURE: '1' });
   await up(forcedOn);
   out.forcedOnSecure = hasSecure(await registerCookie(forcedOn));
@@ -128,7 +139,8 @@ try {
 
   ok = out.devHttpNoSecure && out.devSpoofedHttpsIgnored && out.proxiedHttpNoSecure &&
     out.proxiedHttpsSecure && out.proxiedDirectNoSecure && out.oauthHttpsSecure &&
-    out.oauthHttpNoSecure && out.forcedOnSecure && out.forcedOffNoSecure;
+    out.oauthHttpNoSecure && out.publicHttpsNoDowngrade && out.publicHttpsDirectSecure &&
+    out.forcedOnSecure && out.forcedOffNoSecure;
 } catch (e) {
   console.error('FAIL', e && e.message ? e.message : e);
   for (const child of children) {
