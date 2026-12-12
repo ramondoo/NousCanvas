@@ -793,11 +793,15 @@
     remember(next);
     // Drop an explicit ?lang= from the URL, otherwise the query would win over
     // the saved choice on the next load and the toggle would appear to do
-    // nothing.
+    // nothing. A same-URL location.replace() (e.g. on /#features after the
+    // visitor clicked a section link) is a no-op in some browsers, so force a
+    // real reload when only the saved preference changed.
     try {
       var url = new URL(location.href);
+      var hadLang = url.searchParams.has('lang');
       url.searchParams.delete('lang');
-      location.replace(url.toString());
+      if (hadLang) location.replace(url.toString());
+      else location.reload();
     } catch (e) {
       location.reload();
     }
