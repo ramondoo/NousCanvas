@@ -3743,10 +3743,10 @@
   //   2. the TCP connection dies silently (no close event) -> liveness heartbeat
   // Without these the presence panel can sit on "未连接" forever even though the
   // browser is back online.
-  var WS_CONNECT_TIMEOUT = 12000;   // give up a stuck handshake after this long
-  var WS_HEARTBEAT_INTERVAL = 25000; // probe cadence while connected
-  var WS_DEAD_TIMEOUT = 60000;       // no inbound traffic for this long => dead
-  var WS_MAX_BACKOFF = 15000;
+  var WS_CONNECT_TIMEOUT = 4000;   // give up a stuck handshake after this long
+  var WS_HEARTBEAT_INTERVAL = 10000; // probe cadence while connected
+  var WS_DEAD_TIMEOUT = 120000;       // no inbound traffic for this long => dead
+  var WS_MAX_BACKOFF = 8000;
 
   function clearWsConnectTimer() {
     if (state.wsConnectTimer) { clearTimeout(state.wsConnectTimer); state.wsConnectTimer = null; }
