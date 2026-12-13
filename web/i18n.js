@@ -6,17 +6,19 @@
  * the saved preference) asks for English. Unknown strings fall back to the
  * source text, so a missing translation can never blank out the interface.
  *
- * Language resolution order:
- *   1. ?lang=zh|en  (also remembered in localStorage)
- *   2. localStorage 'nouscanvas.lang'
- *   3. navigator.languages / navigator.language: any zh-* -> Chinese,
- *      anything else -> English
+ * Language resolution order (URL query parameters are intentionally ignored;
+ * only ambient signals and the visitor's saved choice count):
+ *   1. localStorage 'nouscanvas.lang' (set by the in-app language toggle)
+ *   2. navigator.languages / navigator.language: any zh-* -> Chinese,
+ *      any en-* -> English
+ *   3. anything else / no usable signal -> English
  *
  * Static markup is translated through data attributes:
  *   data-i18n="..."             -> textContent
  *   data-i18n-title="..."       -> title
  *   data-i18n-placeholder="..." -> placeholder
  *   data-i18n-aria="..."        -> aria-label
+ *   data-i18n-content="..."     -> content attribute (meta tags)
  */
 (function () {
   'use strict';
@@ -25,6 +27,8 @@
   Object.assign(EN, {
     /* ---------------- top bar / chrome ---------------- */
     'Nous Canvas — 在线协作思维导图': 'Nous Canvas — Collaborative Mind Maps',
+    'Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、快照历史与文档分享。先试用，再注册。':
+      'Nous Canvas is a collaborative knowledge workspace built around mind maps: infinite canvas, real-time collaboration, AI-assisted organizing, snapshot history and document sharing. Try it first, then sign up.',
     '切换为英文': 'Switch to English',
     '切换为中文': 'Switch to Chinese',
     '文件': 'File',
@@ -702,12 +706,10 @@
     return lang;
   }
 
-  // Resolve the UI language from the URL, the saved choice, then the browser.
+  // Resolve the UI language from the saved choice, then the browser. URL query
+  // parameters (e.g. ?lang=) are deliberately NOT a signal: a shared link must
+  // not override the language the visitor's own browser asks for.
   function detect() {
-    var fromQuery = null;
-    try { fromQuery = new URLSearchParams(location.search).get('lang'); } catch (e) { fromQuery = null; }
-    var q = normalize(fromQuery);
-    if (q) return remember(q);
     var saved = null;
     try { saved = localStorage.getItem(STORAGE_KEY); } catch (e) { saved = null; }
     if (saved === 'zh' || saved === 'en') return saved;
@@ -786,26 +788,16 @@
     for (var k = 0; k < els.length; k++) els[k].placeholder = T(els[k].getAttribute('data-i18n-placeholder'));
     els = root.querySelectorAll('[data-i18n-aria]');
     for (var n = 0; n < els.length; n++) els[n].setAttribute('aria-label', T(els[n].getAttribute('data-i18n-aria')));
+    els = root.querySelectorAll('[data-i18n-content]');
+    for (var m = 0; m < els.length; m++) els[m].setAttribute('content', T(els[m].getAttribute('data-i18n-content')));
   }
 
   function setLanguage(next) {
     if (next !== 'zh' && next !== 'en') return;
     if (next === lang) return;
     remember(next);
-    // Drop an explicit ?lang= from the URL, otherwise the query would win over
-    // the saved choice on the next load and the toggle would appear to do
-    // nothing. A same-URL location.replace() (e.g. on /#features after the
-    // visitor clicked a section link) is a no-op in some browsers, so force a
-    // real reload when only the saved preference changed.
-    try {
-      var url = new URL(location.href);
-      var hadLang = url.searchParams.has('lang');
-      url.searchParams.delete('lang');
-      if (hadLang) location.replace(url.toString());
-      else location.reload();
-    } catch (e) {
-      location.reload();
-    }
+    // Reload so the static markup is re-translated with the saved choice.
+    location.reload();
   }
 
   // The document head hides the body while the Chinese source markup is on

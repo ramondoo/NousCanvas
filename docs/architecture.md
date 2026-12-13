@@ -76,11 +76,11 @@ db → config
 | 文件 | 职责 |
 |---|---|
 | `editor.html` | 编辑器页：工具栏、面包屑、HUD、全部弹窗/面板 DOM |
-| `landing.html` + `landing.js` | 未登录介绍页（功能、试用、登录/注册、订阅占位） |
+| `landing.html` + `landing.js` | 未登录介绍页（功能、试用、登录/注册、订阅占位）；服务端按 `Accept-Language` 预渲染 `<html lang>` / `<title>` / description，未执行 JS 的爬虫也能拿到正确语言 |
 | `admin.html` + `admin.js` | 管理员统计页 `/admin`：KPI 卡片、增长曲线（内联 SVG）、AI 调用明细 |
 | `core.js` | 纯逻辑内核（全局 `MM`）：模型、实例树、投影、布局、Diff、命令、History |
 | `editor.js` | 渲染与交互（全局状态 `state`）、自动保存、WS/CRDT、快照、AI、账号 UI |
-| `i18n.js` | 中英文文案，`window.T()`；缺失翻译回退中文源文案 |
+| `i18n.js` | 中英文文案，`window.T()`；缺失翻译回退中文源文案；静态标记用 `data-i18n` / `data-i18n-title` / `data-i18n-placeholder` / `data-i18n-aria` / `data-i18n-content` |
 | `vendor/` | 预打包产物 + KaTeX 字体，运行时不依赖 CDN |
 
 构建（只有 vendor 需要）：
@@ -389,7 +389,9 @@ POST /api/documents/:docId/snapshots/:id/restore   恢复该快照（见 7.5）
                               正常 200，异常 503 + checks（失败细节只进日志）
   GET  /api/capabilities      公开运行时开关（邮件验证/沙盒/TTL/OAuth 厂商 id，无 secret）
   GET  /api/auth/providers
-  GET  /                      未登录/访客 → landing.html；正式账号 → 编辑器
+  GET  /                      未登录/访客 → landing.html（页头按 Accept-Language 本地化）；正式账号 → 编辑器
+  GET  /robots.txt            爬虫规则（动态生成，Sitemap 行使用 PUBLIC_URL / 本机回环地址）
+  GET  /sitemap.xml           公开页面站点地图（/、/try；绝对地址同样来自 PUBLIC_URL）
   GET  /editor                编辑器页（未登录 302 到 /）
   GET  /try                   编辑器页（前端创建/复用一个沙盒会话）
   GET  /admin                 管理员统计页（非管理员 302 到 /）

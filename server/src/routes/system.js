@@ -9,14 +9,55 @@ import {
   webDir
 } from '../config.js';
 import { currentUser } from '../auth/session.js';
+import { requestLang } from '../lib/lang.js';
+import { publicBase } from '../security/host.js';
 import { liveness, readiness } from '../services/health.js';
 import { oauthProviderList } from '../services/oauth.js';
 
+// Language-bearing head strings for the public landing page. The markup is
+// authored in Chinese, so an English visitor (or a crawler that does not run
+// JavaScript) would otherwise be served a Chinese <title>/description.
+const LANDING_HEAD = {
+  zh: {
+    lang: 'zh-CN',
+    title: 'Nous Canvas — 在线协作思维导图',
+    description: 'Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、快照历史与文档分享。先试用，再注册。'
+  },
+  en: {
+    lang: 'en',
+    title: 'Nous Canvas — Collaborative Mind Maps',
+    description: 'Nous Canvas is a collaborative knowledge workspace built around mind maps: infinite canvas, real-time collaboration, AI-assisted organizing, snapshot history and document sharing. Try it first, then sign up.'
+  }
+};
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Rewrite the language-bearing head of the landing page. The client re-applies
+ * the visitor's own choice afterwards through the data-i18n attributes; this
+ * only makes the raw HTML match the Accept-Language used to fetch it.
+ */
+function localizeLanding(html, lang) {
+  const head = LANDING_HEAD[lang === 'zh' ? 'zh' : 'en'];
+  return html
+    .replace('<html lang="zh-CN"', '<html lang="' + head.lang + '"')
+    .replace(/(<title[^>]*>)[\s\S]*?(<\/title>)/, '$1' + escapeHtml(head.title) + '$2')
+    .replace(/(<meta name="description"[^>]*\scontent=")[^"]*(")/, '$1' + escapeHtml(head.description) + '$2');
+}
+
 /** Serve an HTML page without letting the browser cache the decision. */
-function sendHtmlPage(reply, filename) {
+function sendHtmlPage(reply, filename, lang) {
   reply.header('Cache-Control', 'no-cache, no-store, must-revalidate');
   reply.type('text/html; charset=utf-8');
-  return reply.send(fs.readFileSync(path.join(webDir, filename)));
+  let html = fs.readFileSync(path.join(webDir, filename), 'utf8');
+  if (filename === 'landing.html') html = localizeLanding(html, lang);
+  return reply.send(html);
 }
 
 export function registerSystemRoutes(app) {
@@ -59,7 +100,30 @@ export function registerSystemRoutes(app) {
   app.get('/', async (req, reply) => {
     const user = currentUser(req);
     if (user && !user.isGuest) return sendHtmlPage(reply, 'editor.html');
-    return sendHtmlPage(reply, 'landing.html');
+    return sendHtmlPage(reply, 'landing.html', requestLang(req));
+  });
+
+  // Crawler hints. Served dynamically so the sitemap can use the configured
+  // public origin; only public pages are listed, the app itself is not.
+  app.get('/robots.txt', async (req, reply) => {
+    reply.header('Cache-Control', 'public, max-age=3600');
+    reply.type('text/plain; charset=utf-8');
+    const lines = ['User-agent: *', 'Allow: /', 'Disallow: /api/', 'Disallow: /admin', 'Disallow: /editor'];
+    try { lines.push('', 'Sitemap: ' + publicBase(req) + '/sitemap.xml'); } catch (e) { /* no trusted origin */ }
+    return lines.join('\n') + '\n';
+  });
+
+  app.get('/sitemap.xml', async (req, reply) => {
+    let base;
+    try { base = publicBase(req); } catch (e) { return reply.code(404).send({ error: 'not found' }); }
+    const urls = [base + '/'];
+    if (GUEST_ENABLED) urls.push(base + '/try');
+    reply.header('Cache-Control', 'public, max-age=3600');
+    reply.type('application/xml; charset=utf-8');
+    return '<?xml version="1.0" encoding="UTF-8"?>\n'
+      + '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+      + urls.map((url) => '  <url><loc>' + url + '</loc></url>').join('\n')
+      + '\n</urlset>\n';
   });
   // The editor requires a session. Signed-out visitors go to the landing page,
   // which is the only place with a sign-in/register form.

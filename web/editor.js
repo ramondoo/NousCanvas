@@ -3044,8 +3044,8 @@
   // falls back to the landing page, which owns the only sign-in/register UI.
   function startGuestSession(done) {
     // The server localizes the starter document and the guest display name, so
-    // send the UI language explicitly (an Accept-Language header would ignore a
-    // ?lang= override).
+    // send the UI language explicitly: it can differ from the browser's
+    // Accept-Language when the visitor used the in-app language toggle.
     var uiLang = (window.MMI18N && window.MMI18N.lang) || 'en';
     apiJson('/api/guest/session', {
       method: 'POST',

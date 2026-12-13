@@ -54,7 +54,7 @@ npm run build:all
 ## 修改约定
 
 - `core.js` 不依赖 DOM，新增算法优先放这里并补 `tests/core-tests.js` 断言。
-- `editor.js` 只做渲染、事件、网络与 UI 状态；文案一律走 `T('中文源文案')`，HTML 用 `data-i18n`。
+- `editor.js` 只做渲染、事件、网络与 UI 状态；文案一律走 `T('中文源文案')`，HTML 用 `data-i18n` / `data-i18n-title` / `data-i18n-placeholder` / `data-i18n-aria` / `data-i18n-content`。
 - 改 `vendor/` 的源后重新执行 `npm run build:all`，并提交产物。
 
 ## 调试参数
@@ -62,7 +62,6 @@ npm run build:all
 | 参数 | 作用 |
 |---|---|
 | `?hud=0` | 隐藏底部 HUD |
-| `?lang=zh` / `?lang=en` | 固定界面语言（会记住） |
 | `?demo=1` | 自动演示模式 |
 | `?try=1` | 以试用沙盒模式打开 |
 
