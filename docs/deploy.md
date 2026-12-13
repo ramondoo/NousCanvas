@@ -288,59 +288,13 @@ nouscanvas.com {
 Nginx 完整示例（规范域名 `https://nouscanvas.com`，`www` 301 过来；若想用 www 作为规范域名，把两处域名对调并同步 `NOUSCANVAS_PUBLIC_URL`）：
 
 ```nginx
-# /etc/nginx/conf.d/nouscanvas.conf
 map $http_upgrade $connection_upgrade {
     default upgrade;
     ''      close;
 }
 
-# 兜底：解析到本机、但 Host 不属于本站的请求直接断开（证书需覆盖自己的域名）
 server {
-    listen 443 ssl default_server;
-    server_name _;
-
-    ssl_certificate     /etc/letsencrypt/live/nouscanvas.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/nouscanvas.com/privkey.pem;
-    # 不依赖 certbot 生成的 options-ssl-nginx.conf，方便 certonly/webroot 部署
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_prefer_server_ciphers off;
-    ssl_session_cache shared:SSL:10m;
-    ssl_session_timeout 1d;
-    ssl_session_tickets off;
-
-    return 444;
-}
-
-# www -> 裸域（同一张证书需包含 www）
-server {
-    listen 443 ssl;
-    server_name www.nouscanvas.com;
-
-    ssl_certificate     /etc/letsencrypt/live/nouscanvas.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/nouscanvas.com/privkey.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_prefer_server_ciphers off;
-    ssl_session_cache shared:SSL:10m;
-    ssl_session_timeout 1d;
-    ssl_session_tickets off;
-
-    return 301 https://nouscanvas.com$request_uri;
-}
-
-# 主站
-server {
-    listen 443 ssl;            # nginx >= 1.25.1
-    # listen 443 ssl http2;    # nginx < 1.25.1 时改用这一行（新版会提示 deprecated）
-    # http2 on;                # nginx >= 1.25.1 想显式开启 HTTP/2 时加这一行
-    server_name nouscanvas.com;
-
-    ssl_certificate     /etc/letsencrypt/live/nouscanvas.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/nouscanvas.com/privkey.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_prefer_server_ciphers off;
-    ssl_session_cache shared:SSL:10m;
-    ssl_session_timeout 1d;
-    ssl_session_tickets off;
+    server_name nouscanvas.com www.nouscanvas.com;
 
     # 服务端 bodyLimit 是 20MB（图片/文档上传），这里要 ≥ 20m
     client_max_body_size 25m;
@@ -349,49 +303,44 @@ server {
         proxy_pass http://127.0.0.1:8787;
         proxy_http_version 1.1;
 
-        # Host / X-Forwarded-Host 必须让应用看到页面使用的域名，否则 /ws 的
-        # 同源检查会失败（4403、界面显示未连接）。$http_host 在非 443 端口时保留端口。
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host  $http_host;
+        proxy_set_header X-Forwarded-Host  $host;
 
         # 实时协作 WebSocket，必须转发 Upgrade/Connection
         proxy_set_header Upgrade    $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
 
-        proxy_connect_timeout 10s;
-        # 长连接不要被默认的 60s 掐断（应用每 30s 发一次 ping）
+        # 长连接不要被 60s 掐断
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
     }
+
+    listen 443 ssl; # managed by Certbot
+    ssl_certificate /etc/letsencrypt/live/nouscanvas.com/fullchain.pem; # managed by Certbot
+    ssl_certificate_key /etc/letsencrypt/live/nouscanvas.com/privkey.pem; # managed by Certbot
+    include /etc/letsencrypt/options-ssl-nginx.conf; # managed by Certbot
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem; # managed by Certbot
+
+
 }
 
-# 80：ACME challenge + 跳转（certbot certonly --webroot -w /var/www/certbot）
 server {
+    if ($host = www.nouscanvas.com) {
+        return 301 https://$host$request_uri;
+    } # managed by Certbot
+
+
+    if ($host = nouscanvas.com) {
+        return 301 https://$host$request_uri;
+    } # managed by Certbot
+
+
     listen 80;
     server_name nouscanvas.com www.nouscanvas.com;
-
-    # certbot webroot 会把验证文件写到这里
-    location /.well-known/acme-challenge/ {
-        root /var/www/certbot;
-        default_type text/plain;
-        try_files $uri =404;
-    }
-
-    # 除 ACME 外的请求统一跳规范域名。放在 location 里，避免 server 级 return
-    # 抢在 location 匹配之前执行、把 ACME 请求也跳走。
-    location / {
-        return 301 https://nouscanvas.com$request_uri;
-    }
-}
-
-# 80 兜底
-server {
-    listen 80 default_server;
-    server_name _;
-    return 444;
+    return 404; # managed by Certbot
 }
 ```
 
