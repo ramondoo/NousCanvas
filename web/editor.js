@@ -83,7 +83,7 @@
     saveStatus: 'idle', saveTimer: null, savePromise: null,
     clientId: null, clientName: '', clientColor: '#2563eb',
     ws: null, wsStatus: 'offline', connId: null, remoteUsers: [], revision: 0, remoteDirty: false, lastPresenceKey: null,
-    wsBackoff: 1000, wsConnectTimer: null, wsHeartbeatTimer: null, lastWsMessageAt: 0, ySyncPending: false,
+    wsBackoff: 1000, wsConnectTimer: null, wsWatchdogTimer: null, wsHeartbeatTimer: null, lastWsMessageAt: 0, ySyncPending: false,
     postNodeId: null, postEditor: null, postBefore: null, postDirty: false, milkdownPromise: null, postMountSeq: 0,
     tagNodeId: null, tagBefore: null, tagDirty: false, tagResults: [],
     searchName: '', searchIncludeTags: [], searchExcludeTags: [], searchTagSuggestions: [],
@@ -3098,6 +3098,7 @@
     if (state.postNodeId) { try { closePostEditor(); } catch (e) {} }
     clearReconnectTimer();
     clearWsConnectTimer();
+    clearWsWatchdog();
     stopWsHeartbeat();
     closeAIPanel();
     if (state.ws) {
@@ -3743,13 +3744,36 @@
   //   2. the TCP connection dies silently (no close event) -> liveness heartbeat
   // Without these the presence panel can sit on "未连接" forever even though the
   // browser is back online.
-  var WS_CONNECT_TIMEOUT = 4000;   // give up a stuck handshake after this long
+  // TLS setup to this host can take several seconds on slow / IPv6-broken
+  // networks (observed ~8s), so the handshake allowance must stay generous:
+  // a too-short value turns a slow-but-healthy network into a permanent retry
+  // loop. Silent deaths are still caught by the readyState watchdog below.
+  var WS_CONNECT_TIMEOUT = 15000;   // give up a stuck handshake after this long
   var WS_HEARTBEAT_INTERVAL = 10000; // probe cadence while connected
   var WS_DEAD_TIMEOUT = 120000;       // no inbound traffic for this long => dead
   var WS_MAX_BACKOFF = 8000;
+  var WS_WATCHDOG_INTERVAL = 500;    // poll readyState: some browsers close silently
 
   function clearWsConnectTimer() {
     if (state.wsConnectTimer) { clearTimeout(state.wsConnectTimer); state.wsConnectTimer = null; }
+  }
+  function clearWsWatchdog() {
+    if (state.wsWatchdogTimer) { clearInterval(state.wsWatchdogTimer); state.wsWatchdogTimer = null; }
+  }
+  // WebKit (Safari) occasionally aborts a handshake without firing onerror or
+  // onclose, which would leave the panel stuck on "connecting" forever because
+  // no retry is ever scheduled. Poll readyState so a socket that already reached
+  // CLOSED silently is treated exactly like a real close.
+  function startWsWatchdog(ws) {
+    clearWsWatchdog();
+    state.wsWatchdogTimer = setInterval(function () {
+      if (state.ws !== ws) { clearWsWatchdog(); return; }
+      if (ws.readyState === 3) {
+        clearWsWatchdog();
+        state.ws = null;
+        onWsDown();
+      }
+    }, WS_WATCHDOG_INTERVAL);
   }
   function stopWsHeartbeat() {
     if (state.wsHeartbeatTimer) { clearInterval(state.wsHeartbeatTimer); state.wsHeartbeatTimer = null; }
@@ -3784,11 +3808,13 @@
       state.wsStatus = 'connecting';
       state.lastWsMessageAt = Date.now();
       renderPresence();
+      startWsWatchdog(ws);
       state.wsConnectTimer = setTimeout(function () {
         state.wsConnectTimer = null;
         // Handshake never completed: abandon it and retry. This also covers
         // browsers that never fire onclose for a stuck CONNECTING socket.
         if (state.ws === ws && ws.readyState !== 1) {
+          clearWsWatchdog();
           try { ws.close(); } catch (e) {}
           if (state.ws === ws) { state.ws = null; onWsDown(); }
         }
@@ -3796,6 +3822,7 @@
       ws.onopen = function () {
         if (state.ws !== ws) { try { ws.close(); } catch (e) {} return; }
         clearWsConnectTimer();
+        clearWsWatchdog();
         state.wsBackoff = 1000; // healthy again: reset backoff
         state.lastWsMessageAt = Date.now();
         state.wsStatus = 'online';
@@ -3810,6 +3837,7 @@
       ws.onclose = function (ev) {
         clearWsConnectTimer();
         if (state.ws !== ws) return; // stale socket from an earlier attempt
+        clearWsWatchdog();
         state.ws = null;
         var code = ev && ev.code;
         // 4401/4403 are terminal: the session expired or this document is no
@@ -3844,6 +3872,10 @@
     state.lastWsMessageAt = Date.now();
     state.wsHeartbeatTimer = setInterval(function () {
       if (!state.ws || state.ws.readyState !== 1) return;
+      // Hidden tabs are timer-throttled (Safari freezes them outright), so a
+      // silent stretch there is not evidence of a dead link. The visibility
+      // handler below re-validates as soon as the page is visible again.
+      if (document.visibilityState === 'hidden') return;
       if (Date.now() - (state.lastWsMessageAt || 0) > WS_DEAD_TIMEOUT) {
         var dead = state.ws;
         try { dead.close(); } catch (e) {}
@@ -3962,7 +3994,10 @@
     var users = state.remoteUsers || [];
     if (!users.length) {
       var e = document.createElement('div'); e.className = 'presence-empty';
-      e.textContent = state.wsStatus === 'online' ? T('暂无其他在线') : (state.wsStatus === 'connecting' ? T('连接中…') : T('未连接'));
+      e.textContent = state.wsStatus === 'online' ? T('暂无其他在线')
+        : (state.wsStatus === 'connecting'
+          ? (state.wsBackoff > 1000 ? T('正在重连…') : T('正在连接…'))
+          : T('未连接'));
       box.appendChild(e); return;
     }
     for (var i = 0; i < users.length; i++) {
@@ -4083,8 +4118,22 @@
       if (document.visibilityState === 'hidden' && state.saveTimer) { clearTimeout(state.saveTimer); state.saveTimer = null; doSave(); }
       // Background tabs throttle timers, so a drop that happened while hidden may
       // still be waiting on a delayed retry. On return, reconnect right away.
-      if (document.visibilityState === 'visible') {
-        if (!state.ws || state.ws.readyState >= 2) connectWS();
+      if (document.visibilityState === 'visible' && state.docId) {
+        if (!state.ws || state.ws.readyState >= 2) {
+          connectWS();
+        } else if (state.ws.readyState === 1) {
+          if (Date.now() - (state.lastWsMessageAt || 0) > WS_DEAD_TIMEOUT) {
+            // The link went silent while hidden; replace it now instead of
+            // waiting for the heartbeat judge and the retry backoff after it.
+            var dead = state.ws;
+            state.ws = null;
+            try { dead.close(); } catch (e) {}
+            onWsDown();
+          } else {
+            // Prove the link: the server answers presence with a broadcast.
+            sendPresence();
+          }
+        }
       }
     });
     // The browser regained network: retry immediately instead of waiting out the
@@ -4148,8 +4197,8 @@
     loadAuthProviders();
     requestAnimationFrame(loop);
     // Only now is the boot handshake (which hides the splash) actually running.
-    // If init throws earlier, the inline failsafe in editor.html reveals the app
-    // so the error banner is visible instead of a stuck splash.
+    // If init throws earlier, boot-failsafe.js reveals the app so the error
+    // banner is visible instead of a stuck splash.
     window.__nousCanvasBooted = true;
     boot();
   }
