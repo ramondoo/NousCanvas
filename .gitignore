@@ -7,5 +7,8 @@ server/backups/
 .env
 config/env
 
+# 云端部署用的真实环境文件（含 AI/SMTP 密钥），不要提交
+config/env_amazon
+
 # 本地构建的镜像包（体积很大，用 Dockerfile 重新构建即可）
 *.tar.gz
