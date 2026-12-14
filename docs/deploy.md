@@ -293,10 +293,22 @@ map $http_upgrade $connection_upgrade {
     ''      close;
 }
 
+# HTTP 服务：统一 http -> https，并且把 www 剥离成 apex
 server {
+    listen 80;
     server_name nouscanvas.com www.nouscanvas.com;
 
-    # 服务端 bodyLimit 是 20MB（图片/文档上传），这里要 ≥ 20m
+    if ($host = www.nouscanvas.com) {
+        return 301 https://nouscanvas.com$request_uri;
+    }
+    return 301 https://$host$request_uri;
+}
+
+# HTTPS 主服务：只绑定 apex 域名 nouscanvas.com
+server {
+    listen 443 ssl;
+    server_name nouscanvas.com;
+
     client_max_body_size 25m;
 
     location / {
@@ -309,38 +321,30 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-Host  $host;
 
-        # 实时协作 WebSocket，必须转发 Upgrade/Connection
         proxy_set_header Upgrade    $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
 
-        # 长连接不要被 60s 掐断
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
     }
 
-    listen 443 ssl; # managed by Certbot
-    ssl_certificate /etc/letsencrypt/live/nouscanvas.com/fullchain.pem; # managed by Certbot
-    ssl_certificate_key /etc/letsencrypt/live/nouscanvas.com/privkey.pem; # managed by Certbot
-    include /etc/letsencrypt/options-ssl-nginx.conf; # managed by Certbot
-    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem; # managed by Certbot
-
-
+    ssl_certificate /etc/letsencrypt/live/nouscanvas.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/nouscanvas.com/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 }
 
+# HTTPS 单独处理 www：https://www. 重定向到 https://apex
 server {
-    if ($host = www.nouscanvas.com) {
-        return 301 https://$host$request_uri;
-    } # managed by Certbot
+    listen 443 ssl;
+    server_name www.nouscanvas.com;
 
+    ssl_certificate /etc/letsencrypt/live/nouscanvas.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/nouscanvas.com/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
-    if ($host = nouscanvas.com) {
-        return 301 https://$host$request_uri;
-    } # managed by Certbot
-
-
-    listen 80;
-    server_name nouscanvas.com www.nouscanvas.com;
-    return 404; # managed by Certbot
+    return 301 https://nouscanvas.com$request_uri;
 }
 ```
 
