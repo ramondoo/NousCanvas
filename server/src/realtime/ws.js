@@ -108,7 +108,13 @@ export function attachWebSocket(app) {
         const u = room && room.get(roomKey);
         if (u) {
           const sel = msg.selection;
-          u.selection = (sel && sel.nodeId) ? { nodeId: String(sel.nodeId).slice(0, 120), text: String(sel.text || '').slice(0, 80) } : null;
+          // `iid` is the instance the peer clicked (root, root#0, …); keep it so
+          // receivers can highlight that copy instead of the first matching one.
+          const iidRaw = String((sel && sel.iid) || '');
+          const iid = /^[A-Za-z0-9#_-]{1,120}$/.test(iidRaw) ? iidRaw : '';
+          u.selection = (sel && sel.nodeId)
+            ? { nodeId: String(sel.nodeId).slice(0, 120), iid, text: String(sel.text || '').slice(0, 80) }
+            : null;
           broadcastPresence(currentDoc);
         }
       } else if ((msg.type === 'yjs-sync' || msg.type === 'yjs-update') && currentDoc) {

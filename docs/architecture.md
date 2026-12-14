@@ -211,7 +211,7 @@ C→S  { type: "join", docId, clientId, color }
 S→C  { type: "welcome", clientId, connId, docId, role, user, revision }
 S→C  { type: "presence", docId, users: [{ clientId, userId, name, color, selection }] }
 
-C→S  { type: "presence", selection: { nodeId, text } | null }
+C→S  { type: "presence", selection: { nodeId, iid?, text } | null }
 C→S  { type: "yjs-sync",   update: "<base64 full state>", seq? }
 C→S  { type: "yjs-update", update: "<base64 delta>",      seq? }
 S→C  { type: "yjs-state",  docId, update: "<base64>", revision }
@@ -227,6 +227,7 @@ S→C  { type: "error", error }
 - 连接时必须已登录（Cookie）；`join` 校验文档成员关系，无权限关闭连接（4403）。
 - 浏览器连接还要通过 `Origin` 校验；消息上限 1 MiB，30s ping 清理半开连接。
 - presence 与 Yjs 分离：在线/选中仍是普通 JSON，没有使用 Yjs awareness。
+- 选中同时携带实例 id `iid`（`root` / `root#0#1` 这类由文档结构推导出的 id，跨客户端一致）：同一节点被引用后画布上有多个实例，接收方优先按 `iid` 画他人选中框，找不到（旧客户端、被折叠/过滤隐藏）再回退到按 `nodeId` 匹配的第一个可见实例。
 
 ### 5.2 同步流程
 

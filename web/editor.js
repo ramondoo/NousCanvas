@@ -494,16 +494,25 @@
       for (var ui = 0; ui < state.remoteUsers.length; ui++) {
         var ru = state.remoteUsers[ui];
         if (!ru.selection || !ru.selection.nodeId) continue;
-        for (var ri in L.pos) {
-          if (V.nodeOf[ri] !== ru.selection.nodeId) continue;
-          var rp = L.pos[ri];
-          ctx.setLineDash([]); ctx.lineWidth = 2; ctx.strokeStyle = ru.color || '#2563eb';
-          roundRect(rp.x - 3, rp.y - 3, rp.w + 6, rp.h + 6, 10); ctx.stroke();
-          ctx.fillStyle = ru.color || '#2563eb'; ctx.font = '10px -apple-system, sans-serif';
-          ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
-          ctx.fillText(ru.name || '', rp.x - 2, rp.y - 5);
-          break;
+        var sel = ru.selection;
+        // A node can appear more than once (its home instance plus every
+        // reference copy). Prefer the exact instance the peer selected; fall
+        // back to any visible instance of that node (old peers send no iid, or
+        // the selected instance may be hidden by collapse/filter/depth here).
+        var rIid = null;
+        if (sel.iid && L.pos[sel.iid] && V.nodeOf[sel.iid] === sel.nodeId) rIid = sel.iid;
+        if (!rIid) {
+          for (var ri in L.pos) {
+            if (V.nodeOf[ri] === sel.nodeId) { rIid = ri; break; }
+          }
         }
+        if (!rIid) continue;
+        var rp = L.pos[rIid];
+        ctx.setLineDash([]); ctx.lineWidth = 2; ctx.strokeStyle = ru.color || '#2563eb';
+        roundRect(rp.x - 3, rp.y - 3, rp.w + 6, rp.h + 6, 10); ctx.stroke();
+        ctx.fillStyle = ru.color || '#2563eb'; ctx.font = '10px -apple-system, sans-serif';
+        ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+        ctx.fillText(ru.name || '', rp.x - 2, rp.y - 5);
       }
     }
     if (state.dragTargetIid && L.pos[state.dragTargetIid]) {
@@ -3904,11 +3913,18 @@
   }
   function currentPresenceSelection() {
     var nid = state.selectedNodeId;
-    if (!nid || !state.doc || !state.doc.nodes[nid]) return { nodeId: null, text: null };
+    if (!nid || !state.doc || !state.doc.nodes[nid]) return { nodeId: null, iid: null, text: null };
     var t = state.doc.nodes[nid].text;
-    return { nodeId: nid, text: String(t == null ? '' : t) };
+    // Instance ids (root, root#0, root#1#0, …) derive from the document
+    // structure, so they match across clients; sending the selected iid lets
+    // peers highlight the exact copy (home node vs reference instance) clicked.
+    var iid = (state.selectedIid && state.view && state.view.nodeOf[state.selectedIid] === nid)
+      ? state.selectedIid : null;
+    return { nodeId: nid, iid: iid, text: String(t == null ? '' : t) };
   }
-  function presenceKey(sel) { return (sel && sel.nodeId) ? (sel.nodeId + '\u001f' + sel.text) : ''; }
+  function presenceKey(sel) {
+    return (sel && sel.nodeId) ? (sel.nodeId + '\u001f' + (sel.iid || '') + '\u001f' + sel.text) : '';
+  }
   function sendPresence() {
     if (!state.ws || state.ws.readyState !== 1) return;
     var sel = currentPresenceSelection();

@@ -53,9 +53,13 @@ await wait(350);
 const presence2 = a2.msgs.filter((m) => m.type === 'presence').pop();
 const usersAfterSameId = presence2 ? presence2.users.length : 0;
 
-b.ws.send(JSON.stringify({ type: 'presence', selection: { nodeId: 'n1', text: 'Node1' } }));
+b.ws.send(JSON.stringify({ type: 'presence', selection: { nodeId: 'n1', iid: 'root#1', text: 'Node1' } }));
 await wait(300);
-const selectionSeen = a.msgs.some((m) => m.type === 'presence' && m.users.some((u) => u.selection && u.selection.text === 'Node1'));
+const selectionSeen = a.msgs.some((m) => m.type === 'presence' && m.users.some((u) => u.selection && u.selection.text === 'Node1' && u.selection.iid === 'root#1'));
+// An iid that is not a plain structural id must be dropped, not rebroadcast.
+b.ws.send(JSON.stringify({ type: 'presence', selection: { nodeId: 'n1', iid: 'bad iid!', text: 'Node1' } }));
+await wait(300);
+const badIidDropped = a.msgs.some((m) => m.type === 'presence' && m.users.some((u) => u.selection && u.selection.nodeId === 'n1' && u.selection.iid === ''));
 
 const putRes = await fetch(BASE + '/api/documents/' + encodeURIComponent(docId) + '/content', {
   method: 'PUT',
@@ -68,7 +72,7 @@ const docA = a.msgs.filter((m) => m.type === 'doc').length;
 const docB = b.msgs.filter((m) => m.type === 'doc').length;
 const docA2 = a2.msgs.filter((m) => m.type === 'doc').length;
 
-console.log(JSON.stringify({ usersBefore, usersAfterSameId, selectionSeen, revision: put.revision, docA, docB, docA2 }));
-const ok = usersBefore >= 2 && usersAfterSameId === usersBefore && selectionSeen && typeof put.revision === 'number' && docA >= 1 && docB >= 1 && docA2 >= 1;
+console.log(JSON.stringify({ usersBefore, usersAfterSameId, selectionSeen, badIidDropped, revision: put.revision, docA, docB, docA2 }));
+const ok = usersBefore >= 2 && usersAfterSameId === usersBefore && selectionSeen && badIidDropped && typeof put.revision === 'number' && docA >= 1 && docB >= 1 && docA2 >= 1;
 a.ws.close(); a2.ws.close(); b.ws.close();
 process.exit(ok ? 0 : 1);
