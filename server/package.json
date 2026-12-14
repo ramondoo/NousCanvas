@@ -25,6 +25,7 @@
     "test:session": "node test/session-smoke.mjs",
     "test:cookie": "node test/cookie-secure-smoke.mjs",
     "test:hosts": "node test/host-smoke.mjs",
+    "test:nodes": "node test/nodes-smoke.mjs",
     "backup": "node scripts/backup.mjs",
     "restore:drill": "node scripts/restore-drill.mjs"
   },

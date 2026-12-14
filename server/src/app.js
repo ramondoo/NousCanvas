@@ -20,6 +20,7 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerDocumentRoutes } from './routes/documents.js';
 import { registerFeedbackRoutes } from './routes/feedback.js';
 import { registerGuestRoutes } from './routes/guest.js';
+import { registerNodeRoutes } from './routes/nodes.js';
 import { registerOAuthRoutes } from './routes/oauth.js';
 import { registerSystemRoutes } from './routes/system.js';
 import { registerSnapshotRoutes } from './routes/snapshots.js';
@@ -70,6 +71,7 @@ export async function createApp() {
   registerOAuthRoutes(app);
   registerGuestRoutes(app);
   registerDocumentRoutes(app);
+  registerNodeRoutes(app);
   registerSnapshotRoutes(app);
   registerFeedbackRoutes(app);
   registerAiRoutes(app);

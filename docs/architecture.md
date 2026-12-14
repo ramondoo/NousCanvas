@@ -418,6 +418,9 @@ POST /api/documents/:docId/snapshots/:id/restore   恢复该快照（见 7.5）
   DELETE /api/documents/:docId
   GET    /api/documents/:docId/content
   PUT    /api/documents/:docId/content
+  POST   /api/documents/:docId/nodes           节点级新增（见 9.1）
+  PATCH  /api/documents/:docId/nodes/:nodeId   节点级修改/移动（见 9.1）
+  DELETE /api/documents/:docId/nodes/:nodeId   删除节点及其子树（见 9.1）
   GET    /api/documents/:docId/members
   POST   /api/documents/:docId/invites
       已有账号直接加入；未注册则记录邀请 + 发邀请邮件，返回 invitePath / emailSent
@@ -455,6 +458,25 @@ AI
       开发环境无 SMTP 时返回 devVerificationUrl（同时写入 outbox）
 ```
 
+### 9.1 节点级修改（HTTP nodes API）
+
+面向脚本、自动化与导入工具的节点级 CRUD，不替换整份文档；鉴权与 `PUT /content` 相同（会话 cookie + 文档成员）。
+
+```text
+POST   /api/documents/:docId/nodes            新增子节点（201）
+         body { parentId, text, index?, id?, tags?, refs?, post?, collapsed? }
+PATCH  /api/documents/:docId/nodes/:nodeId    修改字段与/或移动节点（200）
+         body 任意子集 { text, post, tags, refs, collapsed, parentId, index }
+DELETE /api/documents/:docId/nodes/:nodeId    删除节点及其子树（200，返回 deleted[]）
+```
+
+- 字段：`parentId` 必须是已有节点；`children` 表示所有权（子节点 `parentId`），`refs` 是引用边（DAG，不改变 `parentId`）；`collapsed` 为布尔；`tags` 接受数组或逗号分隔字符串并去重；`refs` 必须是已有节点 id、去重、禁止自引用和成环；`index` 为插入/重排位置（`0..len`）。
+- 响应：`{ ok: true, node, revision, updatedAt }`（DELETE 为 `{ ok, deleted, revision, updatedAt }`）；错误为 `{ error, code }`：400（`invalid_text` / `invalid_post` / `invalid_tags` / `invalid_refs` / `invalid_collapsed` / `invalid_parent` / `invalid_index` / `invalid_id` / `unknown_field` / `invalid_body` / `ref_cycle` / `cycle`）、404（`node_not_found` / `parent_not_found` / `document_not_found`）、409（`duplicate_id` / `root_immovable` / `root_not_deletable` / `node_limit`）、413（`document_too_large`）。
+- 删除是子树级的（只沿 `children` 递归，`refs` 不拥有节点），同时从所有剩余节点的 `children`/`refs` 中清掉被删 id；根节点不可移动、不可删除。
+- 写入复用 `saveDocumentContent`：先取最新视图（内存 Y.Doc 优先，否则 DB），改完校验 `validDocContent` 与 8 MiB JSON 上限，再更新 DB revision、同步服务器 Y.Doc 并广播 `yjs-update` + `doc`，与 `PUT /content` 是同一条持久化/协作路径；可选请求头 `X-Client-Id` / `X-Conn-Id` 透传给广播，用于抑制发起连接自己的 echo。
+- 并发语义：读-改-写（last-write-wins）作用在当前文档投影上；与编辑器 WS 同时修改同一节点时后写覆盖；暂无 ETag / If-Match 条件写或批量原子事务（需要时可在 `services/nodes.js` 之上加批量入口）。
+- 分层：纯树规则在 `server/src/lib/document-model.js`（无 I/O，可单测）；读取/持久化/广播在 `server/src/services/nodes.js`；HTTP 鉴权与状态码映射只在 `server/src/routes/nodes.js`。
+
 ## 10. 资源限额与限流
 
 | 限额 | 值 |
@@ -487,6 +509,7 @@ npm run test:invite     # 验证/邀请邮件语言、邀请链接解析、注�
 npm run test:landing    # 首页、/editor、/try 与登录后入口
 npm run test:uploads    # 上传/删除、启动对账、未引用文件移入 orphans
 npm run test:snapshots  # 快照提交/列表/详情/恢复、WS 事件、恢复后旧增量被丢弃
+npm run test:nodes      # 节点级 HTTP API：增/改/移动/删子树、引用清理、环与根保护、权限
 npm run test:session    # cookie 属性、每账号会话上限、过期会话扫描
 npm run test:feedback   # 反馈提交、沙盒限流、管理员清单与游标分页
 npm run test:health     # liveness/readiness/capabilities，只读目录时 ready 503
@@ -510,3 +533,4 @@ NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:crdt
 - 帖子编辑器尚未与 `Y.Text` 双向绑定；远端改动正在编辑的帖子时需重开。
 - 离线缓存用 localStorage，大文档后续应换 IndexedDB。
 - 只提供多文档 API；没有单文档兼容接口，也没有旧数据迁移层。
+- HTTP 节点 API 是读-改-写（同一节点与 WS 并发编辑时 last-write-wins），没有条件写（ETag/If-Match）或批量原子事务；批量导入需多次调用或自行用 `PUT /content` 整篇替换。
