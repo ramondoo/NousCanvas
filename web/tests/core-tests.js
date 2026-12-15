@@ -412,6 +412,16 @@
   eq(same.stats.total, 0, 'identical docs no changes');
   eq(same.entries.length, 0, 'identical docs empty entries');
 
+  // ---- auto wrap for long node labels ----
+  var wOf = function (s) { return s.length * 10; };
+  eq(MM.wrapTextLines('abcdefghij', 50, wOf).join('|'), 'abcde|fghij', 'wrap: latin word splits at width');
+  eq(MM.wrapTextLines('hello world', 60, wOf).join('|'), 'hello|world', 'wrap: breaks at space');
+  eq(MM.wrapTextLines('中文很长的一段文字', 40, wOf).join('|'), '中文很长|的一段文|字', 'wrap: cjk wraps per char');
+  eq(MM.wrapTextLines('a\n\nbc', 100, wOf).join('|'), 'a||bc', 'wrap: explicit newlines preserved');
+  eq(MM.wrapTextLines('', 50, wOf).length, 1, 'wrap: empty text is one empty line');
+  eq(MM.wrapTextLines('x', 1, wOf).join('|'), 'x', 'wrap: single char never loops');
+  ok(MM.approxMeasure(new Array(81).join('a'), []).h > MM.approxMeasure('abc', []).h, 'wrap: long label measured taller');
+
   // ---- performance ----
 
 

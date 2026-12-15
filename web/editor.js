@@ -214,11 +214,23 @@
     });
   }
 
+  // Node label metrics shared by measuring (layout) and drawing. Long text wraps
+  // automatically inside the node's max width instead of overflowing the box.
+  var NODE_FONT = '13px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+  var NODE_MAX_W = 320;
+  var NODE_TEXT_W = NODE_MAX_W - 28;
+  function wrapNodeLines(text) {
+    ctx.save();
+    ctx.font = NODE_FONT;
+    var lines = MM.wrapTextLines(text, NODE_TEXT_W, function (s) { return ctx.measureText(s).width; });
+    ctx.restore();
+    return lines;
+  }
   function makeMeasurer() {
     return function (text, tags) {
-      var lines = String(text == null ? '' : text).split('\n');
+      var lines = wrapNodeLines(text);
       ctx.save();
-      ctx.font = '13px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.font = NODE_FONT;
       var maxW = 0;
       for (var i = 0; i < lines.length; i++) maxW = Math.max(maxW, ctx.measureText(lines[i]).width);
       var tagList = MM.normalizeTags(tags);
@@ -228,7 +240,7 @@
         tagW = ctx.measureText(tagList.join(' · ')).width;
       }
       ctx.restore();
-      return { w: Math.max(44, Math.min(320, Math.max(maxW, tagW) + 28)), h: lines.length * 20 + 16 + (tagList.length ? 15 : 0) };
+      return { w: Math.max(44, Math.min(NODE_MAX_W, Math.max(maxW, tagW) + 28)), h: lines.length * 20 + 16 + (tagList.length ? 15 : 0) };
     };
   }
 
@@ -452,7 +464,7 @@
       ctx.stroke();
       ctx.setLineDash([]);
 
-      var lines = String(node.text).split('\n');
+      var lines = wrapNodeLines(node.text);
       var tagList = MM.nodeTags(node);
       var contentH = lines.length * 20 + (tagList.length ? 15 : 0);
       var contentTop = p.cy - contentH / 2;

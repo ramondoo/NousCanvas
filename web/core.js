@@ -16,8 +16,54 @@ var MM = (function () {
   // ----------------------------- Measurement -----------------------------
   var CHAR_W = 8, LINE_H = 20, PAD_X = 14, PAD_Y = 8, MIN_W = 44, MAX_TEXT_W = 260;
   var TAG_LINE_H = 15, TAG_CHAR_W = 6;
+
+  // Greedy line wrapping for node labels. Explicit `\n` starts a new paragraph;
+  // inside a paragraph a line breaks at spaces (Latin words stay intact unless
+  // one word alone is wider than `maxWidth`) and between any characters when a
+  // CJK character would overflow. `widthOf(line)` returns the rendered width.
+  function wrapTextLines(text, maxWidth, widthOf) {
+    var max = Number(maxWidth);
+    if (!(max > 0)) max = Infinity;
+    var measure = typeof widthOf === 'function' ? widthOf : function (s) { return s.length * CHAR_W; };
+    var out = [];
+    var paragraphs = String(text == null ? '' : text).split('\n');
+    for (var pi = 0; pi < paragraphs.length; pi++) {
+      var chars = Array.from(paragraphs[pi]);
+      if (!chars.length) { out.push(''); continue; }
+      var line = '';
+      for (var i = 0; i < chars.length; i++) {
+        var ch = chars[i];
+        if (ch === '\r') continue;
+        if (line && measure(line + ch) > max) {
+          if (ch === ' ') { out.push(line); line = ''; continue; }
+          var sp = line.lastIndexOf(' ');
+          if (sp > 0) {
+            var head = line.slice(0, sp);
+            var tail = line.slice(sp + 1);
+            out.push(head);
+            if (measure(tail + ch) > max) {
+              if (tail) out.push(tail);
+              line = ch;
+            } else {
+              line = tail + ch;
+            }
+          } else {
+            out.push(line);
+            line = ch;
+          }
+        } else {
+          line += ch;
+        }
+      }
+      out.push(line);
+    }
+    return out;
+  }
+
   function approxMeasure(text, tags) {
-    var s = String(text == null ? '' : text), lines = s.split('\n'), w = 0;
+    var s = String(text == null ? '' : text);
+    var lines = wrapTextLines(s, MAX_TEXT_W, function (line) { return line.length * CHAR_W; });
+    var w = 0;
     for (var i = 0; i < lines.length; i++) { var lw = lines[i].length * CHAR_W; if (lw > w) w = lw; }
     var tagList = normalizeTags(tags), tagW = 0;
     if (tagList.length) tagW = tagList.join(' · ').length * TAG_CHAR_W;
@@ -960,7 +1006,7 @@ var MM = (function () {
   }
 
   return {
-    measure: measure, approxMeasure: approxMeasure, setMeasurer: setMeasurer,
+    measure: measure, approxMeasure: approxMeasure, setMeasurer: setMeasurer, wrapTextLines: wrapTextLines,
     makeDoc: makeDoc, makeNode: makeNode, generateTree: generateTree,
     addReference: addReference, wouldCreateCycle: wouldCreateCycle, normalSubtreeSize: normalSubtreeSize,
     searchNodes: searchNodes, searchNodesAdvanced: searchNodesAdvanced,
