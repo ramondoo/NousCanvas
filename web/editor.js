@@ -68,6 +68,12 @@
   var crumbEl = document.getElementById('crumb');
   var hudEl = document.getElementById('hud');
   var menuEl = document.getElementById('ctxmenu');
+  var sheetBackdropEl = document.getElementById('sheetBackdrop');
+  var quickbarEl = document.getElementById('quickbar');
+  // Touch devices get the selected-node quick bar and bottom action sheets.
+  if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+    document.documentElement.classList.add('touch-ui');
+  }
   var dpr = 1, fps = 0;
   // Last canvas size, used to rescale the camera when the window changes size.
   var lastCanvasW = 0, lastCanvasH = 0;
@@ -404,6 +410,48 @@
       var ps = currentPresenceSelection();
       if (presenceKey(ps) !== (state.lastPresenceKey || '')) sendPresence();
     }
+    syncQuickbar();
+  }
+
+  // ---------------------- touch quick action bar ----------------------
+  // Touch devices get a bottom bar with the most common node actions while a
+  // node is selected (desktop keeps the menu bar and keyboard shortcuts).
+  var quickbarBuilt = false;
+  function ensureQuickbar() {
+    if (!quickbarEl || quickbarBuilt) return;
+    quickbarBuilt = true;
+    var defs = [
+      ['qbRename', '重命名', function () { startRename(); }],
+      ['qbChild', '子节点', function () { addChildToSelected(); }],
+      ['qbSibling', '同级', function () { addSiblingToSelected(); }],
+      ['qbDelete', '删除', function () { deleteSelected(); }],
+      ['qbMore', '更多…', function () {
+        if (state.selectedIid) showSheet(buildNodeMenu(state.selectedIid));
+      }]
+    ];
+    for (var i = 0; i < defs.length; i++) {
+      (function (def) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.id = def[0];
+        b.textContent = T(def[1]);
+        b.addEventListener('click', function (ev) { ev.stopPropagation(); def[2](); });
+        quickbarEl.appendChild(b);
+      })(defs[i]);
+    }
+  }
+  function syncQuickbar() {
+    if (!quickbarEl) return;
+    var touchUi = document.documentElement.classList.contains('touch-ui');
+    var show = touchUi && canvasReady() && !state.readOnly && !!state.selectedIid && !state.editingInput;
+    if (!show) { quickbarEl.hidden = true; return; }
+    ensureQuickbar();
+    var isRoot = state.selectedNodeId === state.doc.rootId;
+    var sibling = document.getElementById('qbSibling');
+    var del = document.getElementById('qbDelete');
+    if (sibling) sibling.disabled = isRoot;
+    if (del) del.disabled = isRoot;
+    quickbarEl.hidden = false;
   }
 
   // ------------------------------ drawing ------------------------------
@@ -738,9 +786,152 @@
   });
   canvas.addEventListener('gestureend', function (e) { e.preventDefault(); });
 
+  // ---------------------- touch: pan / tap / pinch ----------------------
+  // Mobile browsers fire touch events instead of the mouse events above (and
+  // #c sets touch-action: none so the page does not scroll either). One finger
+  // drags the canvas, a tap selects a node (double tap focuses its branch),
+  // two fingers pinch-zoom around their midpoint.
+  var touchState = null;
+  var lastTap = { at: 0, iid: null };
+  function touchZoomAt(clientX, clientY, factor) {
+    var rect = canvas.getBoundingClientRect();
+    zoomAt(clientX - rect.left, clientY - rect.top, factor);
+  }
+  var LONG_PRESS_MS = 480;
+  function cancelLongPress(ts) {
+    if (ts && ts.longTimer) { clearTimeout(ts.longTimer); ts.longTimer = null; }
+  }
+  // A long press without movement opens the same node menu a right click does,
+  // as a bottom action sheet (the browser context menu is unreliable on touch).
+  function openLongPressMenu(ts) {
+    if (!canvasReady()) return;
+    var rect = canvas.getBoundingClientRect();
+    var w = screenToWorld(ts.startX - rect.left, ts.startY - rect.top);
+    var hit = MM.hitTest(state.layoutResult, w.x, w.y);
+    if (hit) {
+      setSelOnly(hit);
+      recordVisit(state.view.nodeOf[hit], hit);
+      updateHUD();
+      showSheet(buildNodeMenu(hit));
+    } else {
+      showSheet(buildCanvasMenu());
+    }
+    if (navigator.vibrate) { try { navigator.vibrate(10); } catch (e) {} }
+  }
+  function beginPinch(e) {
+    if (touchState) cancelLongPress(touchState);
+    var t0 = e.touches[0], t1 = e.touches[1];
+    touchState = {
+      mode: 'pinch',
+      dist: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1,
+      midX: (t0.clientX + t1.clientX) / 2,
+      midY: (t0.clientY + t1.clientY) / 2,
+      moved: true
+    };
+    canvas.classList.add('dragging');
+  }
+  canvas.addEventListener('touchstart', function (e) {
+    if (!e.touches.length) return;
+    e.preventDefault(); // also suppresses the synthetic mouse events after a tap
+    document.documentElement.classList.add('touch-ui');
+    hideMenu();
+    if (state.editingInput) state.editingInput.blur();
+    if (!canvasReady()) { touchState = null; return; }
+    if (e.touches.length >= 2) { beginPinch(e); return; }
+    var t = e.touches[0];
+    touchState = {
+      mode: 'pan', startX: t.clientX, startY: t.clientY, lastX: t.clientX, lastY: t.clientY,
+      startTime: now(), moved: false, longTimer: null
+    };
+    var ts = touchState;
+    ts.longTimer = setTimeout(function () {
+      ts.longTimer = null;
+      if (!touchState || touchState !== ts || ts.moved) return;
+      ts.mode = 'menu';
+      canvas.classList.remove('dragging');
+      openLongPressMenu(ts);
+    }, LONG_PRESS_MS);
+  }, { passive: false });
+  canvas.addEventListener('touchmove', function (e) {
+    if (!touchState || !e.touches.length) return;
+    e.preventDefault();
+    if (touchState.mode === 'menu') return;
+    if (touchState.mode === 'pinch' && e.touches.length >= 2) {
+      var t0 = e.touches[0], t1 = e.touches[1];
+      var dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || touchState.dist;
+      var midX = (t0.clientX + t1.clientX) / 2;
+      var midY = (t0.clientY + t1.clientY) / 2;
+      state.camera.tx += midX - touchState.midX;
+      state.camera.ty += midY - touchState.midY;
+      if (touchState.dist > 0) touchZoomAt(midX, midY, dist / touchState.dist);
+      touchState.dist = dist || 1; touchState.midX = midX; touchState.midY = midY;
+      return;
+    }
+    if (touchState.mode === 'pan' && e.touches.length === 1) {
+      var t = e.touches[0];
+      if (!touchState.moved && (Math.abs(t.clientX - touchState.startX) + Math.abs(t.clientY - touchState.startY) > 6)) {
+        touchState.moved = true;
+        cancelLongPress(touchState);
+        canvas.classList.add('dragging');
+      }
+      if (touchState.moved) {
+        state.camera.tx += t.clientX - touchState.lastX;
+        state.camera.ty += t.clientY - touchState.lastY;
+      }
+      touchState.lastX = t.clientX; touchState.lastY = t.clientY;
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchend', function (e) {
+    if (!touchState) return;
+    e.preventDefault();
+    cancelLongPress(touchState);
+    if (e.touches.length >= 2) { beginPinch(e); return; }
+    if (e.touches.length === 1) {
+      // One finger lifted after a pinch: keep panning with the remaining one.
+      var rest = e.touches[0];
+      touchState = {
+        mode: 'pan', startX: rest.clientX, startY: rest.clientY, lastX: rest.clientX, lastY: rest.clientY,
+        startTime: now(), moved: true, longTimer: null
+      };
+      return;
+    }
+    var wasTap = touchState.mode === 'pan' && !touchState.moved;
+    var tapX = touchState.startX, tapY = touchState.startY;
+    touchState = null;
+    canvas.classList.remove('dragging');
+    if (!wasTap || !canvasReady()) return;
+    var rect = canvas.getBoundingClientRect();
+    var w = screenToWorld(tapX - rect.left, tapY - rect.top);
+    var hit = MM.hitTest(state.layoutResult, w.x, w.y);
+    if (!hit) { setSelOnly(null); updateHUD(); return; }
+    var hitNodeId = state.view.nodeOf[hit];
+    var at = now();
+    if (lastTap.iid === hit && at - lastTap.at < 350) {
+      // Double tap mirrors desktop double click: focus the branch.
+      lastTap = { at: 0, iid: null };
+      setFocus(hit);
+      return;
+    }
+    lastTap = { at: at, iid: hit };
+    setSelOnly(hit);
+    recordVisit(hitNodeId, hit);
+    updateHUD();
+  }, { passive: false });
+  canvas.addEventListener('touchcancel', function () {
+    if (touchState) cancelLongPress(touchState);
+    touchState = null;
+    state.box = null; state.dragDrop = null; state.dragTargetIid = null;
+    canvas.classList.remove('dragging');
+  });
+
   // --------------------------- context menu ---------------------------
-  function hideMenu() { menuEl.hidden = true; menuEl.innerHTML = ''; }
-  function showMenu(clientX, clientY, items) {
+  function hideMenu() {
+    menuEl.hidden = true;
+    menuEl.innerHTML = '';
+    menuEl.classList.remove('sheet');
+    if (sheetBackdropEl) sheetBackdropEl.hidden = true;
+  }
+  function fillMenu(items) {
     menuEl.innerHTML = '';
     for (var i = 0; i < items.length; i++) {
       (function (it) {
@@ -753,6 +944,11 @@
         menuEl.appendChild(d);
       })(items[i]);
     }
+  }
+  function showMenu(clientX, clientY, items) {
+    fillMenu(items);
+    menuEl.classList.remove('sheet');
+    if (sheetBackdropEl) sheetBackdropEl.hidden = true;
     menuEl.hidden = false;
     menuEl.style.left = '0px'; menuEl.style.top = '0px';
     var r = menuEl.getBoundingClientRect();
@@ -762,6 +958,24 @@
     if (x < 8) x = 8;
     if (y < 8) y = 8;
     menuEl.style.left = x + 'px'; menuEl.style.top = y + 'px';
+  }
+  // Bottom action sheet for touch: same items, thumb-sized rows, modal backdrop.
+  function showSheet(items) {
+    fillMenu(items);
+    menuEl.classList.add('sheet');
+    menuEl.style.left = ''; menuEl.style.top = '';
+    menuEl.hidden = false;
+    if (sheetBackdropEl) sheetBackdropEl.hidden = false;
+  }
+  if (sheetBackdropEl) {
+    sheetBackdropEl.addEventListener('click', function () { hideMenu(); });
+  }
+  // Items for a long-press / right-click on empty canvas.
+  function buildCanvasMenu() {
+    var items = [{ header: true, label: T('画布') }, { label: T('适配视图'), action: fitView }];
+    if (state.focusInstanceId) items.push({ label: T('返回全部'), action: function () { setFocus(null); } });
+    if (state.readOnly) items.push({ label: T('返回当前文档'), action: exitPreview });
+    return items;
   }
   // Home instance of a node (via normal parent chain from root).
   function findHomeInstance(nodeId) { return MM.findHomeInstance(state.doc, state.instTree, nodeId); }
@@ -828,10 +1042,7 @@
       setSelOnly(hit); updateHUD();
       showMenu(e.clientX, e.clientY, buildNodeMenu(hit));
     } else {
-      var items = [{ header: true, label: T('画布') }, { label: T('适配视图'), action: fitView }];
-      if (state.focusInstanceId) items.push({ label: T('返回全部'), action: function () { setFocus(null); } });
-      if (state.readOnly) items.push({ label: T('返回当前文档'), action: exitPreview });
-      showMenu(e.clientX, e.clientY, items);
+      showMenu(e.clientX, e.clientY, buildCanvasMenu());
     }
   });
   document.addEventListener('mousedown', function (e) { if (!menuEl.contains(e.target)) hideMenu(); });
@@ -1101,6 +1312,24 @@
     layer.style.transform = 'translate(' + state.camera.tx + 'px,' + state.camera.ty + 'px) scale(' + state.camera.scale + ')';
     layer.scrollLeft = 0; layer.scrollTop = 0;
   }
+  // On phones the virtual keyboard covers the lower half of the viewport: pan
+  // the camera so the inline input stays in the still-visible upper part.
+  function panNodeIntoViewForEdit(iid) {
+    if (!state.layoutResult || !state.layoutResult.pos) return;
+    var p = state.layoutResult.pos[iid];
+    if (!p) return;
+    var c = state.camera;
+    var vw = canvas.clientWidth || window.innerWidth;
+    var vh = canvas.clientHeight || window.innerHeight;
+    var sx = p.x * c.scale + c.tx, sy = p.y * c.scale + c.ty;
+    var sw = p.w * c.scale, sh = p.h * c.scale;
+    var margin = 12, topSafe = 56, bottomSafe = vh * 0.5;
+    if (sx < margin) c.tx += margin - sx;
+    else if (sx + sw > vw - margin) c.tx -= (sx + sw) - (vw - margin);
+    if (sy < topSafe) c.ty += topSafe - sy;
+    else if (sy + sh > bottomSafe) c.ty -= (sy + sh) - bottomSafe;
+    positionEditor();
+  }
   function startRename() {
     if (state.readOnly || state.editingInput || !state.selectedIid) return;
     if (!canvasReady()) return;
@@ -1118,12 +1347,14 @@
     layer.appendChild(inp);
     state.editingInput = inp; state.editingIid = iid;
     positionEditor();
+    syncQuickbar();
     var done = false;
     function finish(save) {
       if (done) return; done = true;
       var val = inp.value;
       if (inp.parentNode) inp.parentNode.removeChild(inp);
       state.editingInput = null; state.editingIid = null;
+      syncQuickbar();
       if (save && val !== node.text) {
         var before = MM.cloneDoc(state.doc);
         MM.setText(state.doc, nodeId, val);
@@ -1146,6 +1377,7 @@
     inp.addEventListener('blur', function () { finish(true); });
     try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); }
     inp.select();
+    if (document.documentElement.classList.contains('touch-ui')) panNodeIntoViewForEdit(iid);
     requestAnimationFrame(positionEditor);
   }
 

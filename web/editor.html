@@ -177,6 +177,23 @@
   .ctxmenu .item.disabled:hover { background: transparent; }
   .ctxmenu .item.checked { color: var(--accent); font-weight: 600; }
   .ctxmenu .sep { height: 1px; background: var(--line); margin: 4px 2px; }
+  /* Touch UI: the same menu markup becomes a bottom action sheet on phones. */
+  .ctxmenu.sheet { left: 8px; right: 8px; top: auto; bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    min-width: 0; max-height: 72vh; overflow-y: auto; border-radius: 14px; padding: 8px;
+    box-shadow: 0 -8px 30px rgba(15,23,42,.22); }
+  .ctxmenu.sheet .item { padding: 13px 14px; font-size: 15px; white-space: normal; }
+  .ctxmenu.sheet .sep { margin: 6px 4px; }
+  .sheet-backdrop { position: fixed; inset: 0; z-index: 49; background: rgba(15,23,42,.35); }
+  .sheet-backdrop[hidden] { display: none; }
+  .quickbar { position: fixed; left: 50%; transform: translateX(-50%);
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 40; display: none;
+    gap: 6px; padding: 6px; background: #fff; border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 8px 24px rgba(15,23,42,.18); max-width: calc(100vw - 16px); }
+  .quickbar[hidden] { display: none !important; }
+  html.touch-ui .quickbar:not([hidden]) { display: flex; }
+  .quickbar button { padding: 8px 12px; font-size: 14px; white-space: nowrap; }
+  html.touch-ui .presence,
+  html.touch-ui .visit { bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
   button:disabled { opacity: .45; cursor: not-allowed; }
   .edit-layer { position: fixed; z-index: 40; pointer-events: none; transform-origin: 0 0; overflow: visible; }
   .edit-layer .inline-edit { position: absolute; box-sizing: border-box; border: 2px solid var(--accent);
@@ -501,6 +518,8 @@
   <canvas id="c"></canvas>
 </div>
   <div id="ctxmenu" class="ctxmenu" hidden></div>
+  <div id="sheetBackdrop" class="sheet-backdrop" hidden></div>
+  <div id="quickbar" class="quickbar" hidden></div>
   <div id="aiPanel" class="ai-side" hidden>
     <div class="ai-side-head">
       <span class="ai-side-title" data-i18n="AI 助手">AI 助手</span>

@@ -474,6 +474,10 @@
     '确定删除「{name}」？此操作不可恢复，会同时删除快照、成员和附件。':
       'Delete “{name}”? This cannot be undone and also removes snapshots, members and attachments.',
     '删除': 'Delete',
+    '重命名': 'Rename',
+    '子节点': 'Child',
+    '同级': 'Sibling',
+    '更多…': 'More…',
     '删除文档': 'Delete document',
     '拥有者': 'Owner',
     '成员': 'Member',
