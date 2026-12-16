@@ -177,13 +177,13 @@
   .ctxmenu .item.disabled:hover { background: transparent; }
   .ctxmenu .item.checked { color: var(--accent); font-weight: 600; }
   .ctxmenu .sep { height: 1px; background: var(--line); margin: 4px 2px; }
-  /* Touch UI: the same menu markup becomes a bottom action sheet on phones. */
-  .ctxmenu.sheet { left: 8px; right: 8px; top: auto; bottom: calc(8px + env(safe-area-inset-bottom, 0px));
-    min-width: 0; max-height: 72vh; overflow-y: auto; border-radius: 14px; padding: 8px;
-    box-shadow: 0 -8px 30px rgba(15,23,42,.22); }
-  .ctxmenu.sheet .item { padding: 13px 14px; font-size: 15px; white-space: normal; }
-  .ctxmenu.sheet .sep { margin: 6px 4px; }
-  .sheet-backdrop { position: fixed; inset: 0; z-index: 49; background: rgba(15,23,42,.35); }
+  /* Touch UI: the same menu markup with thumb-sized rows, anchored below the node. */
+  .ctxmenu.touch-menu { min-width: 0; max-width: calc(100vw - 16px); max-height: 70vh; overflow-y: auto;
+    border-radius: 12px; padding: 6px; box-shadow: 0 8px 28px rgba(15,23,42,.22); }
+  .ctxmenu.touch-menu .item { padding: 12px 14px; font-size: 15px; white-space: normal; }
+  .ctxmenu.touch-menu .sep { margin: 5px 3px; }
+  /* Transparent tap-catcher: closes an anchored touch menu without acting on the canvas. */
+  .sheet-backdrop { position: fixed; inset: 0; z-index: 49; background: transparent; }
   .sheet-backdrop[hidden] { display: none; }
   .quickbar { position: fixed; left: 50%; transform: translateX(-50%);
     bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 40; display: none;

@@ -426,7 +426,7 @@
       ['qbSibling', '同级', function () { addSiblingToSelected(); }],
       ['qbDelete', '删除', function () { deleteSelected(); }],
       ['qbMore', '更多…', function () {
-        if (state.selectedIid) showSheet(buildNodeMenu(state.selectedIid));
+        if (state.selectedIid) showSheet(buildNodeMenu(state.selectedIid), iidClientRect(state.selectedIid));
       }]
     ];
     for (var i = 0; i < defs.length; i++) {
@@ -812,9 +812,9 @@
       setSelOnly(hit);
       recordVisit(state.view.nodeOf[hit], hit);
       updateHUD();
-      showSheet(buildNodeMenu(hit));
+      showSheet(buildNodeMenu(hit), iidClientRect(hit));
     } else {
-      showSheet(buildCanvasMenu());
+      showSheet(buildCanvasMenu(), { x: ts.startX, y: ts.startY });
     }
     if (navigator.vibrate) { try { navigator.vibrate(10); } catch (e) {} }
   }
@@ -928,7 +928,8 @@
   function hideMenu() {
     menuEl.hidden = true;
     menuEl.innerHTML = '';
-    menuEl.classList.remove('sheet');
+    menuEl.classList.remove('sheet', 'touch-menu');
+    menuEl.style.maxHeight = '';
     if (sheetBackdropEl) sheetBackdropEl.hidden = true;
   }
   function fillMenu(items) {
@@ -947,7 +948,8 @@
   }
   function showMenu(clientX, clientY, items) {
     fillMenu(items);
-    menuEl.classList.remove('sheet');
+    menuEl.classList.remove('sheet', 'touch-menu');
+    menuEl.style.maxHeight = '';
     if (sheetBackdropEl) sheetBackdropEl.hidden = true;
     menuEl.hidden = false;
     menuEl.style.left = '0px'; menuEl.style.top = '0px';
@@ -959,12 +961,65 @@
     if (y < 8) y = 8;
     menuEl.style.left = x + 'px'; menuEl.style.top = y + 'px';
   }
-  // Bottom action sheet for touch: same items, thumb-sized rows, modal backdrop.
-  function showSheet(items) {
+  // Client-space rectangle of a layout instance (used to anchor touch menus).
+  function iidClientRect(iid) {
+    var p = state.layoutResult && state.layoutResult.pos && state.layoutResult.pos[iid];
+    if (!p) return null;
+    var r = canvas.getBoundingClientRect();
+    var c = state.camera;
+    return {
+      left: r.left + p.x * c.scale + c.tx,
+      top: r.top + p.y * c.scale + c.ty,
+      width: p.w * c.scale,
+      height: p.h * c.scale
+    };
+  }
+  // Touch menu: thumb-sized rows anchored just below the node (or above when the
+  // lower half is too tight, e.g. near the bottom edge / virtual keyboard).
+  // `anchor` is a rect from iidClientRect, or a point { x, y } for empty canvas.
+  function showSheet(items, anchor) {
     fillMenu(items);
-    menuEl.classList.add('sheet');
-    menuEl.style.left = ''; menuEl.style.top = '';
+    menuEl.classList.add('touch-menu');
+    menuEl.classList.remove('sheet');
+    menuEl.style.left = '0px'; menuEl.style.top = '0px';
+    menuEl.style.maxHeight = '';
     menuEl.hidden = false;
+    var r = menuEl.getBoundingClientRect();
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var gap = 6, margin = 8;
+    var x, y;
+    if (anchor && typeof anchor.width === 'number') {
+      var belowY = anchor.top + anchor.height + gap;
+      var aboveY = anchor.top - gap;
+      var spaceBelow = vh - margin - belowY;
+      var spaceAbove = aboveY - margin;
+      if (spaceBelow >= r.height) {
+        y = belowY;
+      } else if (spaceAbove >= r.height) {
+        y = aboveY - r.height;
+      } else {
+        // Neither side fits the full menu: pick the roomier side and cap the
+        // height there (it scrolls) instead of clamping on top of the node.
+        var useBelow = spaceBelow >= spaceAbove;
+        var room = Math.max(120, Math.floor(useBelow ? spaceBelow : spaceAbove));
+        menuEl.style.maxHeight = room + 'px';
+        r = menuEl.getBoundingClientRect();
+        y = useBelow ? belowY : aboveY - r.height;
+      }
+      x = anchor.left + anchor.width / 2 - r.width / 2;
+    } else {
+      x = anchor && typeof anchor.x === 'number' ? anchor.x - r.width / 2 : vw / 2;
+      y = anchor && typeof anchor.y === 'number' ? anchor.y + gap : vh / 2;
+      if (y + r.height > vh - margin) {
+        var up = (anchor && typeof anchor.y === 'number' ? anchor.y : vh / 2) - gap - r.height;
+        if (up >= margin) y = up;
+      }
+    }
+    if (x + r.width > vw - margin) x = vw - r.width - margin;
+    if (x < margin) x = margin;
+    if (y + r.height > vh - margin) y = vh - r.height - margin;
+    if (y < margin) y = margin;
+    menuEl.style.left = x + 'px'; menuEl.style.top = y + 'px';
     if (sheetBackdropEl) sheetBackdropEl.hidden = false;
   }
   if (sheetBackdropEl) {
