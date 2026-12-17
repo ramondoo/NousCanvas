@@ -415,14 +415,58 @@
     var overflow = crumbEl.scrollWidth > crumbEl.clientWidth + 1;
     btn.hidden = !(parent && overflow);
   }
+  // Drag-to-scroll for the breadcrumb on mouse/pen (touch uses native horizontal
+  // panning). A drag beyond a few pixels suppresses the click on the segment.
+  var crumbDrag = null, crumbDragged = false, suppressCrumbClick = false;
+  crumbEl.addEventListener('pointerdown', function (e) {
+    if (e.pointerType === 'touch' || e.button !== 0) return;
+    crumbDrag = { id: e.pointerId, x: e.clientX, left: crumbEl.scrollLeft };
+    crumbDragged = false;
+  });
+  crumbEl.addEventListener('pointermove', function (e) {
+    if (!crumbDrag || e.pointerId !== crumbDrag.id) return;
+    var dx = e.clientX - crumbDrag.x;
+    if (!crumbDragged && Math.abs(dx) > 3) {
+      crumbDragged = true;
+      crumbEl.classList.add('dragging');
+      // Capture only once a real drag starts: capturing on pointerdown would
+      // retarget the following click to #crumb and break segment activation.
+      try { crumbEl.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    if (crumbDragged) {
+      crumbEl.scrollLeft = crumbDrag.left - dx;
+      if (e.cancelable) e.preventDefault();
+    }
+  });
+  function endCrumbDrag(e) {
+    if (!crumbDrag || (e && e.pointerId != null && e.pointerId !== crumbDrag.id)) return;
+    crumbDrag = null;
+    crumbEl.classList.remove('dragging');
+    // A real drag suppresses the click that the browser fires after pointerup;
+    // a plain click (no movement) still activates the breadcrumb segment.
+    suppressCrumbClick = crumbDragged;
+    crumbDragged = false;
+    if (suppressCrumbClick) setTimeout(function () { suppressCrumbClick = false; }, 0);
+  }
+  crumbEl.addEventListener('pointerup', endCrumbDrag);
+  crumbEl.addEventListener('pointercancel', endCrumbDrag);
+  crumbEl.addEventListener('click', function (e) {
+    if (suppressCrumbClick) { e.stopPropagation(); e.preventDefault(); suppressCrumbClick = false; }
+  }, true);
+  var lastCrumbKey = '';
   function updateCrumb() {
     crumbEl.innerHTML = '';
     function seg(label, cls, onClick) { var s = document.createElement('span'); s.className = cls; s.textContent = label; if (onClick) s.addEventListener('click', onClick); crumbEl.appendChild(s); }
     function sep() { var s = document.createElement('span'); s.className = 'sep'; s.textContent = '›'; crumbEl.appendChild(s); }
     if (!state.focusInstanceId) {
       var root = state.doc && state.doc.nodes ? state.doc.nodes[state.doc.rootId] : null;
-      if (root) seg(root.text || T('中心主题'), 'cur');
+      var rootText = root ? (root.text || T('中心主题')) : '';
+      if (root) seg(rootText, 'cur');
       syncCrumbUp();
+      if (lastCrumbKey !== 'root:' + rootText) {
+        lastCrumbKey = 'root:' + rootText;
+        crumbEl.scrollLeft = crumbEl.scrollWidth;
+      }
       return;
     }
     var path = MM.computeBreadcrumb(state.doc, state.instTree, state.focusInstanceId);
@@ -435,6 +479,13 @@
       })(path[i], i === path.length - 1);
     }
     syncCrumbUp();
+    // When the focused path changes, start scrolled to the current node (right
+    // end); the visitor can swipe/drag left to reach any ancestor level.
+    var key = path.map(function (p) { return p.iid; }).join('>');
+    if (key !== lastCrumbKey) {
+      lastCrumbKey = key;
+      crumbEl.scrollLeft = crumbEl.scrollWidth;
+    }
   }
 
   function updateHUD() {

@@ -48,7 +48,12 @@
     flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
   #navbar { min-height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
     background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
-  #crumb { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; min-width: 0; }
+  #crumb { flex: 1 1 auto; display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden;
+    white-space: nowrap; min-width: 0; padding-right: 4px; scrollbar-width: none;
+    -webkit-overflow-scrolling: touch; touch-action: pan-x; cursor: grab; }
+  #crumb::-webkit-scrollbar { display: none; }
+  #crumb.dragging { cursor: grabbing; }
+  #crumb .seg, #crumb .cur, #crumb .sep { flex: 0 0 auto; }
   #crumb .seg { color: var(--accent); cursor: pointer; padding: 2px 4px; border-radius: 4px; }
   #crumb .seg:hover { background: #eff6ff; }
   #crumb .sep { color: var(--muted); }
