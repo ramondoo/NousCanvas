@@ -13,6 +13,7 @@ import { reconcileUploads } from './services/uploads.js';
 import { recordVisit } from './services/visits.js';
 import { currentUser, cookieSecureSuffix } from './auth/session.js';
 import { parseCookies } from './lib/util.js';
+import { LANG_COOKIE, langCookieValue, normalizeLang, requestLang } from './lib/lang.js';
 import { attachWebSocket } from './realtime/ws.js';
 import { registerAiRoutes } from './routes/ai.js';
 import { registerAdminRoutes } from './routes/admin.js';
@@ -59,6 +60,36 @@ export async function createApp() {
   app.addHook('onResponse', async (req, reply) => {
     if (!req._visitPath || reply.statusCode !== 200) return;
     recordVisit(req._visitPath, currentUser(req), req._visitorId);
+  });
+  // Language cookie: the first page visit pins the browser's language
+  // (Accept-Language) into nouscanvas_lang so every page, reload and sign-in /
+  // sign-out keeps the same language. An existing cookie is never overridden,
+  // and an explicit ?lang= switch is left to the page route that sets it.
+  const appendSetCookie = (reply, cookie) => {
+    if (!cookie) return;
+    const prev = reply.getHeader('Set-Cookie');
+    if (!prev) reply.header('Set-Cookie', cookie);
+    else reply.header('Set-Cookie', Array.isArray(prev) ? prev.concat(cookie) : [prev, cookie]);
+  };
+  const PAGE_PATHS = new Set([
+    '/', '/editor', '/editor/', '/try', '/try/', '/admin', '/admin/',
+    '/features', '/features/', '/developer', '/developer/', '/developers'
+  ]);
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return;
+    const url = String(req.url || '');
+    const pathname = url.split('?')[0];
+    if (!PAGE_PATHS.has(pathname) && !pathname.startsWith('/features/')) return;
+    const query = url.indexOf('?') >= 0 ? url.slice(url.indexOf('?') + 1) : '';
+    const langParam = query.split('&').find((p) => p.startsWith('lang='));
+    if (langParam) {
+      let explicit = '';
+      try { explicit = decodeURIComponent(langParam.slice(5)); } catch (e) { explicit = ''; }
+      if (normalizeLang(explicit)) return;
+    }
+    const cookies = parseCookies(req.headers && req.headers.cookie);
+    if (cookies[LANG_COOKIE]) return;
+    appendSetCookie(reply, langCookieValue(requestLang(req), cookieSecureSuffix()));
   });
   // Reconcile upload files with their ownership rows before serving requests.
   const uploads = reconcileUploads();

@@ -6,12 +6,13 @@
  * the saved preference) asks for English. Unknown strings fall back to the
  * source text, so a missing translation can never blank out the interface.
  *
- * Language resolution order (URL query parameters are intentionally ignored;
- * only ambient signals and the visitor's saved choice count):
- *   1. localStorage 'nouscanvas.lang' (set by the in-app language toggle)
- *   2. navigator.languages / navigator.language: any zh-* -> Chinese,
+ * Language resolution order:
+ *   1. the nouscanvas_lang cookie (written when the visitor picks a language,
+ *      so the choice stays fixed across pages and visits)
+ *   2. legacy localStorage 'nouscanvas.lang' (mirrored into the cookie)
+ *   3. navigator.languages / navigator.language: any zh-* -> Chinese,
  *      any en-* -> English
- *   3. anything else / no usable signal -> English
+ *   4. anything else / no usable signal -> English
  *
  * Static markup is translated through data attributes:
  *   data-i18n="..."             -> textContent
@@ -140,9 +141,21 @@
     '实时协作，不互相覆盖': 'Real-time collaboration, no overwriting',
     '实时同步，不互相覆盖：多人同时编辑，断线重连后自动合并，还能看到谁在看哪个节点。':
       'Real-time sync that never overwrites: edit together, merge automatically after a reconnect, and see who is looking at which node.',
+    '手机、平板、桌面，打开就能用': 'Phone, tablet or desktop — just open it',
+    '同一个网址自动适配不同设备：桌面用键盘与功能区，手机和平板用触控菜单、快捷条与手势，改动实时同步。':
+      'One URL adapts to every device: keyboard and ribbon on desktop, touch menus, quick bar and gestures on phone and tablet, syncing live.',
+    'API 方便与其他系统对接': 'API for easy system integration',
+    '提供 JSON HTTP API：整篇读写或按节点增删改，支持标签、引用与帖子；写入与编辑器走同一通道，改动实时可见。':
+      'A JSON HTTP API: read or replace a document, or edit nodes with tags, references and notes; writes use the editor’s path and appear live.',
     '每个节点都是一篇笔记': 'Every node is a note',
     '节点标题只是提纲，右键「编辑帖子」可写排版、表格、代码、图片与公式。':
       'A node title is just the outline; right-click "Edit post" to write formatted text, tables, code, images and maths.',
+    '引用节点：一处修改，处处同步': 'Reference nodes: change once, update everywhere',
+    '同一个节点可被多处引用为虚线实例；改原节点，所有引用处同步更新，适合复用公共结论、术语和子方案。':
+      'Reuse one node in several places as a dashed reference; edit the original and every reference updates — great for shared conclusions, glossary terms and sub-plans.',
+    '了解详情 →': 'Learn more →',
+    '查看全部功能详情 →': 'Explore all features →',
+    '开发者': 'Developers',
     '历史随时回看': 'Look back at any snapshot',
     '给图留快照，翻看任意快照，对比结构增删与帖子行级差异。':
       'Snapshot the map, browse any snapshot and compare structural changes and line-level post diffs.',
@@ -645,7 +658,7 @@
     '每日 AI 调用': 'AI calls per day',
     '每日访问量': 'Visits per day',
     'AI 调用明细': 'AI calls by feature',
-    '功能': 'Feature',
+    '功能类型': 'Feature',
     '调用次数': 'Calls',
     '还没有 AI 调用记录。': 'No AI calls recorded yet.',
     '数据生成于 {time}': 'Generated {time}',
@@ -728,6 +741,7 @@
     '服务器配置不完整，请联系管理员': 'The server is not fully configured; please contact the administrator'
   });
   var STORAGE_KEY = 'nouscanvas.lang';
+  var LANG_COOKIE = 'nouscanvas_lang';
   var HTML_LANG = { zh: 'zh-CN', en: 'en' };
 
   function normalize(code) {
@@ -738,27 +752,60 @@
     return null;
   }
 
+  function cookieValue() {
+    var raw = '';
+    try { raw = document.cookie || ''; } catch (e) { raw = ''; }
+    var parts = raw.split(';');
+    for (var i = 0; i < parts.length; i++) {
+      var item = parts[i].trim();
+      var eq = item.indexOf('=');
+      if (eq > 0 && item.slice(0, eq) === LANG_COOKIE) {
+        var value = item.slice(eq + 1);
+        try { value = decodeURIComponent(value); } catch (e) {}
+        return normalize(value);
+      }
+    }
+    return null;
+  }
+
+  function writeLangCookie(lang) {
+    try {
+      var secure = location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = LANG_COOKIE + '=' + lang + '; Path=/; SameSite=Lax; Max-Age=' + 365 * 24 * 3600 + secure;
+    } catch (e) {}
+  }
+
   function remember(lang) {
+    writeLangCookie(lang);
     try { localStorage.setItem(STORAGE_KEY, lang); } catch (e) {}
     return lang;
   }
 
-  // Resolve the UI language from the saved choice, then the browser. URL query
-  // parameters (e.g. ?lang=) are deliberately NOT a signal: a shared link must
-  // not override the language the visitor's own browser asks for.
+  // Resolve the UI language: the visitor's saved choice (cookie, then legacy
+  // localStorage which is migrated into the cookie), otherwise the browser's
+  // language. URL query parameters are deliberately NOT a signal here.
   function detect() {
+    var stored = cookieValue();
+    if (stored) return stored;
     var saved = null;
     try { saved = localStorage.getItem(STORAGE_KEY); } catch (e) { saved = null; }
-    if (saved === 'zh' || saved === 'en') return saved;
+    if (saved === 'zh' || saved === 'en') {
+      // Migrate a pre-cookie choice so the server renders matching pages too.
+      writeLangCookie(saved);
+      return saved;
+    }
     var list = (navigator.languages && navigator.languages.length)
       ? navigator.languages
       : [navigator.language || navigator.userLanguage || ''];
+    var detected = 'en';
     for (var i = 0; i < list.length; i++) {
       var hit = normalize(list[i]);
-      if (hit) return hit;
+      if (hit) { detected = hit; break; }
     }
-    // Any other browser language gets the English interface.
-    return 'en';
+    // No explicit choice yet: auto-detect from the browser and pin it in the
+    // cookie immediately, so later pages and visits stay consistent.
+    writeLangCookie(detected);
+    return detected;
   }
 
   var lang = detect();

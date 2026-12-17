@@ -8,11 +8,14 @@ import {
   emailVerificationEnabled,
   webDir
 } from '../config.js';
-import { currentUser } from '../auth/session.js';
-import { requestLang } from '../lib/lang.js';
+import { cookieSecureSuffix, currentUser } from '../auth/session.js';
+import { langCookieValue, normalizeLang, requestLang } from '../lib/lang.js';
 import { publicBase } from '../security/host.js';
 import { liveness, readiness } from '../services/health.js';
 import { oauthProviderList } from '../services/oauth.js';
+import { FEATURES } from '../content/features.js';
+import { renderFeaturePage, renderFeaturesIndex, renderFeatureNotFound } from '../pages/features.js';
+import { renderDeveloperPage } from '../pages/developer.js';
 
 // Language-bearing head strings for the public landing page. The markup is
 // authored in Chinese, so an English visitor (or a crawler that does not run
@@ -53,7 +56,10 @@ function localizeLanding(html, lang) {
 
 /** Serve an HTML page without letting the browser cache the decision. */
 function sendHtmlPage(reply, filename, lang) {
+  // HTML is personalized by the nouscanvas_lang cookie and the account; a
+  // cached copy would show the previous language until a manual refresh.
   reply.header('Cache-Control', 'no-cache, no-store, must-revalidate');
+  reply.header('Vary', 'Cookie, Accept-Language');
   reply.type('text/html; charset=utf-8');
   let html = fs.readFileSync(path.join(webDir, filename), 'utf8');
   if (filename === 'landing.html') html = localizeLanding(html, lang);
@@ -118,6 +124,9 @@ export function registerSystemRoutes(app) {
     try { base = publicBase(req); } catch (e) { return reply.code(404).send({ error: 'not found' }); }
     const urls = [base + '/'];
     if (GUEST_ENABLED) urls.push(base + '/try');
+    urls.push(base + '/features');
+    for (const feature of FEATURES) urls.push(base + '/features/' + feature.slug);
+    urls.push(base + '/developer');
     reply.header('Cache-Control', 'public, max-age=3600');
     reply.type('application/xml; charset=utf-8');
     return '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -125,6 +134,54 @@ export function registerSystemRoutes(app) {
       + urls.map((url) => '  <url><loc>' + url + '</loc></url>').join('\n')
       + '\n</urlset>\n';
   });
+
+  // Public feature pages: one crawlable URL per feature, server-rendered in
+  // the visitor's language with full copy, illustration, canonical URL and
+  // structured data. No session is required.
+  const appendSetCookie = (reply, cookie) => {
+    if (!cookie) return;
+    const prev = reply.getHeader('Set-Cookie');
+    if (!prev) reply.header('Set-Cookie', cookie);
+    else reply.header('Set-Cookie', Array.isArray(prev) ? prev.concat(cookie) : [prev, cookie]);
+  };
+  // A page's language switch (?lang=zh|en) also pins the choice in a cookie so
+  // it stays fixed while navigating the site; without a choice the cookie is
+  // absent and Accept-Language decides.
+  const featureLang = (req, reply) => {
+    const explicit = normalizeLang(req.query && req.query.lang);
+    if (explicit) appendSetCookie(reply, langCookieValue(explicit, cookieSecureSuffix()));
+    return requestLang(req, explicit);
+  };
+  const featureBase = (req) => {
+    try { return publicBase(req); } catch (e) { return ''; }
+  };
+  const sendFeatureHtml = (reply, html, status) => {
+    if (status) reply.code(status);
+    // These pages are rendered in the visitor's language (Cookie / Accept-Language).
+    // Never cache them by URL alone: after a language switch the next page must
+    // already be in the new language without needing a refresh.
+    reply.header('Cache-Control', 'no-cache, no-store, must-revalidate');
+    reply.header('Vary', 'Cookie, Accept-Language');
+    reply.type('text/html; charset=utf-8');
+    return reply.send(html);
+  };
+  app.get('/features', async (req, reply) =>
+    sendFeatureHtml(reply, renderFeaturesIndex(featureLang(req, reply), featureBase(req))));
+  app.get('/features/', async (req, reply) => reply.redirect('/features', 302));
+  app.get('/features/:slug', async (req, reply) => {
+    const lang = featureLang(req, reply);
+    const base = featureBase(req);
+    const html = renderFeaturePage(String(req.params.slug || ''), lang, base);
+    if (!html) return sendFeatureHtml(reply, renderFeatureNotFound(lang, base), 404);
+    return sendFeatureHtml(reply, html);
+  });
+
+  // Developer API documentation: real endpoints, payloads, errors and limits,
+  // server-rendered in the visitor's language.
+  app.get('/developer', async (req, reply) =>
+    sendFeatureHtml(reply, renderDeveloperPage(featureLang(req, reply), featureBase(req))));
+  app.get('/developer/', async (req, reply) => reply.redirect('/developer', 302));
+  app.get('/developers', async (req, reply) => reply.redirect('/developer', 301));
   // The editor requires a session. Signed-out visitors go to the landing page,
   // which is the only place with a sign-in/register form.
   app.get('/editor', async (req, reply) => {

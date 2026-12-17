@@ -76,7 +76,7 @@ db → config
 | 文件 | 职责 |
 |---|---|
 | `editor.html` | 编辑器页：工具栏、面包屑、HUD、全部弹窗/面板 DOM |
-| `landing.html` + `landing.js` | 未登录介绍页（功能、试用、登录/注册、订阅占位）；服务端按 `Accept-Language` 预渲染 `<html lang>` / `<title>` / description，未执行 JS 的爬虫也能拿到正确语言 |
+| `landing.html` + `landing.js` | 未登录介绍页（功能、试用、登录/注册、订阅占位）；服务端按 `nouscanvas_lang` Cookie / `Accept-Language` 预渲染 `<html lang>` / `<title>` / description，未执行 JS 的爬虫也能拿到正确语言 |
 | `admin.html` + `admin.js` | 管理员统计页 `/admin`：KPI 卡片、增长曲线（内联 SVG）、AI 调用明细 |
 | `core.js` | 纯逻辑内核（全局 `MM`）：模型、实例树、投影、布局、Diff、命令、History |
 | `editor.js` | 渲染与交互（全局状态 `state`）、自动保存、WS/CRDT、快照、AI、账号 UI |
@@ -278,6 +278,7 @@ S→C  { type: "error", error }
   - 未点击则 `NOUSCANVAS_UNVERIFIED_TTL_HOURS`（默认 48h）后账号与文档一起被清理。
 - 生产环境开启验证时必须配置 SMTP 与 `NOUSCANVAS_PUBLIC_URL`；开发环境没有 SMTP 时链接写入 `server/data/outbox/` 并打印到日志。
 - 邮件语言跟随用户选择：注册/登录/访客升级的请求体 `{ "lang": "zh" | "en" }` 会写入 `users.lang`；验证邮件按它渲染，补发时优先用请求语言、否则用已存语言。SMTP 与开发 outbox 均写 `to=` / `subject=` / `link=`。
+- 语言选择持久化：`requestLang(req, explicit)` 按「显式参数 → `nouscanvas_lang` Cookie → `Accept-Language` → en」解析。首次访问任意 HTML 页面且没有该 Cookie 时，`app.js` 全局钩子按 `Accept-Language` 自动写入 `nouscanvas_lang`（前端 `i18n.js` 在没有 Cookie 时也会按 `navigator.languages` 自动写入并迁移旧 `localStorage['nouscanvas.lang']`）；主动切换语言或功能页 / 开发者页的 `?lang=zh|en` 链接会更新同款 Cookie（Path=/、SameSite=Lax、一年），站内页面保持固定直到重新选择。登录/退出只处理会话 Cookie，不改写语言 Cookie。
 - 重复用同一邮箱注册时响应保持统一（不暴露账号是否存在）；若该地址是未验证账号，会按重发限流（3 次/15 分钟）真实补发一封新链接，旧链接立即失效——这样首次邮件丢失后重新提交表单也能恢复。已验证账号与纯用户名冲突不会发信。
 - 每次邮件投递都会写一行服务器日志（`docker compose logs` 可见）：成功为 `[mail] <kind> sent to=... id=<SMTP messageId> subject="..."`，开发 outbox 为 `[mail] <kind> outbox ...`，失败为 `[mail] <kind> failed to=...: <原因>`。`id` 只代表 SMTP 已接收，不保证送达收件箱。
 - 仅第三方注册的账号没有可用密码：邮箱登录返回 `409 { code: "use_third_party", providers }`。
@@ -392,7 +393,12 @@ POST /api/documents/:docId/snapshots/:id/restore   恢复该快照（见 7.5）
   GET  /api/auth/providers
   GET  /                      未登录/访客 → landing.html（页头按 Accept-Language 本地化）；正式账号 → 编辑器
   GET  /robots.txt            爬虫规则（动态生成，Sitemap 行使用 PUBLIC_URL / 本机回环地址）
-  GET  /sitemap.xml           公开页面站点地图（/、/try；绝对地址同样来自 PUBLIC_URL）
+  GET  /sitemap.xml           公开页面站点地图（/、/try、/features 及各功能页；绝对地址同样来自 PUBLIC_URL）
+  GET  /features              功能总览页（服务端渲染，按 Accept-Language 输出中/英文完整 HTML）
+  GET  /features/:slug        单个功能详情页（配图 + 功能特点/应用场景/优势，canonical/OG/JSON-LD；
+                              内容在 server/src/content/features.js，渲染在 server/src/pages/features.js）
+  GET  /developer             开发者 API 文档页（服务端渲染中/英文：快速开始、文档模型、接口一览、
+                              真实响应示例、错误码、限制与并发语义；/developers 301 到此页）
   GET  /editor                编辑器页（未登录 302 到 /）
   GET  /try                   编辑器页（前端创建/复用一个沙盒会话）
   GET  /admin                 管理员统计页（非管理员 302 到 /）
@@ -528,7 +534,7 @@ NOUSCANVAS_BASE=http://127.0.0.1:8893 npm run test:crdt
 - 历史可查看/对比/恢复到工作区；**恢复会覆盖当前工作区**，且不能恢复账号/权限/上传文件。
 - 没有快照导出，也没有图片/PDF/Markdown 导入导出，没有主题换肤。
 - 单机单进程：没有多副本/集群，备份需自行定时（见 `backup.md`）。
-- 桌面浏览器体验最佳，移动端未适配。
+- 桌面与手机/平板浏览器均可使用（按指针/宽度自动切换触控布局），没有原生客户端；功能最完整的仍是桌面端。
 - 没有找回密码、成员移除/转让、文档回收站。
 - 管理页的 AI 历史从引入 `ai_calls` 的版本开始；`documents` 没有 `created_at`，所以文档增长按 `updated_at`（最后修改）统计，只反映存量而不是严格的新建数。
 - 帖子编辑器尚未与 `Y.Text` 双向绑定；远端改动正在编辑的帖子时需重开。

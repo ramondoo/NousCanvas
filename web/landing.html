@@ -91,11 +91,15 @@
   .lp-section h2 { margin: 0 0 8px; font-size: 26px; letter-spacing: -.6px; }
   .lp-section p { margin: 0; color: var(--muted); }
   .lp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-  .lp-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  .lp-card { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
   .lp-card h3 { margin: 0 0 6px; font-size: 15px; }
   .lp-card p { margin: 0; font-size: 13px; color: var(--muted); }
+  .lp-card .lp-more { margin-top: auto; padding-top: 10px; font-size: 12px; font-weight: 700; color: var(--accent); }
+  .lp-card .lp-more:hover { text-decoration: underline; }
   .lp-card .lp-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px;
     margin-bottom: 10px; border-radius: 8px; background: var(--soft); color: var(--accent); font-size: 15px; }
+  .lp-all { margin-top: 16px; font-size: 13px; font-weight: 700; }
+  .lp-all a:hover { text-decoration: underline; }
   .lp-price { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
   @media (max-width: 1100px) { .lp-price { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .lp-plan { display: flex; flex-direction: column; gap: 10px; background: var(--panel);
@@ -186,33 +190,58 @@
         <div class="lp-icon">✎</div>
         <h3 data-i18n="键盘就能画完一张图">键盘就能画完一张图</h3>
         <p data-i18n="Tab 加子节点、Enter 加同级，选中即改名；拖动、框选、复制整棵子树。">Tab 加子节点、Enter 加同级，选中即改名；拖动、框选、复制整棵子树。</p>
+        <a class="lp-more" href="/features/keyboard" data-i18n="了解详情 →">了解详情 →</a>
       </div>
       <div class="lp-card">
         <div class="lp-icon">⇄</div>
         <h3 data-i18n="实时协作，不互相覆盖">实时协作，不互相覆盖</h3>
         <p data-i18n="实时同步，不互相覆盖：多人同时编辑，断线重连后自动合并，还能看到谁在看哪个节点。">实时同步，不互相覆盖：多人同时编辑，断线重连后自动合并，还能看到谁在看哪个节点。</p>
+        <a class="lp-more" href="/features/collaboration" data-i18n="了解详情 →">了解详情 →</a>
+      </div>
+      <div class="lp-card">
+        <div class="lp-icon">📱</div>
+        <h3 data-i18n="手机、平板、桌面，打开就能用">手机、平板、桌面，打开就能用</h3>
+        <p data-i18n="同一个网址自动适配不同设备：桌面用键盘与功能区，手机和平板用触控菜单、快捷条与手势，改动实时同步。">同一个网址自动适配不同设备：桌面用键盘与功能区，手机和平板用触控菜单、快捷条与手势，改动实时同步。</p>
+        <a class="lp-more" href="/features/clients" data-i18n="了解详情 →">了解详情 →</a>
+      </div>
+      <div class="lp-card">
+        <div class="lp-icon">🔌</div>
+        <h3 data-i18n="API 方便与其他系统对接">API 方便与其他系统对接</h3>
+        <p data-i18n="提供 JSON HTTP API：整篇读写或按节点增删改，支持标签、引用与帖子；写入与编辑器走同一通道，改动实时可见。">提供 JSON HTTP API：整篇读写或按节点增删改，支持标签、引用与帖子；写入与编辑器走同一通道，改动实时可见。</p>
+        <a class="lp-more" href="/features/api" data-i18n="了解详情 →">了解详情 →</a>
       </div>
       <div class="lp-card">
         <div class="lp-icon">📝</div>
         <h3 data-i18n="每个节点都是一篇笔记">每个节点都是一篇笔记</h3>
         <p data-i18n="节点标题只是提纲，右键「编辑帖子」可写排版、表格、代码、图片与公式。">节点标题只是提纲，右键「编辑帖子」可写排版、表格、代码、图片与公式。</p>
+        <a class="lp-more" href="/features/notes" data-i18n="了解详情 →">了解详情 →</a>
+      </div>
+      <div class="lp-card">
+        <div class="lp-icon">🔗</div>
+        <h3 data-i18n="引用节点：一处修改，处处同步">引用节点：一处修改，处处同步</h3>
+        <p data-i18n="同一个节点可被多处引用为虚线实例；改原节点，所有引用处同步更新，适合复用公共结论、术语和子方案。">同一个节点可被多处引用为虚线实例；改原节点，所有引用处同步更新，适合复用公共结论、术语和子方案。</p>
+        <a class="lp-more" href="/features/references" data-i18n="了解详情 →">了解详情 →</a>
       </div>
       <div class="lp-card">
         <div class="lp-icon">🕘</div>
         <h3 data-i18n="历史随时回看">历史随时回看</h3>
         <p data-i18n="给图留快照，翻看任意快照，对比结构增删与帖子行级差异。">给图留快照，翻看任意快照，对比结构增删与帖子行级差异。</p>
+        <a class="lp-more" href="/features/history" data-i18n="了解详情 →">了解详情 →</a>
       </div>
       <div class="lp-card">
         <div class="lp-icon">✨</div>
         <h3 data-i18n="AI 帮你整理">AI 帮你整理</h3>
         <p data-i18n="一键总结、生成报告、把一段文字变成导图，或用一句话让它直接改这张图。">一键总结、生成报告、把一段文字变成导图，或用一句话让它直接改这张图。</p>
+        <a class="lp-more" href="/features/ai" data-i18n="了解详情 →">了解详情 →</a>
       </div>
       <div class="lp-card">
         <div class="lp-icon">🚀</div>
         <h3 data-i18n="AI 能力持续进化">AI 能力持续进化</h3>
         <p data-i18n="总结、报告、文字生成导图、一句话改图都已支持；我们会持续投入模型与提示词，让结果更准确、更贴近你的表达。">总结、报告、文字生成导图、一句话改图都已支持；我们会持续投入模型与提示词，让结果更准确、更贴近你的表达。</p>
+        <a class="lp-more" href="/features/ai-evolution" data-i18n="了解详情 →">了解详情 →</a>
       </div>
     </div>
+    <p class="lp-all"><a href="/features" data-i18n="查看全部功能详情 →">查看全部功能详情 →</a></p>
   </section>
   <section class="lp-section" id="pricing">
     <div class="lp-section-head">
@@ -271,6 +300,7 @@
   <nav class="lp-nav">
     <a href="#features" data-i18n="功能">功能</a>
     <a href="#pricing" data-i18n="订阅">订阅</a>
+    <a href="/developer" data-i18n="开发者">开发者</a>
     <a href="/try" data-i18n="试用">试用</a>
     <a href="#login" data-i18n="登录">登录</a>
   </nav>
