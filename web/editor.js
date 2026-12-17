@@ -68,12 +68,39 @@
   var crumbEl = document.getElementById('crumb');
   var hudEl = document.getElementById('hud');
   var menuEl = document.getElementById('ctxmenu');
+  var menu2El = document.getElementById('ctxmenu2');
   var sheetBackdropEl = document.getElementById('sheetBackdrop');
   var quickbarEl = document.getElementById('quickbar');
-  // Touch devices get the selected-node quick bar and bottom action sheets.
-  if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
-    document.documentElement.classList.add('touch-ui');
+  // Touch/mobile UI (selected-node quick bar, touch-sized menus and the
+  // non-overlapping floating panels) turns on for coarse pointers, any touch
+  // capable device, or a narrow viewport. The width check also covers desktop
+  // responsive-design modes (Safari's does not always match pointer: coarse and
+  // sends mouse events) and narrow desktop windows.
+  function syncTouchUi() {
+    var coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    var touch = ('ontouchstart' in window) || (navigator.maxTouchPoints || 0) > 0;
+    var small = (window.innerWidth || 0) <= 760;
+    document.documentElement.classList.toggle('touch-ui', coarse || touch || small);
+    syncUserBoxPlacement();
   }
+  // Desktop: #userBox is the last group inside the ribbon (fills the full width).
+  // Mobile: the ribbon is hidden, so the same node moves out beside "≡".
+  function syncUserBoxPlacement() {
+    var box = document.getElementById('userBox');
+    var ribbon = document.getElementById('ribbon');
+    var topbar = document.getElementById('topbar');
+    if (!box || !ribbon || !topbar) return;
+    if (document.documentElement.classList.contains('touch-ui')) {
+      if (box.parentNode !== topbar) {
+        var btn = document.getElementById('mobileMenuBtn');
+        if (btn && btn.parentNode === topbar) topbar.insertBefore(box, btn.nextSibling);
+        else topbar.appendChild(box);
+      }
+    } else if (box.parentNode !== ribbon) {
+      ribbon.appendChild(box);
+    }
+  }
+  syncTouchUi();
   var dpr = 1, fps = 0;
   // Last canvas size, used to rescale the camera when the window changes size.
   var lastCanvasW = 0, lastCanvasH = 0;
@@ -251,6 +278,7 @@
   }
 
   function resize() {
+    syncTouchUi();
     dpr = window.devicePixelRatio || 1;
     var w = canvas.clientWidth || 0, h = canvas.clientHeight || 0;
     canvas.width = Math.floor(w * dpr);
@@ -270,6 +298,9 @@
     }
     lastCanvasW = w;
     lastCanvasH = h;
+    syncCrumbUp();
+    // Exposed for CSS (the touch quick bar sits at the top edge of the canvas).
+    document.documentElement.style.setProperty('--canvas-top', Math.round(canvas.getBoundingClientRect().top) + 'px');
   }
 
   function recompute() {
@@ -369,6 +400,21 @@
     positionEditor();
   }
 
+  // Parent instance of the focused branch ("up one level" in the breadcrumb).
+  function crumbParentIid() {
+    if (!state.focusInstanceId || !state.doc || !state.instTree) return null;
+    var path = MM.computeBreadcrumb(state.doc, state.instTree, state.focusInstanceId);
+    return path.length >= 2 ? path[path.length - 2].iid : null;
+  }
+  // Show the "↑" button at the right end of the navbar only when the breadcrumb
+  // overflows its width AND there is an upper level to return to.
+  function syncCrumbUp() {
+    var btn = document.getElementById('crumbUp');
+    if (!btn) return;
+    var parent = crumbParentIid();
+    var overflow = crumbEl.scrollWidth > crumbEl.clientWidth + 1;
+    btn.hidden = !(parent && overflow);
+  }
   function updateCrumb() {
     crumbEl.innerHTML = '';
     function seg(label, cls, onClick) { var s = document.createElement('span'); s.className = cls; s.textContent = label; if (onClick) s.addEventListener('click', onClick); crumbEl.appendChild(s); }
@@ -376,6 +422,7 @@
     if (!state.focusInstanceId) {
       var root = state.doc && state.doc.nodes ? state.doc.nodes[state.doc.rootId] : null;
       if (root) seg(root.text || T('中心主题'), 'cur');
+      syncCrumbUp();
       return;
     }
     var path = MM.computeBreadcrumb(state.doc, state.instTree, state.focusInstanceId);
@@ -387,6 +434,7 @@
         if (!last) sep();
       })(path[i], i === path.length - 1);
     }
+    syncCrumbUp();
   }
 
   function updateHUD() {
@@ -411,6 +459,7 @@
       if (presenceKey(ps) !== (state.lastPresenceKey || '')) sendPresence();
     }
     syncQuickbar();
+    updateRibbon();
   }
 
   // ---------------------- touch quick action bar ----------------------
@@ -426,7 +475,7 @@
       ['qbSibling', '同级', function () { addSiblingToSelected(); }],
       ['qbDelete', '删除', function () { deleteSelected(); }],
       ['qbMore', '更多…', function () {
-        if (state.selectedIid) showSheet(buildNodeMenu(state.selectedIid), iidClientRect(state.selectedIid));
+        if (state.selectedIid) openMoreSheet(state.selectedIid);
       }]
     ];
     for (var i = 0; i < defs.length; i++) {
@@ -925,28 +974,80 @@
   });
 
   // --------------------------- context menu ---------------------------
+  function hideSubmenu() {
+    if (!menu2El) return;
+    menu2El.hidden = true;
+    menu2El.innerHTML = '';
+    menu2El.style.maxHeight = '';
+    menu2El.style.maxWidth = '';
+    var active = menuEl.querySelector('.item.sub-active');
+    if (active) active.classList.remove('sub-active');
+  }
   function hideMenu() {
+    hideSubmenu();
     menuEl.hidden = true;
     menuEl.innerHTML = '';
     menuEl.classList.remove('sheet', 'touch-menu');
     menuEl.style.maxHeight = '';
     if (sheetBackdropEl) sheetBackdropEl.hidden = true;
   }
-  function fillMenu(items) {
-    menuEl.innerHTML = '';
+  function fillMenuInto(el, items) {
+    el.innerHTML = '';
     for (var i = 0; i < items.length; i++) {
       (function (it) {
-        if (it.sep) { var s = document.createElement('div'); s.className = 'sep'; menuEl.appendChild(s); return; }
+        if (it.sep) { var s = document.createElement('div'); s.className = 'sep'; el.appendChild(s); return; }
         var d = document.createElement('div');
         d.className = 'item' + (it.header ? ' header' : '') + (it.disabled ? ' disabled' : '') + (it.checked ? ' checked' : '');
-        d.textContent = (it.checked ? '✓ ' : '') + it.label;
+        d.textContent = (it.checked ? '✓ ' : '') + it.label + (it.arrow ? ' ›' : '');
         if (it.disabled) d.setAttribute('aria-disabled', 'true');
-        else if (!it.header) d.addEventListener('click', function (ev) { ev.stopPropagation(); var fn = it.action; hideMenu(); if (fn) fn(); });
-        menuEl.appendChild(d);
+        else if (!it.header) {
+          d.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            // Cascading category: keep the first menu open and show its items
+            // in the panel to the right.
+            if (it.submenu) { openFlyoutSubmenu(el, d, it.submenu()); return; }
+            var fn = it.action;
+            hideMenu();
+            if (fn) fn();
+          });
+        }
+        el.appendChild(d);
       })(items[i]);
     }
   }
+  function fillMenu(items) { fillMenuInto(menuEl, items); }
+  // Right-hand second-level panel for a cascading touch menu.
+  function openFlyoutSubmenu(parentEl, itemEl, subItems) {
+    if (!menu2El || parentEl !== menuEl) return;
+    fillMenuInto(menu2El, subItems);
+    menu2El.classList.add('touch-menu', 'submenu');
+    menu2El.style.maxHeight = '';
+    menu2El.style.maxWidth = '';
+    menu2El.style.left = '0px'; menu2El.style.top = '0px';
+    menu2El.hidden = false;
+    var pr = menuEl.getBoundingClientRect();
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var gap = 2, margin = 8;
+    var availRight = vw - margin - (pr.right + gap);
+    menu2El.style.maxWidth = Math.max(150, Math.floor(availRight)) + 'px';
+    var r = menu2El.getBoundingClientRect();
+    var x = pr.right + gap;
+    if (x + r.width > vw - margin) x = vw - margin - r.width;
+    if (x < margin) x = margin;
+    var y = pr.top;
+    var availH = vh - margin - y;
+    if (r.height > availH) {
+      menu2El.style.maxHeight = Math.max(120, Math.floor(availH)) + 'px';
+      r = menu2El.getBoundingClientRect();
+    }
+    if (y + r.height > vh - margin) y = Math.max(margin, vh - margin - r.height);
+    menu2El.style.left = x + 'px'; menu2El.style.top = y + 'px';
+    var prev = menuEl.querySelector('.item.sub-active');
+    if (prev) prev.classList.remove('sub-active');
+    if (itemEl) itemEl.classList.add('sub-active');
+  }
   function showMenu(clientX, clientY, items) {
+    hideSubmenu();
     fillMenu(items);
     menuEl.classList.remove('sheet', 'touch-menu');
     menuEl.style.maxHeight = '';
@@ -978,6 +1079,7 @@
   // lower half is too tight, e.g. near the bottom edge / virtual keyboard).
   // `anchor` is a rect from iidClientRect, or a point { x, y } for empty canvas.
   function showSheet(items, anchor) {
+    hideSubmenu();
     fillMenu(items);
     menuEl.classList.add('touch-menu');
     menuEl.classList.remove('sheet');
@@ -1140,6 +1242,10 @@
       return;
     }
     if (state.aiOpen && e.key === 'Escape') { e.preventDefault(); closeAIPanel(); return; }
+    if (!document.getElementById('snapshotModal').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeSnapshotModal(); }
+      return;
+    }
     if (!document.getElementById('newDocModal').hidden) {
       if (e.key === 'Escape') { e.preventDefault(); closeNewDocModal(); }
       return;
@@ -2296,6 +2402,19 @@
       })(state.snapshots[i]);
     }
   }
+  // POST one snapshot (shared by the history panel and the ribbon button).
+  function createSnapshot(msg) {
+    return flushPendingSave().then(function () {
+      return apiJson(docApi() + '/snapshots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg })
+      });
+    }).then(function (res) {
+      if (!res.ok) throw new Error((res.j && res.j.error) || ('http ' + res.status));
+      return res.j;
+    });
+  }
   function commitSnapshot() {
     if (state.readOnly || state.snapshotsBusy) return;
     var inp = document.getElementById('snapshotMessage');
@@ -2305,16 +2424,7 @@
     var hint = document.getElementById('snapshotsHint');
     state.snapshotsBusy = true; if (btn) btn.disabled = true;
     if (hint) hint.textContent = T('正在保存快照…');
-    flushPendingSave().then(function () {
-      return apiJson(docApi() + '/snapshots', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: msg })
-      });
-    }).then(function (res) {
-      if (!res.ok) throw new Error((res.j && res.j.error) || ('http ' + res.status));
-      return res.j;
-    }).then(function (v) {
+    createSnapshot(msg).then(function (v) {
       if (inp) inp.value = '';
       if (hint) hint.textContent = T('已保存 s{seq} · 可恢复历史', { seq: (v && v.seq ? v.seq : '') });
       return loadSnapshots();
@@ -2325,6 +2435,55 @@
       if (btn) btn.disabled = state.readOnly;
       setTimeout(function () { if (hint) hint.textContent = T('可恢复历史 · 不支持导出'); }, 4000);
     });
+  }
+  function openSnapshotModal() {
+    if (!state.doc || state.readOnly) return;
+    var m = document.getElementById('snapshotModal');
+    if (!m) return;
+    var inp = document.getElementById('ribbonSnapshotMsg');
+    var btn = document.getElementById('ribbonSnapshotSave');
+    if (inp) inp.value = '';
+    if (btn) btn.disabled = false;
+    m.hidden = false;
+    if (inp) { try { inp.focus(); } catch (e) {} }
+  }
+  function closeSnapshotModal() {
+    var m = document.getElementById('snapshotModal');
+    if (m) m.hidden = true;
+  }
+  function submitSnapshotModal() {
+    var inp = document.getElementById('ribbonSnapshotMsg');
+    var btn = document.getElementById('ribbonSnapshotSave');
+    var msg = inp ? inp.value.trim() : '';
+    if (!msg) { if (inp) inp.focus(); return; }
+    if (state.readOnly || state.snapshotsBusy) return;
+    state.snapshotsBusy = true; if (btn) btn.disabled = true;
+    createSnapshot(msg).then(function (v) {
+      closeSnapshotModal();
+      showToast(T('已保存快照 s{seq}', { seq: (v && v.seq != null ? v.seq : '') }));
+      if (state.snapshotsOpen) loadSnapshots();
+    }).catch(function (err) {
+      window.alert(T('保存失败：{msg}', { msg: errorText(err) }));
+    }).then(function () {
+      state.snapshotsBusy = false;
+      if (btn) btn.disabled = state.readOnly;
+    });
+  }
+  // Small transient toast (used by the ribbon snapshot dialog; the restore path
+  // keeps its own longer-lived pill).
+  function showToast(text) {
+    var el = document.getElementById('appToast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'appToast';
+      el.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:200;'
+        + 'background:#111827;color:#fff;padding:8px 14px;border-radius:999px;font:12px/1.5 system-ui,sans-serif;'
+        + 'box-shadow:0 6px 20px rgba(0,0,0,.25);pointer-events:none;';
+      document.body.appendChild(el);
+    }
+    el.textContent = text; el.hidden = false;
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(function () { el.hidden = true; }, 2600);
   }
   function previewSnapshot(v, locateNodeId) {
     if (!v || !v.id) return;
@@ -2466,12 +2625,13 @@
     }
   }
   function setReadOnlyUI() {
-    var ids = ['editBtn', 'snapshotCommit', 'snapshotMessage'];
+    var ids = ['snapshotCommit', 'snapshotMessage'];
     for (var i = 0; i < ids.length; i++) {
       var el = document.getElementById(ids[i]);
       if (el) el.disabled = state.readOnly;
     }
     updateUndoButtons();
+    updateRibbon();
   }
   function canUndoNow() { return !state.readOnly && undoState().canUndo; }
   function canRedoNow() { return !state.readOnly && undoState().canRedo; }
@@ -2483,59 +2643,167 @@
     state.visitHistory = [];
     recompute(); centerOnRoot(0.85); if (state.crdtActive) crdtSyncLocal(); else scheduleSave(true);
   }
-  function openFileMenu(btn) {
+  // ---- desktop ribbon menus (small dropdowns for multi-option commands) ----
+  function openLayoutMenu(btn) {
+    if (!state.doc) return;
     var items = [
-      { label: T('新建'), action: openNewDocModal },
-      { label: T('我的文档'), action: openDocsModal },
-      { sep: true },
-      { label: T('分享当前文档'), disabled: !state.docId, action: openShareModal }
+      { label: T('逻辑图'), checked: state.mode !== 'balanced', action: function () { setLayoutMode('right'); } },
+      { label: T('平衡图'), checked: state.mode === 'balanced', action: function () { setLayoutMode('balanced'); } }
     ];
     var r = btn.getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
   }
-  function openEditMenu(btn) {
-    if (state.readOnly || !state.doc) return;
-    var hasSel = !!state.selectedNodeId;
-    var isRoot = state.selectedNodeId === state.doc.rootId;
+  function openDepthMenu(btn) {
+    if (!state.doc) return;
+    var r = btn.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 4, buildDepthMenuItems());
+  }
+  function openSampleMenu(btn) {
+    if (!state.doc || state.readOnly) return;
+    var r = btn.getBoundingClientRect();
+    showMenu(r.left, r.bottom + 4, buildSampleMenuItems());
+  }
+  // `anchor` is only passed for mobile sheets: it adds a 返回 entry to go back
+  // to the global menu instead of closing the sheet.
+  function buildDepthMenuItems(anchor) {
+    var items = [];
+    var depths = [0, 1, 2, 3, 4, 5];
+    for (var i = 0; i < depths.length; i++) {
+      (function (d) {
+        items.push({
+          label: d === 0 ? T('层级：全部') : T('层级：{n} 层', { n: d }),
+          checked: state.depthLimit === d,
+          action: function () { setDepthLimit(d); }
+        });
+      })(depths[i]);
+    }
+    if (anchor) {
+      items.push({ sep: true });
+      items.push({ label: T('返回'), action: function () { showSheet(buildGlobalMenu(anchor), anchor); } });
+    }
+    return items;
+  }
+  function buildSampleMenuItems(anchor) {
+    var canDemo = !!state.doc && !state.readOnly;
+    var items = [
+      { label: T('生成 300 节点样例'), disabled: !canDemo, action: function () { generateSample(300); } },
+      { label: T('生成 1000 节点样例'), disabled: !canDemo, action: function () { generateSample(1000); } },
+      { label: T('生成 2000 节点样例'), disabled: !canDemo, action: function () { generateSample(2000); } }
+    ];
+    if (anchor) {
+      items.push({ sep: true });
+      items.push({ label: T('返回'), action: function () { showSheet(buildGlobalMenu(anchor), anchor); } });
+    }
+    return items;
+  }
+  // Global (document / view / AI / help / account) actions. Used by the mobile
+  // "≡" menu and appended to the mobile quick bar's "更多…" sheet.
+  // ---- mobile menus: level 1 = ribbon groups, level 2 = their actions ----
+  // Second-level sheet for one category. `backFn` (when given) re-opens the
+  // parent menu and a 返回 entry is appended at the bottom.
+  function buildCategoryMenu(cat, backFn) {
+    var doc = !!state.doc;
+    var edit = doc && !state.readOnly;
+    var hasSel = doc && !!state.selectedNodeId;
+    var isRoot = doc && state.selectedNodeId === state.doc.rootId;
     var ids = selectedNodeIds();
     var canDelete = false;
     for (var k in ids) if (k !== state.doc.rootId) canDelete = true;
     var items = [];
-    items.push({ label: T('搜索定位 (⌘F)'), action: openSearchModal });
-    items.push({ sep: true });
-    items.push({ label: T('新增子节点 (Tab)'), action: addChildToSelected });
-    items.push({ label: T('新增引用子节点 (Shift+Tab)'), action: openRefModal });
-    items.push({ label: T('新增同级节点 (Enter)'), disabled: !hasSel || isRoot, action: addSiblingToSelected });
-    items.push({ label: T('重命名 (F2)'), disabled: !hasSel, action: startRename });
-    items.push({ label: T('删除节点 (Delete)'), disabled: !canDelete, action: deleteSelected });
-    items.push({ sep: true });
-    items.push({ label: T('撤销 (⌘Z)'), disabled: !canUndoNow(), action: undo });
-    items.push({ label: T('重做 (⇧⌘Z)'), disabled: !canRedoNow(), action: redo });
-    var r = btn.getBoundingClientRect();
-    showMenu(r.left, r.bottom + 4, items);
+    function add(label, action, disabled, checked) {
+      items.push({ label: label, action: action, disabled: !!disabled, checked: !!checked });
+    }
+    if (cat === 'file') {
+      add(T('新建'), openNewDocModal);
+      add(T('我的文档'), openDocsModal);
+      add(T('分享当前文档'), openShareModal, !state.docId);
+    } else if (cat === 'edit') {
+      add(T('撤销 (⌘Z)'), undo, !canUndoNow());
+      add(T('重做 (⇧⌘Z)'), redo, !canRedoNow());
+      add(T('搜索定位 (⌘F)'), openSearchModal, !doc);
+      add(T('重命名 (F2)'), startRename, !edit || !hasSel);
+      add(T('删除节点 (Delete)'), deleteSelected, !edit || !canDelete);
+    } else if (cat === 'node') {
+      add(T('新增子节点 (Tab)'), addChildToSelected, !edit);
+      add(T('新增同级节点 (Enter)'), addSiblingToSelected, !edit || !hasSel || isRoot);
+      add(T('新增引用子节点 (Shift+Tab)'), openRefModal, !edit);
+    } else if (cat === 'history') {
+      add(T('保存快照…'), openSnapshotModal, !edit);
+      add(T('快照列表'), function () { if (state.snapshotsOpen) closeSnapshotsPanel(); else openSnapshotsPanel(); }, !doc);
+    } else if (cat === 'view') {
+      add(T('布局：逻辑图'), function () { setLayoutMode('right'); }, !doc, state.mode !== 'balanced');
+      add(T('布局：平衡图'), function () { setLayoutMode('balanced'); }, !doc, state.mode === 'balanced');
+      var depths = [0, 1, 2, 3, 4, 5];
+      for (var i = 0; i < depths.length; i++) {
+        (function (d) {
+          add(d === 0 ? T('层级：全部') : T('层级：{n} 层', { n: d }), function () { setDepthLimit(d); }, !doc, state.depthLimit === d);
+        })(depths[i]);
+      }
+      add(T('标签过滤…'), openTagFilterModal, !doc);
+      add(T('适配视图'), fitView, !doc);
+    } else if (cat === 'ai') {
+      add(T('AI 助手'), openAIPanel);
+      add(T('AI 总结当前文档'), openAISummary, !doc);
+      add(T('文字生成思维图'), openAIMindmap, !edit);
+    } else if (cat === 'help') {
+      add(T('生成 300 节点样例'), function () { generateSample(300); }, !edit);
+      add(T('生成 1000 节点样例'), function () { generateSample(1000); }, !edit);
+      add(T('生成 2000 节点样例'), function () { generateSample(2000); }, !edit);
+      add(T('反馈问题'), openFeedbackModal);
+      add(window.MMI18N && window.MMI18N.lang === 'en' ? 'Language: 中文' : '语言：English',
+        function () { if (window.MMI18N) window.MMI18N.toggle(); });
+    } else if (cat === 'account') {
+      if (state.user && state.user.isAdmin) add(T('管理后台'), function () { location.href = '/admin'; });
+      if (state.isGuest) add(T('注册保存'), promptGuestUpgrade);
+      else if (state.user) add(T('退出登录'), logout);
+    }
+    if (backFn) {
+      items.push({ sep: true });
+      items.push({ label: T('返回'), action: backFn });
+    }
+    return items;
   }
-  function openHelpMenu(btn) {
-    var canDemo = !!state.doc && !state.readOnly;
-    var items = [
-      { header: true, label: T('演示 / 样例') },
-      { label: T('生成 300 节点样例'), disabled: !canDemo, action: function () { generateSample(300); } },
-      { label: T('生成 1000 节点样例'), disabled: !canDemo, action: function () { generateSample(1000); } },
-      { label: T('生成 2000 节点样例'), disabled: !canDemo, action: function () { generateSample(2000); } },
-      { sep: true },
-      { label: T('反馈问题'), action: openFeedbackModal },
-      { sep: true },
-      { label: window.MMI18N && window.MMI18N.lang === 'en' ? 'Language: 中文' : '语言：English', action: function () { if (window.MMI18N) window.MMI18N.toggle(); } }
+  // First-level category rows (shared by the mobile "≡" menu and 更多…).
+  // `cascade` opens the items in the right-hand flyout panel instead of
+  // replacing the menu; otherwise tapping a category swaps the sheet contents
+  // (used by the node-anchored 更多… menu, where there is no room for a flyout).
+  function buildCategoryEntries(anchor, backToParent, cascade) {
+    var defs = [
+      ['file', '文件'], ['edit', '编辑'], ['node', '节点'], ['history', '历史'],
+      ['view', '显示'], ['ai', 'AI'], ['help', '帮助'], ['account', '账号']
     ];
-    var r = btn.getBoundingClientRect();
-    showMenu(r.left, r.bottom + 4, items);
+    var items = [];
+    for (var i = 0; i < defs.length; i++) {
+      (function (def) {
+        var label = def[1] === 'AI' ? 'AI' : T(def[1]);
+        if (cascade) {
+          items.push({
+            label: label,
+            arrow: true,
+            submenu: function () { return buildCategoryMenu(def[0]); }
+          });
+        } else {
+          items.push({
+            label: label,
+            arrow: true,
+            action: function () {
+              showSheet(buildCategoryMenu(def[0], backToParent), anchor);
+            }
+          });
+        }
+      })(defs[i]);
+    }
+    return items;
   }
-  function openAIMenu(btn) {
-    var items = [
-      { label: T('AI 总结当前文档'), disabled: !state.doc, action: openAISummary },
-      { label: T('文字生成思维图'), disabled: !state.doc || state.readOnly, action: openAIMindmap }
-    ];
-    var r = btn.getBoundingClientRect();
-    showMenu(r.left, r.bottom + 4, items);
+  function buildGlobalMenu(anchor) {
+    return buildCategoryEntries(anchor, null, true);
+  }
+  // Quick bar "更多…": node actions followed by the same category rows.
+  function openMoreSheet(iid) {
+    var anchor = iidClientRect(iid);
+    var items = buildNodeMenu(iid);
+    items.push({ sep: true });
+    showSheet(items.concat(buildCategoryEntries(anchor, function () { openMoreSheet(iid); }, false)), anchor);
   }
   function setLayoutMode(mode) {
     state.mode = mode === 'balanced' ? 'balanced' : 'right';
@@ -2545,29 +2813,41 @@
     state.depthLimit = Math.max(0, Math.min(5, Number(limit) || 0));
     recompute(); fitView();
   }
-  function openDisplayMenu(btn) {
-    if (!state.doc) return;
-    var items = [
-      { header: true, label: T('布局') },
-      { label: T('逻辑图'), checked: state.mode !== 'balanced', action: function () { setLayoutMode('right'); } },
-      { label: T('平衡图'), checked: state.mode === 'balanced', action: function () { setLayoutMode('balanced'); } },
-      { sep: true },
-      { header: true, label: T('层级') }
-    ];
-    var depths = [0, 1, 2, 3, 4, 5];
-    for (var i = 0; i < depths.length; i++) {
-      (function (d) {
-        items.push({ label: d === 0 ? T('全部') : T('{n} 层', { n: d }), checked: state.depthLimit === d, action: function () { setDepthLimit(d); } });
-      })(depths[i]);
-    }
-    items.push({ sep: true });
-    items.push({ header: true, label: T('标签过滤') });
-    items.push({ label: tagFilterActive() ? T('按标签过滤…（已启用）') : T('按标签过滤…'), action: openTagFilterModal });
-    items.push({ label: T('清除标签过滤'), disabled: !tagFilterActive(), action: function () { clearTagFilter(true); } });
-    items.push({ sep: true });
-    items.push({ label: T('适配视图'), action: fitView });
-    var r = btn.getBoundingClientRect();
-    showMenu(r.left, r.bottom + 4, items);
+  // Enable/disable the ribbon buttons from the current document/selection state.
+  function updateRibbon() {
+    if (!document.getElementById('ribbon')) return;
+    var doc = !!state.doc;
+    var edit = doc && !state.readOnly;
+    var hasSel = doc && !!state.selectedNodeId;
+    var isRoot = doc && state.selectedNodeId === state.doc.rootId;
+    var ids = selectedNodeIds();
+    var canDelete = false;
+    for (var k in ids) if (k !== state.doc.rootId) canDelete = true;
+    function set(id, off) { var el = document.getElementById(id); if (el) el.disabled = !!off; }
+    set('rbNew', false);
+    set('rbDocs', false);
+    set('rbShare', !state.docId);
+    set('rbUndo', !canUndoNow());
+    set('rbRedo', !canRedoNow());
+    set('rbSearch', !doc);
+    set('rbRename', !edit || !hasSel);
+    set('rbDelete', !edit || !canDelete);
+    set('rbChild', !edit);
+    set('rbSibling', !edit || !hasSel || isRoot);
+    set('rbRef', !edit);
+    set('rbSnapshot', !doc || state.readOnly);
+    set('rbHistory', !doc);
+    set('rbLayout', !doc);
+    set('rbDepth', !doc);
+    set('rbTagFilter', !doc);
+    set('rbFit', !doc);
+    set('rbAISummary', !doc);
+    set('rbAIMap', !doc || state.readOnly);
+    set('rbSample', !edit);
+    set('rbFeedback', false);
+    set('rbLang', false);
+    var aiGroup = document.getElementById('rbGroupAI');
+    if (aiGroup) aiGroup.hidden = !!(state.isGuest && !(state.guest && state.guest.ai));
   }
   // --------------------------- snapshot diff (P2) ---------------------------
   var DIFF_CURRENT = 'current';
@@ -2845,14 +3125,57 @@
   function locateNodeInCurrent(nodeId) {
     return !!selectNode(nodeId);
   }
-  // toolbar wiring
-  document.getElementById('displayBtn').addEventListener('click', function () { openDisplayMenu(this); });
-  document.getElementById('editBtn').addEventListener('click', function () { openEditMenu(this); });
-  document.getElementById('aiBtn').addEventListener('click', openAIPanel);
-  document.getElementById('helpBtn').addEventListener('click', function () { openHelpMenu(this); });
-  document.getElementById('historyBtn').addEventListener('click', function () {
-    if (state.snapshotsOpen) closeSnapshotsPanel(); else openSnapshotsPanel();
+  // header wiring: desktop Office-style ribbon + mobile "≡" global menu.
+  function onEl(id, fn) { var el = document.getElementById(id); if (el) el.addEventListener('click', fn); }
+  onEl('rbNew', openNewDocModal);
+  onEl('rbDocs', openDocsModal);
+  onEl('rbShare', openShareModal);
+  onEl('rbUndo', undo);
+  onEl('rbRedo', redo);
+  onEl('rbSearch', openSearchModal);
+  onEl('rbRename', startRename);
+  onEl('rbDelete', deleteSelected);
+  onEl('rbChild', addChildToSelected);
+  onEl('rbSibling', addSiblingToSelected);
+  onEl('rbRef', openRefModal);
+  onEl('rbSnapshot', openSnapshotModal);
+  onEl('rbHistory', function () { if (state.snapshotsOpen) closeSnapshotsPanel(); else openSnapshotsPanel(); });
+  onEl('rbLayout', function () { openLayoutMenu(this); });
+  onEl('rbDepth', function () { openDepthMenu(this); });
+  onEl('rbTagFilter', openTagFilterModal);
+  onEl('rbFit', fitView);
+  onEl('rbAI', openAIPanel);
+  onEl('rbAISummary', openAISummary);
+  onEl('rbAIMap', openAIMindmap);
+  onEl('rbSample', function () { openSampleMenu(this); });
+  onEl('rbFeedback', openFeedbackModal);
+  onEl('rbLang', function () {
+    hideMenu();
+    if (window.MMI18N) window.MMI18N.toggle();
   });
+  onEl('mobileMenuBtn', function () {
+    var r = this.getBoundingClientRect();
+    var anchor = { left: r.left, top: r.top, width: r.width, height: r.height };
+    showSheet(buildGlobalMenu(anchor), anchor);
+  });
+  onEl('crumbUp', function () {
+    var parent = crumbParentIid();
+    if (parent) setFocus(parent);
+  });
+  onEl('ribbonSnapshotCancel', closeSnapshotModal);
+  onEl('ribbonSnapshotSave', submitSnapshotModal);
+  var snapshotModalEl = document.getElementById('snapshotModal');
+  if (snapshotModalEl) {
+    snapshotModalEl.addEventListener('mousedown', function (e) { if (e.target === this) closeSnapshotModal(); });
+  }
+  var ribbonSnapshotMsg = document.getElementById('ribbonSnapshotMsg');
+  if (ribbonSnapshotMsg) {
+    ribbonSnapshotMsg.addEventListener('keydown', function (e) {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter') { e.preventDefault(); submitSnapshotModal(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeSnapshotModal(); }
+    });
+  }
   document.getElementById('refCancel').addEventListener('click', closeRefModal);
   document.getElementById('refConfirm').addEventListener('click', confirmRef);
   document.getElementById('refSearch').addEventListener('input', function (e) { renderRefResults(e.target.value); });
@@ -3116,10 +3439,6 @@
     state.clientName = T('访客-{id}', { id: (state.clientId.length > 8 ? state.clientId.slice(-4) : state.clientId) });
   }
   function updateDocChrome() {
-    var b = document.getElementById('fileBtn');
-    if (b) b.title = state.docTitle ? T('文件 · {title}', { title: state.docTitle }) : T('文件');
-    var hb = document.getElementById('historyBtn');
-    if (hb) hb.disabled = !state.doc;
     var u = document.getElementById('userName');
     if (u) u.textContent = state.user ? state.user.username : '';
     // Admins (NOUSCANVAS_ADMIN_EMAILS) get a link to the stats dashboard.
@@ -3145,19 +3464,41 @@
     if (hours > 0) return T('{h} 小时 {m} 分', { h: hours, m: pad(mins) });
     return T('{m} 分 {s} 秒', { m: mins, s: pad(secs) });
   }
+  // Ultra-compact countdown for the narrow ribbon chip: "1时59分" / "1h 59m".
+  function formatRemainingShort(ms) {
+    if (!(ms > 0)) return T('已到期');
+    var total = Math.floor(ms / 1000);
+    var days = Math.floor(total / 86400);
+    var hours = Math.floor((total % 86400) / 3600);
+    var mins = Math.floor((total % 3600) / 60);
+    var secs = total % 60;
+    function pad(n) { return n < 10 ? '0' + n : String(n); }
+    if (days > 0) return T('{d}天{h}时', { d: days, h: pad(hours) });
+    if (hours > 0) return T('{h}时{m}分', { h: hours, m: pad(mins) });
+    return T('{m}分{s}秒', { m: mins, s: pad(secs) });
+  }
   // Account chrome: a countdown badge replaces the sign-out button for guests, and
   // an unverified email account gets its own countdown + verification menu.
   function updateGuestChrome() {
+    document.documentElement.classList.toggle('is-guest', !!state.isGuest);
     var badge = document.getElementById('guestBadge');
     if (badge) badge.hidden = !state.isGuest;
+    var upgrade = document.getElementById('guestUpgradeBtn');
+    if (upgrade) upgrade.hidden = !state.isGuest;
     if (state.isGuest) {
       var expiresAt = state.guest && state.guest.expiresAt;
+      // Ribbon label shows the countdown ("剩余X小时X分" / "Xh Ym left"); the full
+      // "trial mode · time left" sentence stays in the tooltip.
+      var rem = expiresAt ? expiresAt - Date.now() : null;
+      var fullGuest = rem != null
+        ? T('试用模式 · 剩余 {t}', { t: formatRemaining(rem) })
+        : T('试用模式');
+      var labelText = rem == null
+        ? T('试用')
+        : (rem > 0 ? formatRemainingShort(rem) : T('已到期'));
       var label = document.getElementById('guestBadgeText');
-      if (label) {
-        label.textContent = expiresAt
-          ? T('试用模式 · 剩余 {t}', { t: formatRemaining(expiresAt - Date.now()) })
-          : T('试用模式');
-      }
+      if (label) label.textContent = labelText;
+      if (badge) badge.title = fullGuest;
       if (expiresAt && expiresAt <= Date.now() && !state.expiryReloaded) {
         // The session is gone server-side; reload into a fresh sandbox/login page.
         state.expiryReloaded = true;
@@ -3169,12 +3510,14 @@
     if (verifyBadge) verifyBadge.hidden = !unverified;
     if (unverified) {
       var exp = state.user && state.user.expiresAt;
+      // Short button label; full countdown goes into the tooltip.
+      var fullVerify = exp
+        ? T('未验证 · 剩余 {t}', { t: formatRemaining(exp - Date.now()) })
+        : T('未验证');
       var vtext = document.getElementById('verifyBadgeText');
-      if (vtext) {
-        vtext.textContent = exp
-          ? T('未验证 · 剩余 {t}', { t: formatRemaining(exp - Date.now()) })
-          : T('未验证');
-      }
+      if (vtext) vtext.textContent = T('未验证');
+      var vbtn = document.getElementById('verifyBadgeBtn');
+      if (vbtn) vbtn.title = fullVerify;
       renderVerifyMenu();
       if (exp && exp <= Date.now() && !state.expiryReloaded) {
         state.expiryReloaded = true;
@@ -3184,10 +3527,11 @@
       var menu = document.getElementById('verifyMenu');
       if (menu) menu.hidden = true;
     }
+    // Every account type (registered, unverified, guest) can sign out and returns
+    // to the landing page after the session is cleared.
     var logout = document.getElementById('logoutBtn');
-    if (logout) logout.hidden = !!state.isGuest;
-    var ai = document.getElementById('aiBtn');
-    if (ai) ai.hidden = !!(state.isGuest && !(state.guest && state.guest.ai));
+    if (logout) logout.hidden = false;
+    updateRibbon();
   }
   // Which provider can prove an address, judged from its domain. The list is
   // intersected with the providers the server has actually enabled.
@@ -4459,7 +4803,6 @@
     state.history = new MM.History(100);
     ensureClientIdentity();
     renderPresence();
-    document.getElementById('fileBtn').addEventListener('click', function () { openFileMenu(this); });
     document.getElementById('docsClose').addEventListener('click', closeDocsModal);
     document.getElementById('docsModal').addEventListener('mousedown', function (e) { if (e.target === this) closeDocsModal(); });
     document.getElementById('newDocCancel').addEventListener('click', closeNewDocModal);

@@ -41,8 +41,9 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
     font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; }
-  #app { position: fixed; inset: 0; display: flex; flex-direction: column; }
-  #topbar { min-height: 38px; display: flex; align-items: center; gap: 10px; padding: 4px 12px;
+  #app { position: fixed; top: 0; left: 0; right: 0; height: 100%; height: 100dvh; overflow: hidden;
+    display: flex; flex-direction: column; }
+  #topbar { min-height: 38px; display: flex; align-items: center; gap: 6px; padding: 2px 8px;
     background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto;
     flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
   #navbar { min-height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
@@ -52,6 +53,8 @@
   #crumb .seg:hover { background: #eff6ff; }
   #crumb .sep { color: var(--muted); }
   #crumb .cur { color: var(--ink); font-weight: 600; cursor: default; }
+  .crumb-up { flex: 0 0 auto; padding: 2px 8px; font-size: 12px; line-height: 1.2; }
+  .crumb-up[hidden] { display: none; }
   #tagFilterBar { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 42vw;
     overflow-x: auto; white-space: nowrap; }
   #tagFilterBar[hidden] { display: none; }
@@ -65,25 +68,27 @@
   #hudbar[hidden] { display: none; }
   #hud { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap;
     flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: center; }
-  #userBox { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; flex: 0 0 auto; margin-left: auto; }
+  #userBox { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; flex: 0 0 auto; }
   @media (max-width: 900px) { #hudbar { display: none; } }
   #userBox .uname { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #userBox button { padding: 2px 8px; font-size: 12px; }
+  html.touch-ui #userBox button { padding: 2px 8px; font-size: 12px; }
   /* Admin dashboard entry: only rendered for accounts in NOUSCANVAS_ADMIN_EMAILS. */
   #userBox .admin-link { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px;
     color: var(--muted); font-size: 12px; white-space: nowrap; }
   #userBox .admin-link:hover { color: var(--ink); border-color: #cbd5e1; text-decoration: none; }
   #userBox .admin-link[hidden] { display: none; }
-  /* Sandbox (guest) chrome: replaces #logoutBtn inside #userBox while /try has no account. */
-  #guestBadge { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  /* Sandbox (guest) chrome: ribbon-style chip + button; long text lives in the tooltip. */
+  #guestBadge { cursor: pointer; }
   #guestBadge[hidden] { display: none; }
   #guestBadge #guestBadgeText { white-space: nowrap; }
-  #guestUpgradeBtn { padding: 2px 8px; font-size: 12px; background: var(--accent); border-color: var(--accent); color: #fff; }
-  /* Unverified email account: countdown + a menu with resend and matching providers. */
-  #verifyBadge { position: relative; display: flex; align-items: center; gap: 6px; color: #b45309; font-size: 12px; }
+  #guestBadge:hover { background: #eff6ff; border-color: #bfdbfe; }
+  #guestUpgradeBtn { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #guestUpgradeBtn:hover { background: #1d4ed8; border-color: #1d4ed8; }
+  /* Unverified email account: ribbon-style button + menu with resend/providers. */
+  #verifyBadge { position: relative; display: flex; align-items: center; }
   #verifyBadge[hidden] { display: none; }
-  #verifyBadgeBtn { padding: 2px 8px; font-size: 12px; border-color: #f59e0b; color: #b45309; background: #fffbeb;
-    font-variant-numeric: tabular-nums; }
+  #verifyBadgeBtn { color: #b45309; font-variant-numeric: tabular-nums; }
+  #ribbon #verifyBadgeBtn:hover { background: #fffbeb; border-color: #fde68a; }
   .verify-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 80; width: 260px;
     background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 30px rgba(15,23,42,.18);
     padding: 10px; display: flex; flex-direction: column; gap: 8px; }
@@ -158,6 +163,68 @@
   .ai-status.error { color: #b91c1c; }
   .grp { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
   #topbar button { flex: 0 0 auto; white-space: nowrap; }
+  /* Office-style ribbon (desktop): grouped columns of icon buttons. */
+  #ribbon { display: flex; align-items: stretch; flex: 1 1 auto; min-width: 0;
+    overflow-x: auto; overflow-y: hidden; }
+  /* Ribbon sizes follow the viewport width (anchored at the 1280px baseline) so a
+     wide window scales the controls up instead of spreading empty gaps. */
+  .rb-group { display: flex; flex-direction: column; justify-content: center; flex: 1 0 auto;
+    padding: 1px clamp(5px, 0.38vw, 10px); border-right: 1px solid var(--line); }
+  .rb-group:last-child { border-right: 0; }
+  .rb-group[hidden] { display: none; }
+  .rb-row { display: flex; align-items: flex-end; justify-content: center; gap: 0; }
+  .rb-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    flex: 1 1 auto; min-width: clamp(36px, 2.8vw, 72px);
+    padding: clamp(3px, 0.22vw, 7px) clamp(3px, 0.2vw, 8px);
+    border: 1px solid transparent; background: transparent;
+    border-radius: 8px; color: var(--ink); font-size: clamp(10px, 0.78vw, 20px); line-height: 1.15; white-space: nowrap; }
+  /* `#topbar button` forces flex:0 0 auto; ribbon buttons must grow inside their group. */
+  #topbar .rb-btn { flex: 1 1 auto; }
+  .rb-btn:hover { background: #eff6ff; border-color: #bfdbfe; }
+  .rb-btn svg { width: clamp(18px, 1.4vw, 36px); height: clamp(18px, 1.4vw, 36px); fill: none; stroke: currentColor;
+    stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .rb-btn:disabled { opacity: .38; cursor: not-allowed; background: transparent; border-color: transparent; }
+  .rb-btn[hidden] { display: none !important; }
+  .rb-label { text-align: center; font-size: clamp(9.5px, 0.74vw, 18px); color: var(--muted); margin-top: 1px; }
+  .rb-caret { font-size: clamp(7px, 0.55vw, 14px); margin-left: 1px; opacity: .7; }
+  /* Account group inside the ribbon: compact, pinned to the right edge; the other
+     groups stretch to fill the full width so there is never a blank gap. */
+  .rb-user-group { flex: 0 0 auto; }
+  a.rb-btn { text-decoration: none; }
+  #ribbon #userBox { flex-direction: column; align-items: stretch; justify-content: center; gap: 0;
+    padding: 1px 2px 1px clamp(6px, 0.45vw, 10px); border-left: 1px solid var(--line);
+    color: var(--muted); font-size: 12px; }
+  #ribbon #userBox .rb-user-row { display: flex; align-items: flex-end; justify-content: center; gap: 2px; }
+  #ribbon #userBox .rb-user-row > * { flex: 0 0 auto; }
+  #ribbon #userBox .rb-btn { flex: 0 0 auto; }
+  .rb-user-chip { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    min-width: clamp(36px, 2.8vw, 72px); max-width: clamp(132px, 11vw, 250px);
+    padding: clamp(3px, 0.22vw, 7px) clamp(3px, 0.25vw, 8px);
+    font-size: clamp(10px, 0.74vw, 18px); line-height: 1.15; color: var(--ink); }
+  .rb-user-chip svg { width: clamp(18px, 1.4vw, 34px); height: clamp(18px, 1.4vw, 34px); fill: none; stroke: currentColor;
+    stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .rb-user-chip .uname { max-width: clamp(110px, 9vw, 220px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ribbon #guestBadge { color: var(--muted); }
+  /* Mobile: JS moves #userBox out of the ribbon; keep the compact horizontal row. */
+  html.touch-ui #topbar > #userBox { margin-left: auto; padding: 0; border: 0; }
+  html.touch-ui #userBox .rb-user-row { display: flex; align-items: center; gap: 4px; }
+  html.touch-ui #userBox .rb-label { display: none; }
+  html.touch-ui #userBox .rb-user-chip { flex-direction: row; min-width: 0; max-width: none; padding: 0;
+    gap: 3px; font-size: 12px; flex: 0 0 auto; }
+  html.touch-ui #userBox .rb-user-chip svg { width: 14px; height: 14px; }
+  html.touch-ui #userBox .rb-user-chip .uname { max-width: 90px; }
+  html.touch-ui #userBox .rb-btn { flex-direction: row; gap: 3px; flex: 0 0 auto; }
+  html.touch-ui #userBox .rb-btn svg { width: 14px; height: 14px; }
+  /* Keep the guest row compact: the auto-generated Guest-xxxx name is already
+     shown in the online panel, so the phone header keeps countdown + 注册保存 + 退出. */
+  html.touch-ui.is-guest #userBox .rb-user-chip:not(#guestBadge) { display: none; }
+  /* Mobile: hide the ribbon; keep a compact menu button plus the canvas quick bar. */
+  .mobile-menu { display: none; }
+  html.touch-ui #ribbon { display: none; }
+  html.touch-ui .mobile-menu { display: inline-flex; align-items: center; justify-content: center;
+    min-width: 40px; height: 34px; padding: 0 10px; font-size: 20px; line-height: 1; }
+  /* Mobile keeps the avatar+name chip and 退出; 管理后台 lives in the ≡ menu. */
+  html.touch-ui #adminLink { display: none; }
   .kbd { margin-left: 3px; color: var(--muted); font-size: 11px; }
   .lbl { color: var(--muted); }
   button, select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line);
@@ -182,18 +249,23 @@
     border-radius: 12px; padding: 6px; box-shadow: 0 8px 28px rgba(15,23,42,.22); }
   .ctxmenu.touch-menu .item { padding: 12px 14px; font-size: 15px; white-space: normal; }
   .ctxmenu.touch-menu .sep { margin: 5px 3px; }
+  .ctxmenu.submenu { z-index: 51; }
+  .ctxmenu .item.sub-active,
+  .ctxmenu .item.sub-active:hover { background: #eff6ff; }
   /* Transparent tap-catcher: closes an anchored touch menu without acting on the canvas. */
   .sheet-backdrop { position: fixed; inset: 0; z-index: 49; background: transparent; }
   .sheet-backdrop[hidden] { display: none; }
-  .quickbar { position: fixed; left: 50%; transform: translateX(-50%);
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 40; display: none;
+  .quickbar { position: absolute; left: 50%; transform: translateX(-50%);
+    top: calc(var(--canvas-top, 76px) + 8px); z-index: 40; display: none;
     gap: 6px; padding: 6px; background: #fff; border: 1px solid var(--line); border-radius: 12px;
     box-shadow: 0 8px 24px rgba(15,23,42,.18); max-width: calc(100vw - 16px); }
   .quickbar[hidden] { display: none !important; }
   html.touch-ui .quickbar:not([hidden]) { display: flex; }
   .quickbar button { padding: 8px 12px; font-size: 14px; white-space: nowrap; }
-  html.touch-ui .presence,
-  html.touch-ui .visit { bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
+  /* Touch/narrow screens: keep the two floating panels in separate halves so they
+     never overlap each other. */
+  html.touch-ui .visit { width: min(220px, calc(50vw - 16px)); max-height: 26vh; }
+  html.touch-ui .presence { min-width: 0; max-width: calc(50vw - 16px); max-height: 26vh; overflow-y: auto; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   .edit-layer { position: fixed; z-index: 40; pointer-events: none; transform-origin: 0 0; overflow: visible; }
   .edit-layer .inline-edit { position: absolute; box-sizing: border-box; border: 2px solid var(--accent);
@@ -284,11 +356,12 @@
   .search-tag-option .t-pick.include { color: #1d4ed8; border-color: #bfdbfe; }
   .search-tag-option .t-pick.exclude { color: #991b1b; border-color: #fecaca; }
   .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-  .visit { position: fixed; left: 12px; bottom: 12px; z-index: 30; width: 220px; max-height: 260px;
+  .visit { position: absolute; left: 12px; bottom: 12px; z-index: 30; width: 220px; max-height: 260px;
     display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line);
     border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,.12); }
   .visit-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
-  .visit-title { flex: 1 1 auto; font-weight: 600; color: var(--muted); font-size: 12px; }
+  .visit-title { flex: 1 1 auto; min-width: 0; font-weight: 600; color: var(--muted); font-size: 12px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .visit-head button { padding: 2px 8px; font-size: 12px; }
   .visit-list { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px; }
   .visit-item { padding: 6px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -296,7 +369,7 @@
   .visit-item.current { background: #f1f5f9; }
   .visit-item.disabled { color: var(--muted); cursor: default; text-decoration: line-through; }
   .visit-empty { padding: 10px; color: var(--muted); text-align: center; font-size: 12px; }
-  .presence { position: fixed; right: 12px; bottom: 12px; z-index: 35; min-width: 150px; max-width: 240px;
+  .presence { position: absolute; right: 12px; bottom: 12px; z-index: 35; min-width: 150px; max-width: 240px;
     background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,.12); padding: 8px 10px; }
   .presence[hidden] { display: none; }
   .presence-title { font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 6px; }
@@ -479,47 +552,179 @@
 <script src="./boot-failsafe.js?v=p5v35"></script>
 <div id="app">
 <header id="topbar">
-    <button id="fileBtn" data-i18n="文件" data-i18n-title="文件：新建、我的文档、分享当前文档" title="文件：新建、我的文档、分享当前文档">文件</button>
-    <button id="editBtn" data-i18n="编辑" data-i18n-title="编辑菜单：⌘F 搜索 / Tab 新增子节点 / Shift+Tab 新增引用子节点 / Enter 新增同级节点 / F2 重命名 / Delete 删除" title="编辑菜单：⌘F 搜索 / Tab 新增子节点 / Shift+Tab 新增引用子节点 / Enter 新增同级节点 / F2 重命名 / Delete 删除">编辑</button>
-    <button id="aiBtn" data-i18n-title="AI：生成报告 / 修改当前文档" title="AI：生成报告 / 修改当前文档">AI</button>
-    <button id="historyBtn" data-i18n="历史" data-i18n-title="历史：保存快照 / 恢复快照 / 查看快照列表" title="历史：保存快照 / 恢复快照 / 查看快照列表">历史</button>
-    <button id="displayBtn" data-i18n="显示" data-i18n-title="显示：布局、层级、适配视图" title="显示：布局、层级、适配视图">显示</button>
-    <button id="helpBtn" data-i18n="帮助" data-i18n-title="帮助：演示 / 样例、反馈问题" title="帮助：演示 / 样例、反馈问题">帮助</button>
-    <div id="userBox">
-      <span id="guestBadge" hidden>
-        <span id="guestBadgeText" data-i18n="试用模式">试用模式</span>
-        <button id="guestUpgradeBtn" data-i18n="注册保存" data-i18n-title="注册账号以长期保存，当前试用内容会一并保留" title="注册账号以长期保存，当前试用内容会一并保留">注册保存</button>
-      </span>
-      <span id="verifyBadge" hidden>
-        <button id="verifyBadgeBtn" type="button" data-i18n-title="邮箱尚未验证，点击查看验证方式" title="邮箱尚未验证，点击查看验证方式">
-          <span id="verifyBadgeText" data-i18n="未验证">未验证</span>
-        </button>
-        <div id="verifyMenu" class="verify-menu" hidden>
-          <div id="verifyMenuTitle" class="verify-menu-title"></div>
-          <button id="verifyResendBtn" type="button" data-i18n="重新发送验证邮件">重新发送验证邮件</button>
-          <div id="verifyProviderBox" class="verify-provider-box" hidden>
-            <div class="verify-menu-label" data-i18n="或用第三方账号完成验证：">或用第三方账号完成验证：</div>
-            <div id="verifyProviderList" class="verify-provider-list"></div>
-          </div>
+    <nav id="ribbon" aria-label="工具栏">
+      <div class="rb-group">
+        <div class="rb-row">
+          <button id="rbNew" type="button" class="rb-btn" title="新建文档" data-i18n-title="新建文档">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="新建">新建</span>
+          </button>
+          <button id="rbDocs" type="button" class="rb-btn" title="我的文档" data-i18n-title="我的文档">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span data-i18n="文档">文档</span>
+          </button>
+          <button id="rbShare" type="button" class="rb-btn" title="分享当前文档" data-i18n-title="分享当前文档">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.3"/><circle cx="17" cy="6" r="2.3"/><circle cx="17" cy="18" r="2.3"/><path d="M8.1 10.9l6.8-3.7M8.1 13.1l6.8 3.7"/></svg><span data-i18n="分享">分享</span>
+          </button>
         </div>
-      </span>
-      <a id="adminLink" class="admin-link" href="/admin" data-i18n="管理后台" data-i18n-title="管理后台：用户、文档与 AI 调用统计" title="管理后台：用户、文档与 AI 调用统计" hidden>管理后台</a>
-      <span id="userName" class="uname"></span>
-      <button id="logoutBtn" data-i18n="退出" data-i18n-title="退出登录" title="退出登录">退出</button>
-    </div>
+        <div class="rb-label" data-i18n="文件">文件</div>
+      </div>
+      <div class="rb-group">
+        <div class="rb-row">
+          <button id="rbUndo" type="button" class="rb-btn" title="撤销 (⌘Z)" data-i18n-title="撤销 (⌘Z)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 5 5v1"/></svg><span data-i18n="撤销">撤销</span>
+          </button>
+          <button id="rbRedo" type="button" class="rb-btn" title="重做 (⇧⌘Z)" data-i18n-title="重做 (⇧⌘Z)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7l5 5-5 5"/><path d="M20 12H10a5 5 0 0 0-5 5v1"/></svg><span data-i18n="重做">重做</span>
+          </button>
+          <button id="rbSearch" type="button" class="rb-btn" title="搜索定位 (⌘F)" data-i18n-title="搜索定位 (⌘F)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.2-4.2"/></svg><span data-i18n="搜索">搜索</span>
+          </button>
+          <button id="rbRename" type="button" class="rb-btn" title="重命名 (F2)" data-i18n-title="重命名 (F2)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L18 10l-4-4L4 16v4z"/><path d="M13 5l4 4"/></svg><span data-i18n="重命名">重命名</span>
+          </button>
+          <button id="rbDelete" type="button" class="rb-btn" title="删除节点 (Delete)" data-i18n-title="删除节点 (Delete)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg><span data-i18n="删除">删除</span>
+          </button>
+        </div>
+        <div class="rb-label" data-i18n="编辑">编辑</div>
+      </div>
+      <div class="rb-group">
+        <div class="rb-row">
+          <button id="rbChild" type="button" class="rb-btn" title="新增子节点 (Tab)" data-i18n-title="新增子节点 (Tab)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="10" width="6" height="4" rx="1"/><rect x="15" y="4" width="6" height="4" rx="1"/><rect x="15" y="16" width="6" height="4" rx="1"/><path d="M9 12h3v-6h3M12 12v6h3"/></svg><span data-i18n="子节点">子节点</span>
+          </button>
+          <button id="rbSibling" type="button" class="rb-btn" title="新增同级节点 (Enter)" data-i18n-title="新增同级节点 (Enter)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="7" height="8" rx="1.5"/><rect x="14" y="8" width="7" height="8" rx="1.5"/><path d="M10 12h4"/></svg><span data-i18n="同级">同级</span>
+          </button>
+          <button id="rbRef" type="button" class="rb-btn" title="新增引用子节点 (Shift+Tab)" data-i18n-title="新增引用子节点 (Shift+Tab)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1.5-1.5"/></svg><span data-i18n="引用">引用</span>
+          </button>
+        </div>
+        <div class="rb-label" data-i18n="节点">节点</div>
+      </div>
+      <div class="rb-group">
+        <div class="rb-row">
+          <button id="rbSnapshot" type="button" class="rb-btn" title="保存快照" data-i18n-title="保存快照">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16l-6-4-6 4V4z"/></svg><span data-i18n="快照">快照</span>
+          </button>
+          <button id="rbHistory" type="button" class="rb-btn" title="快照列表" data-i18n-title="快照列表">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg><span data-i18n="历史">历史</span>
+          </button>
+        </div>
+        <div class="rb-label" data-i18n="历史">历史</div>
+      </div>
+      <div class="rb-group">
+        <div class="rb-row">
+          <button id="rbLayout" type="button" class="rb-btn has-menu" title="布局：逻辑图 / 平衡图" data-i18n-title="布局：逻辑图 / 平衡图">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 12h4a2 2 0 0 0 2-2V8a2 2 0 0 1 2-2h2M11 12a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2h2"/></svg><span><span data-i18n="布局">布局</span><span class="rb-caret">▾</span></span>
+          </button>
+          <button id="rbDepth" type="button" class="rb-btn has-menu" title="显示到第几层" data-i18n-title="显示到第几层">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l8 4-8 4-8-4 8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/></svg><span><span data-i18n="层级">层级</span><span class="rb-caret">▾</span></span>
+          </button>
+          <button id="rbTagFilter" type="button" class="rb-btn" title="按标签过滤…" data-i18n-title="按标签过滤…">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7l9 9-7 7-9-9V4z"/><circle cx="8.5" cy="8.5" r="1.4"/></svg><span data-i18n="标签">标签</span>
+          </button>
+          <button id="rbFit" type="button" class="rb-btn" title="适配视图" data-i18n-title="适配视图">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span data-i18n="适配">适配</span>
+          </button>
+        </div>
+        <div class="rb-label" data-i18n="显示">显示</div>
+      </div>
+      <div class="rb-group" id="rbGroupAI">
+        <div class="rb-row">
+          <button id="rbAI" type="button" class="rb-btn" title="AI 助手" data-i18n-title="AI 助手">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/></svg><span data-i18n="助手">助手</span>
+          </button>
+          <button id="rbAISummary" type="button" class="rb-btn" title="AI 总结当前文档" data-i18n-title="AI 总结当前文档">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6V3z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><span data-i18n="总结">总结</span>
+          </button>
+          <button id="rbAIMap" type="button" class="rb-btn" title="文字生成思维图" data-i18n-title="文字生成思维图">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="19" r="2"/><path d="M12 7v4M12 11l-5 6M12 11l5 6"/></svg><span data-i18n="导图">导图</span>
+          </button>
+        </div>
+        <div class="rb-label">AI</div>
+      </div>
+      <div class="rb-group">
+        <div class="rb-row">
+          <button id="rbSample" type="button" class="rb-btn has-menu" title="演示 / 样例" data-i18n-title="演示 / 样例">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span><span data-i18n="示例">示例</span><span class="rb-caret">▾</span></span>
+          </button>
+          <button id="rbFeedback" type="button" class="rb-btn" title="反馈问题" data-i18n-title="反馈问题">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5z"/></svg><span data-i18n="反馈">反馈</span>
+          </button>
+          <button id="rbLang" type="button" class="rb-btn" title="Language / 语言" data-i18n-title="Language / 语言">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16-3-3-3-13 0-16z"/></svg><span data-i18n="语言">语言</span>
+          </button>
+        </div>
+        <div class="rb-label" data-i18n="帮助">帮助</div>
+      </div>
+      <div id="userBox" class="rb-group rb-user-group">
+        <div class="rb-row rb-user-row">
+          <span id="guestBadge" class="rb-user-chip rb-guest-chip" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+            <span id="guestBadgeText" class="uname" data-i18n="试用">试用</span>
+          </span>
+          <button id="guestUpgradeBtn" type="button" class="rb-btn" hidden data-i18n-title="注册账号以长期保存，当前试用内容会一并保留" title="注册账号以长期保存，当前试用内容会一并保留">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 11-4.6"/><path d="M18 9v6M15 12h6"/></svg>
+            <span data-i18n="注册保存">注册保存</span>
+          </button>
+          <span id="verifyBadge" hidden>
+            <button id="verifyBadgeBtn" type="button" class="rb-btn" data-i18n-title="邮箱尚未验证，点击查看验证方式" title="邮箱尚未验证，点击查看验证方式">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg>
+              <span id="verifyBadgeText" data-i18n="未验证">未验证</span>
+            </button>
+            <div id="verifyMenu" class="verify-menu" hidden>
+              <div id="verifyMenuTitle" class="verify-menu-title"></div>
+              <button id="verifyResendBtn" type="button" data-i18n="重新发送验证邮件">重新发送验证邮件</button>
+              <div id="verifyProviderBox" class="verify-provider-box" hidden>
+                <div class="verify-menu-label" data-i18n="或用第三方账号完成验证：">或用第三方账号完成验证：</div>
+                <div id="verifyProviderList" class="verify-provider-list"></div>
+              </div>
+            </div>
+          </span>
+          <a id="adminLink" class="rb-btn" href="/admin" data-i18n-title="管理后台：用户、文档与 AI 调用统计" title="管理后台：用户、文档与 AI 调用统计" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>
+            <span data-i18n="管理后台">管理后台</span>
+          </a>
+          <div class="rb-user-chip" title="当前用户" data-i18n-title="当前用户">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>
+            <span id="userName" class="uname"></span>
+          </div>
+          <button id="logoutBtn" type="button" class="rb-btn" data-i18n-title="退出登录" title="退出登录">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h9"/></svg>
+            <span data-i18n="退出">退出</span>
+          </button>
+        </div>
+        <div class="rb-label" data-i18n="账号">账号</div>
+      </div>
+    </nav>
+    <button id="mobileMenuBtn" type="button" class="mobile-menu" title="菜单" data-i18n-title="菜单" aria-label="菜单">≡</button>
   </header>
   <div id="navbar">
     <div id="crumb"></div>
+    <button id="crumbUp" type="button" class="crumb-up" title="返回上一层" data-i18n-title="返回上一层" aria-label="返回上一层" hidden>↑</button>
     <div id="tagFilterBar" class="tag-filter-bar" hidden></div>
   </div>
   <div id="hudbar" data-i18n-title="系统状态（调试信息）" title="系统状态（调试信息）">
     <div id="hud" data-i18n="准备中…">准备中…</div>
   </div>
   <canvas id="c"></canvas>
+  <div id="quickbar" class="quickbar" hidden></div>
+  <div id="visitPanel" class="visit">
+    <div class="visit-head">
+      <span class="visit-title" data-i18n="访问历史">访问历史</span>
+      <button id="visitBack" data-i18n-title="返回上一个访问的节点" title="返回上一个访问的节点">←</button>
+      <button id="visitClear" data-i18n="清空" data-i18n-title="清空访问历史" title="清空访问历史">清空</button>
+    </div>
+    <div id="visitList" class="visit-list"></div>
+  </div>
+  <div id="presencePanel" class="presence">
+    <div class="presence-title" data-i18n="在线">在线</div>
+    <div id="presenceList"></div>
+  </div>
 </div>
   <div id="ctxmenu" class="ctxmenu" hidden></div>
+  <div id="ctxmenu2" class="ctxmenu touch-menu submenu" hidden></div>
   <div id="sheetBackdrop" class="sheet-backdrop" hidden></div>
-  <div id="quickbar" class="quickbar" hidden></div>
   <div id="aiPanel" class="ai-side" hidden>
     <div class="ai-side-head">
       <span class="ai-side-title" data-i18n="AI 助手">AI 助手</span>
@@ -645,18 +850,6 @@
       </div>
     </div>
   </div>
-  <div id="visitPanel" class="visit">
-    <div class="visit-head">
-      <span class="visit-title" data-i18n="访问历史">访问历史</span>
-      <button id="visitBack" data-i18n-title="返回上一个访问的节点" title="返回上一个访问的节点">←</button>
-      <button id="visitClear" data-i18n="清空" data-i18n-title="清空访问历史" title="清空访问历史">清空</button>
-    </div>
-    <div id="visitList" class="visit-list"></div>
-  </div>
-  <div id="presencePanel" class="presence">
-    <div class="presence-title" data-i18n="在线">在线</div>
-    <div id="presenceList"></div>
-  </div>
   <div id="remoteBanner" hidden>
     <span data-i18n="有他人更新了文档">有他人更新了文档</span>
     <button id="remoteBannerReload" data-i18n="刷新">刷新</button>
@@ -711,6 +904,17 @@
           <button id="inviteBtn" data-i18n="邀请">邀请</button>
         </div>
         <div id="inviteStatus"></div>
+      </div>
+    </div>
+  </div>
+  <div id="snapshotModal" class="modal" hidden>
+    <div class="modal-panel" style="width: 420px;">
+      <div class="modal-title" data-i18n="保存快照">保存快照</div>
+      <input id="ribbonSnapshotMsg" class="modal-input" maxlength="200" data-i18n-placeholder="这次改了什么？" placeholder="这次改了什么？" />
+      <div class="modal-hint" data-i18n="快照可随时恢复为当前工作区。">快照可随时恢复为当前工作区。</div>
+      <div class="modal-actions">
+        <button id="ribbonSnapshotCancel" data-i18n="取消">取消</button>
+        <button id="ribbonSnapshotSave" class="primary" data-i18n="保存">保存</button>
       </div>
     </div>
   </div>
