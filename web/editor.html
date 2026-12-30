@@ -281,6 +281,30 @@
      never overlap each other. */
   html.touch-ui .visit { width: min(220px, calc(50vw - 16px)); max-height: 26vh; }
   html.touch-ui .presence { min-width: 0; max-width: calc(50vw - 16px); max-height: 26vh; overflow-y: auto; }
+  /* Landscape phones (short viewport): shrink the app's own chrome — header,
+     breadcrumb bar and the bottom dock — and lay the dock panels out as single
+     horizontally scrolling rows, so the canvas keeps most of the screen. The
+     page cannot hide the browser's own toolbar, but this reclaims ~50px of it. */
+  @media (orientation: landscape) and (max-height: 480px) {
+    html.touch-ui #topbar { min-height: 34px; padding: 1px 6px; gap: 4px; }
+    html.touch-ui .mobile-menu { height: 30px; min-width: 36px; font-size: 18px; }
+    html.touch-ui #navbar { min-height: 24px; padding: 0 8px; gap: 6px; }
+    html.touch-ui #bottomDock {
+      height: calc(46px + env(safe-area-inset-bottom, 0px));
+      padding: 3px 8px calc(3px + env(safe-area-inset-bottom, 0px));
+      gap: 6px;
+    }
+    html.touch-ui .visit { flex-direction: row; align-items: center; }
+    html.touch-ui .visit-head { padding: 0 6px 0 2px; border-bottom: 0; gap: 4px; }
+    html.touch-ui .visit-title { display: none; }
+    html.touch-ui .visit-list { display: flex; flex-direction: row; align-items: center; gap: 4px;
+      overflow-x: auto; overflow-y: hidden; }
+    html.touch-ui .visit-item { flex: 0 0 auto; max-width: 150px; padding: 3px 8px; }
+    html.touch-ui .presence { display: flex; align-items: center; }
+    html.touch-ui .presence-title { display: none; }
+    html.touch-ui #presenceList { display: flex; align-items: center; gap: 10px; overflow-x: auto; }
+    html.touch-ui .presence-user { flex: 0 0 auto; }
+  }
   button:disabled { opacity: .45; cursor: not-allowed; }
   .edit-layer { position: fixed; z-index: 40; pointer-events: none; transform-origin: 0 0; overflow: visible; }
   .edit-layer .inline-edit { position: absolute; box-sizing: border-box; border: 2px solid var(--accent);
