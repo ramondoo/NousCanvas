@@ -2157,8 +2157,9 @@
     renderTagFilterChips();
     var input = document.getElementById('tagFilterInput');
     if (input) input.value = '';
-    hideTagFilterSuggest();
     document.getElementById('tagFilterModal').hidden = false;
+    // Offer the document's tags right away (no typing needed to pick one).
+    renderTagFilterSuggestions('');
     if (input) { try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); } }
   }
   function closeTagFilterModal() {
@@ -2171,15 +2172,30 @@
     if (!box) return;
     box.innerHTML = '';
     var raw = String(keyword == null ? '' : keyword).trim();
-    if (!raw) { box.hidden = true; return; }
-    var list = MM.tagSuggestionsForSearch(state.doc, raw, tagFilterSelectedNames(), 8);
+    var list, i;
+    if (raw) {
+      list = MM.tagSuggestionsForSearch(state.doc, raw, tagFilterSelectedNames(), 8);
+    } else {
+      // Empty input: list the document's own tags (most used first) so the
+      // filter can be chosen in one click without typing anything.
+      list = [];
+      var selected = {};
+      var names = tagFilterSelectedNames();
+      for (i = 0; i < names.length; i++) selected[String(names[i]).toLowerCase()] = true;
+      var all = MM.collectTags ? MM.collectTags(state.doc) : [];
+      for (i = 0; i < all.length && list.length < 8; i++) {
+        if (selected[all[i].name.toLowerCase()]) continue;
+        list.push({ name: all[i].name, count: all[i].count });
+      }
+      if (!list.length) { box.hidden = true; return; }
+    }
     if (!list.length) {
       var empty = document.createElement('div');
       empty.className = 'tag-empty';
       empty.textContent = T('没有匹配的标签');
       box.appendChild(empty); box.hidden = false; return;
     }
-    for (var i = 0; i < list.length; i++) {
+    for (i = 0; i < list.length; i++) {
       (function (item) {
         var row = document.createElement('div');
         row.className = 'search-tag-option';
@@ -2208,7 +2224,7 @@
     (exclude ? state.tagFilterExclude : state.tagFilterInclude).push(name);
     var input = document.getElementById('tagFilterInput');
     if (input) input.value = '';
-    hideTagFilterSuggest();
+    renderTagFilterSuggestions('');
     renderTagFilterChips();
     renderTagFilterBar();
     applyTagFilterView();
