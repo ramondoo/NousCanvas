@@ -1253,7 +1253,14 @@
       showMenu(e.clientX, e.clientY, buildCanvasMenu());
     }
   });
-  document.addEventListener('mousedown', function (e) { if (!menuEl.contains(e.target)) hideMenu(); });
+  // A touch tap dispatches a synthetic mousedown before its click. Targets in
+  // either panel must not close the menu here, otherwise hideSubmenu() empties
+  // #ctxmenu2 mid-tap and the browser never delivers the click to its item.
+  document.addEventListener('mousedown', function (e) {
+    if (menuEl.contains(e.target)) return;
+    if (menu2El && menu2El.contains(e.target)) return;
+    hideMenu();
+  });
   document.addEventListener('keydown', function (e) {
     if (e.isComposing || e.keyCode === 229) return; // ignore IME composition keys
     if (!document.getElementById('refModal').hidden) {
