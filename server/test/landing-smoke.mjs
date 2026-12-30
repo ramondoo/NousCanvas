@@ -177,13 +177,15 @@ try {
       featureZh.body.includes('有何优势') && featureZh.body.includes('<svg') &&
       featureZh.body.includes('rel="canonical"') && featureZh.body.includes('application/ld+json') &&
       featureZh.body.includes('href="/#login"') && featureZh.body.includes('先试用，无需注册') &&
+      featureZh.body.includes('href="/">首页</a><a href="/features">功能</a>') &&
       featureZh.body.includes('>English</a>'),
     featureEnOk: featureEn.status === 200 &&
       featureEn.body.includes('<html lang="en"') &&
       featureEn.body.includes('<h1>Reference nodes') &&
       featureEn.body.includes('Key capabilities') && featureEn.body.includes('Use cases') &&
       featureEn.body.includes('Why it helps') && featureEn.body.includes('More features') &&
-      featureEn.body.includes('Sign in') && featureEn.body.includes('Try it without signing up') &&
+      featureEn.body.includes('Sign in') && featureEn.body.includes('>Try</a>') &&
+      featureEn.body.includes('href="/">Home</a><a href="/features">Features</a>') &&
       featureEn.body.includes('>中文</a>'),
     featureToggleOk: featureToggle.status === 200 && featureToggle.body.includes('<html lang="en"'),
     featureMissing404: featureMissing.status === 404 && featureMissing.body.includes('404'),

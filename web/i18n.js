@@ -56,7 +56,7 @@
     '注册账号以长期保存，当前试用内容会一并保留': 'Create an account to keep this work; everything you made so far comes with it',
     '试用模式 · 约 {h} 小时后自动清理': 'Trial mode · cleaned up in about {h}h',
     '试用模式 · 数据会自动清理': 'Trial mode · this workspace is temporary',
-    '先试用，无需注册': 'Try it without signing up',
+    '先试用，无需注册': 'Try',
     '注册后即可云端保存、邀请成员并使用 AI；当前试用内容会一并保留。':
       'Sign up to save to the cloud, invite members and use AI. Your trial content is kept.',
     '你正在试用模式；完成注册后当前内容会一并保留。':
@@ -111,11 +111,20 @@
     '第三方登录失败，请重试。': 'Third-party sign-in failed; please retry.',
 
     /* ---------------- landing page ---------------- */
+    '首页': 'Home',
     '功能': 'Features',
     '订阅': 'Pricing',
     '试用': 'Trial',
     '登录': 'Sign in',
     '无需安装 · 浏览器打开即用': 'No install · works in the browser',
+    '在线编辑 · 无需安装 · 免费使用': 'Edit online · no install · free to use',
+    '在线编辑，无需安装': 'Edit online, no install',
+    '免费使用': 'Free to use',
+    '在线编辑：无需安装任何软件，浏览器打开即用；免费注册即可长期保存':
+      'Edit online with no install — just open it in the browser; a free account keeps your work saved',
+    '在线及跨设备（手机、桌面）': 'Online and cross-device (phone, desktop)',
+    '浏览器打开即可在线编辑，无需安装；手机上随手记的想法，在桌面电脑上立刻就能接着改，改动实时同步。':
+      'Edit online in your browser with nothing to install; a thought captured on your phone is ready to continue on your desktop, syncing live.',
     '把脑子里的一团乱麻，写成一张能一起改的图。':
       'Turn a tangle of thoughts into a map you can edit together.',
     'Nous Canvas 是围绕思维导图的协作知识工作台：无限画布、实时同步、每个节点都能展开成长篇笔记，历史随时回看，AI 帮你整理成摘要或新图。':

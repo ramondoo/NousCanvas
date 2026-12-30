@@ -7,6 +7,7 @@ import { FEATURES, featureBySlug } from '../content/features.js';
 const UI = {
   zh: {
     htmlLang: 'zh-CN',
+    navHome: '首页',
     navFeatures: '功能',
     navPricing: '订阅',
     navTry: '先试用，无需注册',
@@ -36,9 +37,10 @@ const UI = {
   },
   en: {
     htmlLang: 'en',
+    navHome: 'Home',
     navFeatures: 'Features',
     navPricing: 'Pricing',
-    navTry: 'Try it without signing up',
+    navTry: 'Try',
     navLogin: 'Sign in',
     footTry: 'Try it',
     langTarget: '中文',
@@ -87,7 +89,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:ui-sans-serif,sy
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
 .fp-top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:12px 28px;background:rgba(248,250,252,.88);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
-.fp-brand{font-weight:800;font-size:18px;letter-spacing:-.4px;color:var(--ink)}
+.fp-brand{display:inline-flex;align-items:center;font-weight:800;font-size:18px;letter-spacing:-.4px;color:var(--ink)}
+.fp-brand img{display:block;height:30px;width:auto}
 .fp-brand span{color:var(--accent)}
 .fp-nav{margin-left:auto;display:flex;align-items:center;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 .fp-nav a{color:var(--muted)}
@@ -191,12 +194,16 @@ function shell({ lang, title, description, canonical, pathname, jsonLd, body }) 
     + '<meta property="og:type" content="website">\n'
     + (canonical ? '<meta property="og:url" content="' + esc(canonical) + '">\n' : '')
     + '<meta name="twitter:card" content="summary">\n'
+    + '<link rel="icon" href="/favicon.ico" sizes="any">\n'
+    + '<link rel="icon" type="image/svg+xml" href="/assets/logo-icon.svg">\n'
+    + '<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">\n'
     + '<style>' + CSS + '</style>\n'
     + (jsonLd ? '<script type="application/ld+json">' + JSON.stringify(jsonLd).replace(/</g, '\\u003c') + '</script>\n' : '')
     + '</head>\n<body>\n'
     + '<header class="fp-top">'
-    + '<a class="fp-brand" href="/">Nous <span>Canvas</span></a>'
+    + '<a class="fp-brand" href="/" aria-label="Nous Canvas"><img src="/assets/logo.svg" alt="Nous Canvas" width="124" height="32"></a>'
     + '<nav class="fp-nav">'
+    + '<a href="/">' + esc(ui.navHome) + '</a>'
     + '<a href="/features">' + esc(ui.navFeatures) + '</a>'
     + '<a href="/#pricing">' + esc(ui.navPricing) + '</a>'
     + '<a href="/#login">' + esc(ui.navLogin) + '</a>'

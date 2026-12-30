@@ -16,6 +16,9 @@
 <meta name="description" data-i18n-content="Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、快照历史与文档分享。先试用，再注册。" content="Nous Canvas 是一款以思维导图为核心的在线协作知识工作台：无限画布、实时协作、AI 辅助整理、快照历史与文档分享。先试用，再注册。" />
 <meta name="keywords" content="思维导图,在线思维导图,协作思维导图,CRDT,AI,mind map,collaboration,Nous Canvas" />
 <link rel="canonical" href="/" />
+<link rel="icon" href="/favicon.ico" sizes="any" />
+<link rel="icon" type="image/svg+xml" href="/assets/logo-icon.svg" />
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
 <style>
   :root { --bg:#f8fafc; --panel:#fff; --line:#e2e8f0; --ink:#0f172a; --muted:#64748b;
     --accent:#2563eb; --accent-dark:#1d4ed8; --soft:#eff6ff; --ok:#16a34a; }
@@ -28,7 +31,8 @@
   .lp-top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 18px;
     padding: 12px 28px; background: rgba(248,250,252,.88); backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--line); }
-  .lp-brand { font-weight: 800; font-size: 18px; letter-spacing: -.4px; }
+  .lp-brand { display: inline-flex; align-items: center; font-weight: 800; font-size: 18px; letter-spacing: -.4px; }
+  .lp-brand img { display: block; height: 30px; width: auto; }
   .lp-brand span { color: var(--accent); }
   .lp-nav { display: flex; align-items: center; gap: 18px; margin-left: auto; font-size: 13px; color: var(--muted); }
   .lp-nav a { color: var(--muted); }
@@ -45,7 +49,11 @@
     font-size: 11px; font-weight: 600; letter-spacing: .02em; }
   .lp-hero h1 { margin: 0 0 16px; font-size: clamp(30px, 4.4vw, 46px); line-height: 1.18; letter-spacing: -1px; }
   .lp-hero h1 em { font-style: normal; color: var(--accent); }
-  .lp-lead { margin: 0 0 26px; max-width: 560px; font-size: 15px; color: var(--muted); }
+  .lp-lead { margin: 0 0 16px; max-width: 560px; font-size: 15px; color: var(--muted); }
+  .lp-badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; }
+  .lp-badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px;
+    border: 1px solid #bfdbfe; background: var(--soft); color: var(--accent-dark); font-size: 12px; font-weight: 700; }
+  .lp-badge.free { border-color: #bbf7d0; background: #f0fdf4; color: #15803d; }
   .lp-cta { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
   .lp-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px;
     padding: 0 18px; border-radius: 8px; border: 1px solid var(--line); background: #fff;
@@ -102,9 +110,14 @@
   .lp-all a:hover { text-decoration: underline; }
   .lp-price { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
   @media (max-width: 1100px) { .lp-price { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 700px) {
+    .lp-top { padding: 10px 16px; gap: 8px; flex-wrap: wrap; }
+    .lp-top .lp-nav { margin-left: 0; width: 100%; gap: 8px 12px; font-size: 12px; justify-content: space-between; }
+  }
   .lp-plan { display: flex; flex-direction: column; gap: 10px; background: var(--panel);
     border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
   .lp-plan h3 { margin: 0; font-size: 16px; }
+  .lp-plan-free { border-color: #86efac; box-shadow: 0 10px 30px rgba(22,163,74,.10); }
   .lp-plan .lp-amount { font-size: 28px; font-weight: 800; letter-spacing: -1px; }
   .lp-plan .lp-amount small { font-size: 12px; color: var(--muted); font-weight: 500; letter-spacing: 0; }
   .lp-plan ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
@@ -123,8 +136,9 @@
 </head>
 <body>
 <header class="lp-top">
-  <div class="lp-brand">Nous <span>Canvas</span></div>
+  <a class="lp-brand" href="./" aria-label="Nous Canvas"><img src="./assets/logo.svg" alt="Nous Canvas" width="124" height="32" /></a>
   <nav class="lp-nav">
+    <a href="/" data-i18n="首页">首页</a>
     <a href="#features" data-i18n="功能">功能</a>
     <a href="#pricing" data-i18n="订阅">订阅</a>
     <a href="#login" data-i18n="登录">登录</a>
@@ -135,14 +149,19 @@
 <main class="lp-main">
   <section class="lp-hero">
     <div>
-      <span class="lp-kicker" data-i18n="无需安装 · 浏览器打开即用">无需安装 · 浏览器打开即用</span>
+      <span class="lp-kicker" data-i18n="在线编辑 · 无需安装 · 免费使用">在线编辑 · 无需安装 · 免费使用</span>
       <h1 data-i18n="把脑子里的一团乱麻，写成一张能一起改的图。">把脑子里的一团乱麻，写成一张能一起改的图。</h1>
       <p class="lp-lead" data-i18n="Nous Canvas 是围绕思维导图的协作知识工作台：无限画布、实时同步、每个节点都能展开成长篇笔记，历史随时回看，AI 帮你整理成摘要或新图。">Nous Canvas 是围绕思维导图的协作知识工作台：无限画布、实时同步、每个节点都能展开成长篇笔记，历史随时回看，AI 帮你整理成摘要或新图。</p>
+      <div class="lp-badges">
+        <span class="lp-badge" data-i18n="在线编辑，无需安装">在线编辑，无需安装</span>
+        <span class="lp-badge free" data-i18n="免费使用">免费使用</span>
+      </div>
       <div class="lp-cta">
         <a class="lp-btn primary" href="/try" data-i18n="先试用 2 小时，无需注册">先试用 2 小时，无需注册</a>
         <a class="lp-btn" href="#login" data-i18n="登录 / 注册">登录 / 注册</a>
       </div>
       <ul class="lp-points">
+        <li data-i18n="在线编辑：无需安装任何软件，浏览器打开即用；免费注册即可长期保存">在线编辑：无需安装任何软件，浏览器打开即用；免费注册即可长期保存</li>
         <li data-i18n="实时协作：同一张图多人同时编辑，改动立即合并">实时协作：同一张图多人同时编辑，改动立即合并</li>
         <li data-i18n="节点即笔记：每个节点都能写成一整篇可排版的详细内容">节点即笔记：每个节点都能写成一整篇可排版的详细内容</li>
         <li data-i18n="AI 帮你整理：总结、报告、文字生成导图，一句话就能改图">AI 帮你整理：总结、报告、文字生成导图，一句话就能改图</li>
@@ -186,6 +205,12 @@
       <p data-i18n="从随手记下第一个想法，到整理成完整方案，都在同一张图里完成。">从随手记下第一个想法，到整理成完整方案，都在同一张图里完成。</p>
     </div>
     <div class="lp-grid">
+      <div class="lp-card">
+        <div class="lp-icon">🌐</div>
+        <h3 data-i18n="在线及跨设备（手机、桌面）">在线及跨设备（手机、桌面）</h3>
+        <p data-i18n="浏览器打开即可在线编辑，无需安装；手机上随手记的想法，在桌面电脑上立刻就能接着改，改动实时同步。">浏览器打开即可在线编辑，无需安装；手机上随手记的想法，在桌面电脑上立刻就能接着改，改动实时同步。</p>
+        <a class="lp-more" href="/features/clients" data-i18n="了解详情 →">了解详情 →</a>
+      </div>
       <div class="lp-card">
         <div class="lp-icon">✎</div>
         <h3 data-i18n="键盘就能画完一张图">键盘就能画完一张图</h3>
@@ -259,7 +284,7 @@
         </ul>
         <a class="lp-btn" href="/try" data-i18n="立即试用">立即试用</a>
       </div>
-      <div class="lp-plan">
+      <div class="lp-plan lp-plan-free">
         <h3 data-i18n="免费">免费</h3>
         <div class="lp-amount">¥0 <small data-i18n="注册即用">注册即用</small></div>
         <ul>
