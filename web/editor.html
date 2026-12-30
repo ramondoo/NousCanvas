@@ -284,6 +284,22 @@
      never overlap each other. */
   html.touch-ui .visit { width: min(220px, calc(50vw - 16px)); max-height: 26vh; }
   html.touch-ui .presence { min-width: 0; max-width: calc(50vw - 16px); max-height: 26vh; overflow-y: auto; }
+  /* Bottom dock: on touch screens the visit / presence panels move out of the
+     canvas into their own bar below it, so they can never cover nodes or drop
+     targets when dragging a node towards the bottom edge. Desktop keeps the
+     panels floating over the canvas via display:contents. */
+  #bottomDock { display: contents; }
+  html.touch-ui #bottomDock { display: flex; align-items: stretch; gap: 8px; flex: 0 0 auto;
+    height: calc(84px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
+    background: var(--panel); border-top: 1px solid var(--line); }
+  html.touch-ui .visit-empty { padding: 4px 8px; }
+  html.touch-ui #c { height: auto; min-height: 0; }
+  html.touch-ui .visit, html.touch-ui .presence { position: static; left: auto; right: auto; bottom: auto;
+    z-index: auto; height: 100%; max-height: 100%; box-shadow: none; }
+  html.touch-ui .visit { flex: 1 1 0; width: auto; min-width: 0; }
+  html.touch-ui .presence { flex: 0 0 42%; width: 42%; min-width: 0; max-width: none; overflow-y: auto; }
+  html.touch-ui .visit-list { padding: 2px; }
   /* Landscape phones (short viewport): shrink the app's own chrome — header,
      breadcrumb bar and the bottom dock — and lay the dock panels out as single
      horizontally scrolling rows, so the canvas keeps most of the screen. The
@@ -751,17 +767,19 @@
   </div>
   <canvas id="c"></canvas>
   <div id="quickbar" class="quickbar" hidden></div>
-  <div id="visitPanel" class="visit">
-    <div class="visit-head">
-      <span class="visit-title" data-i18n="访问历史">访问历史</span>
-      <button id="visitBack" data-i18n-title="返回上一个访问的节点" title="返回上一个访问的节点">←</button>
-      <button id="visitClear" data-i18n="清空" data-i18n-title="清空访问历史" title="清空访问历史">清空</button>
+  <div id="bottomDock">
+    <div id="visitPanel" class="visit">
+      <div class="visit-head">
+        <span class="visit-title" data-i18n="访问历史">访问历史</span>
+        <button id="visitBack" data-i18n-title="返回上一个访问的节点" title="返回上一个访问的节点">←</button>
+        <button id="visitClear" data-i18n="清空" data-i18n-title="清空访问历史" title="清空访问历史">清空</button>
+      </div>
+      <div id="visitList" class="visit-list"></div>
     </div>
-    <div id="visitList" class="visit-list"></div>
-  </div>
-  <div id="presencePanel" class="presence">
-    <div class="presence-title" data-i18n="在线">在线</div>
-    <div id="presenceList"></div>
+    <div id="presencePanel" class="presence">
+      <div class="presence-title" data-i18n="在线">在线</div>
+      <div id="presenceList"></div>
+    </div>
   </div>
 </div>
   <div id="ctxmenu" class="ctxmenu" hidden></div>
