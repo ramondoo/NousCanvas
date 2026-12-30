@@ -75,12 +75,16 @@
   // non-overlapping floating panels) turns on for coarse pointers, any touch
   // capable device, or a narrow viewport. The width check also covers desktop
   // responsive-design modes (Safari's does not always match pointer: coarse and
-  // sends mouse events) and narrow desktop windows.
+  // sends mouse events) and narrow desktop windows. Once a touch/coarse device
+  // has been seen the mode stays on, so a flaky media query around rotation or
+  // a resize can never swap the mobile header (≡) for the desktop ribbon.
+  var sawTouchInput = false;
   function syncTouchUi() {
     var coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     var touch = ('ontouchstart' in window) || (navigator.maxTouchPoints || 0) > 0;
+    if (coarse || touch) sawTouchInput = true;
     var small = (window.innerWidth || 0) <= 760;
-    document.documentElement.classList.toggle('touch-ui', coarse || touch || small);
+    document.documentElement.classList.toggle('touch-ui', sawTouchInput || small);
     syncUserBoxPlacement();
   }
   // Desktop: #userBox is the last group inside the ribbon (fills the full width).
@@ -885,6 +889,16 @@
     zoomAt(p.x, p.y, target / state.camera.scale);
   });
   canvas.addEventListener('gestureend', function (e) { e.preventDefault(); });
+  // iOS Safari ignores user-scalable=no, so stop its page pinch-zoom gesture on
+  // touch UI for everything that is not the canvas (headers, menus, modals, dock).
+  document.addEventListener('gesturestart', function (e) {
+    if (e.target === canvas) return;
+    if (document.documentElement.classList.contains('touch-ui')) e.preventDefault();
+  });
+  document.addEventListener('gesturechange', function (e) {
+    if (e.target === canvas) return;
+    if (document.documentElement.classList.contains('touch-ui')) e.preventDefault();
+  });
 
   // ---------------------- touch: pan / tap / pinch ----------------------
   // Mobile browsers fire touch events instead of the mouse events above (and
@@ -933,6 +947,7 @@
   canvas.addEventListener('touchstart', function (e) {
     if (!e.touches.length) return;
     e.preventDefault(); // also suppresses the synthetic mouse events after a tap
+    sawTouchInput = true;
     document.documentElement.classList.add('touch-ui');
     hideMenu();
     if (state.editingInput) state.editingInput.blur();
@@ -1025,6 +1040,12 @@
   });
 
   // --------------------------- context menu ---------------------------
+  // True while the open touch sheet is the global "≡" menu, so a second tap on
+  // the ≡ button closes it instead of rebuilding it.
+  var menuOpenedByBtn = false;
+  // Timestamp of the last backdrop-triggered close: a browser that still delivers
+  // the tap's click after the backdrop vanished must not reopen the sheet.
+  var backdropClosedAt = 0;
   function hideSubmenu() {
     if (!menu2El) return;
     menu2El.hidden = true;
@@ -1036,6 +1057,7 @@
   }
   function hideMenu() {
     hideSubmenu();
+    menuOpenedByBtn = false;
     menuEl.hidden = true;
     menuEl.innerHTML = '';
     menuEl.classList.remove('sheet', 'touch-menu');
@@ -1099,6 +1121,7 @@
   }
   function showMenu(clientX, clientY, items) {
     hideSubmenu();
+    menuOpenedByBtn = false;
     fillMenu(items);
     menuEl.classList.remove('sheet', 'touch-menu');
     menuEl.style.maxHeight = '';
@@ -1131,6 +1154,7 @@
   // `anchor` is a rect from iidClientRect, or a point { x, y } for empty canvas.
   function showSheet(items, anchor) {
     hideSubmenu();
+    menuOpenedByBtn = false;
     fillMenu(items);
     menuEl.classList.add('touch-menu');
     menuEl.classList.remove('sheet');
@@ -1176,7 +1200,20 @@
     if (sheetBackdropEl) sheetBackdropEl.hidden = false;
   }
   if (sheetBackdropEl) {
-    sheetBackdropEl.addEventListener('click', function () { hideMenu(); });
+    // Close on finger-down and consume the gesture, so the browser does not
+    // synthesize a click onto whatever is underneath once the backdrop hides.
+    sheetBackdropEl.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse') return; // mouse keeps the mousedown path
+      if (e.cancelable) e.preventDefault();
+      hideMenu();
+      backdropClosedAt = now();
+    });
+    sheetBackdropEl.addEventListener('touchstart', function (e) {
+      if (e.cancelable) e.preventDefault();
+      hideMenu();
+      backdropClosedAt = now();
+    }, { passive: false });
+    sheetBackdropEl.addEventListener('click', function () { hideMenu(); backdropClosedAt = now(); });
   }
   // Items for a long-press / right-click on empty canvas.
   function buildCanvasMenu() {
@@ -1259,6 +1296,9 @@
   document.addEventListener('mousedown', function (e) {
     if (menuEl.contains(e.target)) return;
     if (menu2El && menu2El.contains(e.target)) return;
+    // The ≡ button toggles: its click handler closes an open global menu, so the
+    // mousedown that precedes that click must not hide the menu first.
+    if (e.target && e.target.closest && e.target.closest('#mobileMenuBtn')) return;
     hideMenu();
   });
   document.addEventListener('keydown', function (e) {
@@ -3228,9 +3268,14 @@
     if (window.MMI18N) window.MMI18N.toggle();
   });
   onEl('mobileMenuBtn', function () {
+    // A click that belongs to the tap which just closed the sheet via the
+    // backdrop must not immediately reopen it.
+    if (now() - backdropClosedAt < 400) return;
+    if (menuOpenedByBtn && !menuEl.hidden) { hideMenu(); return; }
     var r = this.getBoundingClientRect();
     var anchor = { left: r.left, top: r.top, width: r.width, height: r.height };
     showSheet(buildGlobalMenu(anchor), anchor);
+    menuOpenedByBtn = true;
   });
   onEl('crumbUp', function () {
     var parent = crumbParentIid();

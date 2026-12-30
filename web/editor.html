@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
 <!-- The markup is authored in Chinese; hide it until i18n.js has applied the
      visitor's language. Inline scripts are blocked by CSP, so the class is
      static markup and a CSS animation reveals the page if i18n.js never runs. -->
@@ -227,7 +227,8 @@
   .mobile-menu { display: none; }
   html.touch-ui #ribbon { display: none; }
   html.touch-ui .mobile-menu { display: inline-flex; align-items: center; justify-content: center;
-    min-width: 40px; height: 34px; padding: 0 10px; font-size: 20px; line-height: 1; }
+    min-width: 40px; height: 34px; padding: 0 10px; font-size: 20px; line-height: 1;
+    touch-action: manipulation; }
   /* Mobile keeps the avatar+name chip and 退出; 管理后台 lives in the ≡ menu. */
   html.touch-ui #adminLink { display: none; }
   .kbd { margin-left: 3px; color: var(--muted); font-size: 11px; }
@@ -238,6 +239,11 @@
   button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
   #c { flex: 1 1 auto; display: block; width: 100%; height: 100%; background: var(--bg); cursor: grab; touch-action: none; }
   #c.dragging { cursor: grabbing; }
+  /* Touch UI: only the canvas zooms (its own pinch / double-tap handling in JS).
+     Everything else — header, menus, modals, bottom dock — must not pinch-zoom or
+     double-tap-zoom the page (pan-x pan-y allows normal scrolling of inner lists
+     while disallowing pinch zoom). */
+  html.touch-ui, html.touch-ui body { touch-action: pan-x pan-y; overscroll-behavior: none; }
   .ctxmenu { position: fixed; z-index: 50; min-width: 150px; background: #fff;
     border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(15,23,42,.16); padding: 4px; }
   .ctxmenu[hidden] { display: none; }
@@ -251,14 +257,18 @@
   .ctxmenu .sep { height: 1px; background: var(--line); margin: 4px 2px; }
   /* Touch UI: the same menu markup with thumb-sized rows, anchored below the node. */
   .ctxmenu.touch-menu { min-width: 0; max-width: calc(100vw - 16px); max-height: 70vh; overflow-y: auto;
-    border-radius: 12px; padding: 6px; box-shadow: 0 8px 28px rgba(15,23,42,.22); }
+    border-radius: 12px; padding: 6px; box-shadow: 0 8px 28px rgba(15,23,42,.22); touch-action: manipulation; }
   .ctxmenu.touch-menu .item { padding: 12px 14px; font-size: 15px; white-space: normal; }
   .ctxmenu.touch-menu .sep { margin: 5px 3px; }
   .ctxmenu.submenu { z-index: 51; }
   .ctxmenu .item.sub-active,
   .ctxmenu .item.sub-active:hover { background: #eff6ff; }
-  /* Transparent tap-catcher: closes an anchored touch menu without acting on the canvas. */
-  .sheet-backdrop { position: fixed; inset: 0; z-index: 49; background: transparent; }
+  /* Transparent tap-catcher: closes an anchored touch menu without acting on the canvas.
+     It consumes the touch itself (pointerdown/touchstart in editor.js), so hiding it
+     mid-gesture can never turn into a click on whatever sits underneath — for example a
+     header button that would navigate away and take the ≡ menu button with it. */
+  .sheet-backdrop { position: fixed; inset: 0; z-index: 49; background: transparent;
+    touch-action: manipulation; }
   .sheet-backdrop[hidden] { display: none; }
   .quickbar { position: absolute; left: 50%; transform: translateX(-50%);
     top: calc(var(--canvas-top, 76px) + 8px); z-index: 40; display: none;
